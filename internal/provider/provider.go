@@ -86,8 +86,8 @@ func (p *ArchProvider) EphemeralResources(ctx context.Context) []func() ephemera
 
 func (p *ArchProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		// NewArchBehaviorSpecDataSource,
-		// NewArchEdgeScenariosDataSource,
+		NewBehaviorSpecDataSource,
+		NewEdgeScenariosDataSource,
 	}
 }
 
