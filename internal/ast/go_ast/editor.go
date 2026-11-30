@@ -141,9 +141,24 @@ func (e *Editor) AddStruct(name string, fields []*dst.Field) {
 			typeSpec,
 		},
 	}
-	
+
 	// Add some spacing before the new struct
 	genDecl.Decs.Before = dst.EmptyLine
 
 	e.File.Decls = append(e.File.Decls, genDecl)
+}
+
+// SaveToFile restores the AST back into formatted Go source code and writes it to the specified path.
+func (e *Editor) SaveToFile(filepath string) error {
+	out, err := e.Bytes()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath, out, 0644)
+}
+
+// NewFile creates a new Editor for a new Go file with the given package name.
+func NewFile(pkgName string) (*Editor, error) {
+	src := []byte(fmt.Sprintf("package %s\n\n", pkgName))
+	return ParseSource(src)
 }

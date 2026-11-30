@@ -3,6 +3,8 @@ package coordinator
 import (
 	"path/filepath"
 	"sync"
+
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
 // Global instance. In a real provider, you might want this to be part of the provider's
@@ -19,12 +21,27 @@ func init() {
 type FileCoordinator struct {
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+	Specs map[string][]ir.Scenario
 }
 
 func New() *FileCoordinator {
 	return &FileCoordinator{
 		locks: make(map[string]*sync.Mutex),
+		Specs: make(map[string][]ir.Scenario),
 	}
+}
+
+func (c *FileCoordinator) SetSpec(lockID string, scenarios []ir.Scenario) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Specs[lockID] = scenarios
+}
+
+func (c *FileCoordinator) GetSpec(lockID string) ([]ir.Scenario, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	scenarios, ok := c.Specs[lockID]
+	return scenarios, ok
 }
 
 // Lock blocks until an exclusive lock is acquired for the given file path.

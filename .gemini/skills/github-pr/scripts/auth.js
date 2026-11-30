@@ -165,8 +165,8 @@ export async function getRepoDetails() {
   // Check git remote 'upstream'
   try {
     const { stdout } = await sys.execFileAsync('git', ['remote', 'get-url', 'upstream']);
-    const url = stdout.trim();
-    const match = url.match(/[:/]([^/]+)\/([^/.]+)(?:\.git)?$/);
+    const url = stdout.trim().replace(/\.git$/, '');
+    const match = url.match(/[:/]([^/]+)\/([^/]+)$/);
     if (match) {
       return { owner: match[1], repo: match[2] };
     }
@@ -183,8 +183,8 @@ export async function getRepoDetails() {
   // Fallback to git remote 'origin'
   try {
     const { stdout } = await sys.execFileAsync('git', ['remote', 'get-url', 'origin']);
-    const url = stdout.trim();
-    const match = url.match(/[:/]([^/]+)\/([^/.]+)(?:\.git)?$/);
+    const url = stdout.trim().replace(/\.git$/, '');
+    const match = url.match(/[:/]([^/]+)\/([^/]+)$/);
     if (match) {
       return { owner: match[1], repo: match[2] };
     }
@@ -218,7 +218,8 @@ export async function getHeadOwner() {
   for (const remote of ['origin', 'upstream']) {
     try {
       const { stdout } = await sys.execFileAsync('git', ['remote', 'get-url', remote]);
-      const match = stdout.trim().match(/[:/]([^/]+)\/([^/.]+)(?:\.git)?$/);
+      const url = stdout.trim().replace(/\.git$/, '');
+      const match = url.match(/[:/]([^/]+)\/([^/]+)$/);
       if (match) {
         return match[1];
       }

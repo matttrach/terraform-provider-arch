@@ -17,6 +17,7 @@ import {
 } from '../scripts/commit.js';
 import { createBranch, parseCreateBranchArgs } from '../scripts/create-branch.js';
 import { getBranchChanges, parseBranchChangesArgs } from '../scripts/get_branch_changes.js';
+import { getCommitFiles } from '../scripts/get_commit_files.js';
 import { getCommitLog, parseCommitLogArgs, parseCommitLogOptions } from '../scripts/get_commit_log.js';
 import { getDeletedFile } from '../scripts/get_deleted_file.js';
 import { getDiffToReview, parseDiffArgs } from '../scripts/get_diff_to_review.js';
@@ -73,9 +74,13 @@ test('git skill - commit message validation', async (t) => {
     assert.strictEqual(resBreaking.valid, false);
     assert.match(resBreaking.reason, /Non-product change/);
 
-    // Non-product changes CAN use fix, docs, ci, chore, test
     const resFix = validateCommitMessage({ message: 'fix: address typo in docs', affectsProduct: false });
-    assert.strictEqual(resFix.valid, true);
+    assert.strictEqual(resFix.valid, false);
+    assert.match(resFix.reason, /Non-product change/);
+
+    // Non-product changes CAN use docs, ci, chore, test, dev, env
+    const resDocs = validateCommitMessage({ message: 'docs: address typo in docs', affectsProduct: false });
+    assert.strictEqual(resDocs.valid, true);
 
     const resChore = validateCommitMessage({ message: 'chore: bump dependencies', affectsProduct: false });
     assert.strictEqual(resChore.valid, true);
@@ -390,7 +395,7 @@ test('git skill - commit.js spell checking and validateCommit', async (t) => {
     assert.match(resDirty.reason, /spelling errors on:/);
   });
 
-  await t.test('validateCommit allows standard merge commits without spell check', async () => {
+  await t.test('validateCommit allows standard merge commits without spell check when isMerge is true', async () => {
     let spellerCalled = false;
     const mockSpeller = async () => {
       spellerCalled = true;
@@ -400,6 +405,7 @@ test('git skill - commit.js spell checking and validateCommit', async (t) => {
     const res = await validateCommit({
       message: "Merge branch 'main' of github.com:rancher/terraform-provider-file",
       affectsProduct: true,
+      isMerge: true,
       checkSpellingFn: mockSpeller,
     });
     assert.strictEqual(res.valid, true);
@@ -1488,8 +1494,8 @@ test('git skill - getProductRoots and fileAffectsProduct', async (t) => {
 
   await t.test('fileAffectsProduct matches standard and custom roots correctly', () => {
     assert.strictEqual(fileAffectsProduct('internal/provider.go'), true);
-    assert.strictEqual(fileAffectsProduct('src/index.ts'), true);
     assert.strictEqual(fileAffectsProduct('docs/README.md'), false);
+    assert.strictEqual(fileAffectsProduct('src/index.ts', ['src/']), true);
     assert.strictEqual(fileAffectsProduct('custom/app.py', ['custom/']), true);
     assert.strictEqual(fileAffectsProduct('other/app.py', ['custom/']), false);
   });
@@ -1656,6 +1662,23 @@ test('git skill - validatePushTarget guardrails', async (t) => {
       });
     });
   });
+
+  await t.test('allows valid fork remote with dots in repository name', () => {
+    const dotRemotes = [
+      {
+        name: 'origin',
+        refs: { push: 'git@github.com:alice/provider.v2.git' },
+      },
+    ];
+
+    assert.doesNotThrow(() => {
+      validatePushTarget({
+        remote: 'origin',
+        branch: 'feature/safe-branch',
+        remotesList: dotRemotes,
+      });
+    });
+  });
 });
 
 test('git skill - checkBranchAncestry unit tests', async (t) => {
@@ -1777,6 +1800,7 @@ test('git skill - pushBranch unit tests', async (t) => {
     assert.strictEqual(res.force, true);
     assert.strictEqual(res.setUpstream, true);
     assert.strictEqual(res.dryRun, true);
+    assert.strictEqual(res.pushed, false);
     assert.deepStrictEqual(capturedPush.flags, ['--force-with-lease', '-u', '--dry-run']);
   });
 
@@ -1867,6 +1891,26 @@ test('git skill - commit.js with --push unit tests', async (t) => {
     assert.strictEqual(pushedBranch, 'feature/commit-push-test');
     assert.deepStrictEqual(pushedFlags, ['-u']);
   });
+
+  await t.test('createCommit rejects conflicting branch push override', async () => {
+    const mockGit = {
+      branch: async () => ({ current: 'feature/branch-a' }),
+      diffSummary: async () => ({ files: [{ file: 'docs/README.md' }] }),
+      revparse: async () => process.cwd(),
+      commit: async () => ({ commit: '1234567', branch: 'feature/branch-a' }),
+    };
+
+    const mockSpeller = async () => ({ valid: true });
+    await assert.rejects(async () => {
+      await createCommit({
+        git: mockGit,
+        message: 'docs: test commit',
+        checkSpellingFn: mockSpeller,
+        push: true,
+        pushOptions: { branch: 'feature/different-branch' },
+      });
+    }, /Cannot push branch 'feature\/different-branch' after committing to 'feature\/branch-a'/);
+  });
 });
 
 test('git skill - enhanced validatePushTarget guardrails', async (t) => {
@@ -1900,6 +1944,41 @@ test('git skill - enhanced validatePushTarget guardrails', async (t) => {
     }, /Remote 'origin' is not configured in git remotes/);
   });
 
+  await t.test('throws when remote has no configured push or fetch URL', () => {
+    const emptyUrlRemotes = [
+      {
+        name: 'origin',
+        refs: {},
+      },
+    ];
+
+    assert.throws(() => {
+      validatePushTarget({
+        remote: 'origin',
+        branch: 'feature/safe-branch',
+        remotesList: emptyUrlRemotes,
+      });
+    }, /has no configured push or fetch URL/);
+  });
+
+  await t.test('throws when fork owner does not match allowedOwner', () => {
+    const forkRemotes = [
+      {
+        name: 'origin',
+        refs: { push: 'git@github.com:otheruser/terraform-provider-file.git' },
+      },
+    ];
+
+    assert.throws(() => {
+      validatePushTarget({
+        remote: 'origin',
+        branch: 'feature/safe-branch',
+        remotesList: forkRemotes,
+        allowedOwner: 'myexpecteduser',
+      });
+    }, /does not match expected fork identity/);
+  });
+
   await t.test('throws when getRemotes fails or returns empty in pushBranch', async () => {
     const mockGitError = {
       branch: async () => ({ current: 'feature/safe-branch' }),
@@ -1926,6 +2005,7 @@ test('git skill - parseAmendArgs unit tests', async (t) => {
       message: '',
       signoff: true,
       resetAuthor: false,
+      gpgSign: false,
       push: false,
       remote: 'origin',
       branch: '',
@@ -2047,12 +2127,39 @@ test('git skill - amendCommit unit tests', async (t) => {
       message: 'docs: updated message',
       resetAuthor: true,
       dryRun: true,
+      push: true,
       checkSpellingFn: mockSpeller,
     });
 
     assert.strictEqual(res.dryRun, true);
     assert.strictEqual(res.commit, 'abc1234');
     assert.strictEqual(res.message, 'docs: updated message');
+    assert.strictEqual(res.pushResult.pushed, false);
+    assert.strictEqual(res.pushResult.dryRun, true);
+  });
+
+  await t.test('passes -S when gpgSign is true in amendCommit', async () => {
+    let capturedOptions = null;
+    const mockGit = {
+      branch: async () => ({ current: 'feature/test-amend' }),
+      getRemotes: async () => [{ name: 'origin', refs: { push: 'git@github.com:myuser/repo.git' } }],
+      log: async () => ({ latest: { message: 'docs: old message', hash: 'abc1234' } }),
+      diffSummary: async () => ({ files: [{ file: 'docs/README.md' }] }),
+      revparse: async () => process.cwd(),
+      commit: async (msg, files, options) => {
+        capturedOptions = options;
+        return { commit: 'fed4321', branch: 'feature/test-amend' };
+      },
+    };
+
+    const mockSpeller = async () => ({ valid: true });
+    await amendCommit({
+      git: mockGit,
+      gpgSign: true,
+      checkSpellingFn: mockSpeller,
+    });
+
+    assert.strictEqual(capturedOptions['-S'], null);
   });
 
   await t.test('safe force-pushes with --force-with-lease when push is true', async () => {
@@ -2060,6 +2167,7 @@ test('git skill - amendCommit unit tests', async (t) => {
     const mockGit = {
       branch: async () => ({ current: 'feature/test-amend' }),
       getRemotes: async () => [{ name: 'origin', refs: { push: 'git@github.com:myuser/repo.git' } }],
+      fetch: async () => {},
       log: async () => ({ latest: { message: 'docs: amend and push', hash: 'abc1234' } }),
       diffSummary: async () => ({ files: [{ file: 'docs/README.md' }] }),
       commit: async () => ({ commit: 'fed4321', branch: 'feature/test-amend' }),
@@ -2083,5 +2191,44 @@ test('git skill - amendCommit unit tests', async (t) => {
     assert.strictEqual(capturedPush.remote, 'origin');
     assert.strictEqual(capturedPush.branch, 'feature/test-amend');
     assert.deepStrictEqual(capturedPush.flags, ['--force-with-lease']);
+  });
+});
+
+test('git skill - getCommitFiles unit tests', async (t) => {
+  await t.test('calls git raw diff-tree with --root and returns file list', async () => {
+    let capturedArgs = null;
+    const mockGit = {
+      raw: async (args) => {
+        capturedArgs = args;
+        return 'internal/provider.go\ndocs/README.md\n';
+      },
+    };
+
+    const files = await getCommitFiles({ git: mockGit, commit: 'abc1234' });
+    assert.deepStrictEqual(files, ['internal/provider.go', 'docs/README.md']);
+    assert.deepStrictEqual(capturedArgs, [
+      '-c',
+      'core.quotepath=false',
+      'diff-tree',
+      '--root',
+      '--no-commit-id',
+      '--name-only',
+      '-r',
+      'abc1234',
+    ]);
+  });
+
+  await t.test('defaults commit target to HEAD', async () => {
+    let capturedArgs = null;
+    const mockGit = {
+      raw: async (args) => {
+        capturedArgs = args;
+        return '';
+      },
+    };
+
+    const files = await getCommitFiles({ git: mockGit });
+    assert.deepStrictEqual(files, []);
+    assert.strictEqual(capturedArgs[capturedArgs.length - 1], 'HEAD');
   });
 });

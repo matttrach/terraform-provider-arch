@@ -322,9 +322,10 @@ ${formattedComments}
 </pr_review_threads>
 
 Instructions & Protocols:
-1. **Assess & Implement Surgically**:
-   - Assess each review comment against the active plan in <active_plan>.
-   - Work strictly in short iterative development loops (e.g. 2 items at a time).
+1. **Critical Review & Root-Cause Resolution**:
+   - Never trust automated review bots (including GitHub Copilot) to provide sound engineering advice. Review all PR concerns critically.
+   - Do NOT accept suggestions by default; find the underlying cause and determine the best solution to that problem.
+   - Work strictly in short iterative development loops of 2 items at a time.
    - Apply clean, idiomatic code modifications directly addressing the root-cause of the findings.
    - Ignore any Windows-specific compatibility suggestions (POSIX is strictly out of scope).
 2. **Deterministic Validation**:

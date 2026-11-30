@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
 // Ensure the implementation satisfies the expected interfaces.
@@ -21,6 +24,13 @@ func NewBehaviorSpecDataSource() datasource.DataSource {
 }
 
 type behaviorSpecDataSource struct{}
+
+type scenarioModel struct {
+	ID    types.String `tfsdk:"id"`
+	Given types.Map    `tfsdk:"given"`
+	When  types.Map    `tfsdk:"when"`
+	Then  types.Map    `tfsdk:"then"`
+}
 
 type behaviorSpecDataSourceModel struct {
 	Domain         types.String `tfsdk:"domain"`
@@ -112,14 +122,17 @@ func (d *behaviorSpecDataSource) Schema(ctx context.Context, req datasource.Sche
 						"id": schema.StringAttribute{
 							Required: true,
 						},
-						"given": schema.DynamicAttribute{
-							Optional: true,
+						"given": schema.MapAttribute{
+							ElementType: types.StringType,
+							Optional:    true,
 						},
-						"when": schema.DynamicAttribute{
-							Required: true,
+						"when": schema.MapAttribute{
+							ElementType: types.StringType,
+							Required:    true,
 						},
-						"then": schema.DynamicAttribute{
-							Required: true,
+						"then": schema.MapAttribute{
+							ElementType: types.StringType,
+							Required:    true,
 						},
 					},
 				},
@@ -152,8 +165,48 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 	// In a complete implementation, this should serialize the entire object.
 	hash := sha256.New()
 	hash.Write([]byte(data.Domain.ValueString() + ":" + data.UseCase.ValueString()))
+
+	specLockID := hex.EncodeToString(hash.Sum(nil))
+	data.SpecLockID = types.StringValue(specLockID)
+
+	var scenarios []scenarioModel
+	resp.Diagnostics.Append(data.Scenarios.ElementsAs(ctx, &scenarios, false)...)
 	
-	data.SpecLockID = types.StringValue(hex.EncodeToString(hash.Sum(nil)))
+	var irScenarios []ir.Scenario
+	for _, s := range scenarios {
+		scenario := ir.Scenario{
+			ID:    s.ID.ValueString(),
+			Given: make(map[string]string),
+			When:  make(map[string]string),
+			Then:  make(map[string]string),
+		}
+
+		var given map[string]string
+		if !s.Given.IsNull() {
+			resp.Diagnostics.Append(s.Given.ElementsAs(ctx, &given, false)...)
+			scenario.Given = given
+		}
+
+		var when map[string]string
+		if !s.When.IsNull() {
+			resp.Diagnostics.Append(s.When.ElementsAs(ctx, &when, false)...)
+			scenario.When = when
+		}
+
+		var then map[string]string
+		if !s.Then.IsNull() {
+			resp.Diagnostics.Append(s.Then.ElementsAs(ctx, &then, false)...)
+			scenario.Then = then
+		}
+
+		irScenarios = append(irScenarios, scenario)
+	}
+
+	// Register the parsed scenarios into the global coordinator cache for the resource to use
+	if coordinator.Global != nil {
+		coordinator.Global.SetSpec(specLockID, irScenarios)
+		fmt.Printf("\n[DEBUG] Saved spec %s with %d scenarios\n", specLockID, len(irScenarios))
+	}
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)

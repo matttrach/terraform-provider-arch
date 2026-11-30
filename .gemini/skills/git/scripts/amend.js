@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import { simpleGit } from 'simple-git';
-import { checkSpelling, fileAffectsProduct, getProductRoots, parseCommitArgs, validateCommit } from './commit.js';
+import {
+  checkSpelling,
+  fileAffectsProduct,
+  getProductRoots,
+  getRepoRoot,
+  parseCommitArgs,
+  validateCommit,
+} from './commit.js';
 import { PROTECTED_BRANCHES, pushBranch, validatePushTarget } from './push.js';
 
 /**
@@ -11,6 +18,7 @@ import { PROTECTED_BRANCHES, pushBranch, validatePushTarget } from './push.js';
 export function parseAmendArgs(args) {
   let signoff = true;
   let resetAuthor = false;
+  let gpgSign = false;
   let push = false;
   let remote = 'origin';
   let branch = '';
@@ -30,6 +38,8 @@ export function parseAmendArgs(args) {
       signoff = false;
     } else if (arg === '-s' || arg === '--signoff') {
       signoff = true;
+    } else if (arg === '-S' || arg === '--gpg-sign' || arg === '--gpg') {
+      gpgSign = true;
     } else if (arg === '--reset-author') {
       resetAuthor = true;
     } else if (arg === '-n' || arg === '--dry-run') {
@@ -59,6 +69,7 @@ export function parseAmendArgs(args) {
     message,
     signoff,
     resetAuthor,
+    gpgSign,
     push,
     remote,
     branch,
@@ -86,9 +97,10 @@ export async function amendCommit({
   message = '',
   signoff = true,
   resetAuthor = false,
+  gpgSign = false,
   push = false,
   remote = 'origin',
-  branch,
+  branch = '',
   dryRun = false,
   checkSpellingFn = checkSpelling,
 } = {}) {
@@ -170,10 +182,17 @@ export async function amendCommit({
     // ignore
   }
 
-  const roots = await getProductRoots();
+  const repoRoot = await getRepoRoot(git);
+  const roots = await getProductRoots(repoRoot);
   const affectsProduct = diffFiles.some((f) => fileAffectsProduct(f, roots));
 
-  const validation = await validateCommit({ message: commitMessage, affectsProduct, checkSpellingFn });
+  const validation = await validateCommit({
+    message: commitMessage,
+    affectsProduct,
+    checkSpellingFn,
+    repoRoot,
+    git,
+  });
   if (!validation.valid) {
     throw new Error(validation.reason);
   }
@@ -190,7 +209,7 @@ export async function amendCommit({
             branch: targetBranch,
             force: true,
             dryRun: true,
-            pushed: true,
+            pushed: false,
           }
         : null,
     };
@@ -202,6 +221,9 @@ export async function amendCommit({
   }
   if (resetAuthor) {
     commitOptions['--reset-author'] = null;
+  }
+  if (gpgSign) {
+    commitOptions['-S'] = null;
   }
 
   const result = await git.commit(commitMessage, undefined, commitOptions);
@@ -238,6 +260,7 @@ Options:
   -m, --message <text>   New commit message (if omitted, existing commit message is reused)
   -s, --signoff          Ensure commit is signed off with 'Signed-off-by:' (default: true)
   --no-signoff           Disable automatic sign-off
+  -S, --gpg-sign         Cryptographically sign commit with GPG (-S)
   --reset-author         Update commit author identity to match current git user config
   -p, --push             Force-push amended commit to fork remote ('origin') with '--force-with-lease'
   -r, --remote <remote>  Target remote for push (default: 'origin')
@@ -266,6 +289,7 @@ async function main() {
       message: parsed.message,
       signoff: parsed.signoff,
       resetAuthor: parsed.resetAuthor,
+      gpgSign: parsed.gpgSign,
       push: parsed.push,
       remote: parsed.remote,
       branch: parsed.branch || undefined,

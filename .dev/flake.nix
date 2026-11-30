@@ -98,6 +98,10 @@
           exec /usr/bin/sw_vers "$@"
         '';
 
+        zshToBash = pkgs.writeShellScriptBin "zsh" ''
+          exec bash "$@"
+        '';
+
         initNodeEnv = pkgs.writeShellScriptBin "init-node-env" ''
           echo "Setting up Node environment..."
           if [ ! -f package.json ]; then
@@ -178,6 +182,7 @@
         ] ++ (if pkgs.stdenv.hostPlatform.isDarwin then [
           macVscode
           swVers
+          zshToBash
           pkgs.pinentry_mac
           pkgs.colima
           pkgs.age-plugin-se

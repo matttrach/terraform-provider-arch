@@ -8,10 +8,23 @@ import { pushBranch } from './push.js';
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_PRODUCT_ROOTS = ['internal/', 'src/', 'lib/', 'pkg/', 'cmd/'];
+export const DEFAULT_PRODUCT_ROOTS = ['internal/'];
 
-const CONVENTIONAL_COMMIT_REGEX =
-  /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|env|dev)(?:\([^)]+\))?(!?): .+/i;
+const CONVENTIONAL_COMMIT_REGEX = /^(refactor|feat|fix|docs|test|build|ci|chore|env|dev)(?:\([^)]+\))?(!?): .+/i;
+
+/**
+ * Resolves repository root directory using git rev-parse --show-toplevel.
+ * @param {import('simple-git').SimpleGit} [git]
+ * @returns {Promise<string>}
+ */
+export async function getRepoRoot(git = simpleGit()) {
+  try {
+    const top = await git.revparse(['--show-toplevel']);
+    return top ? top.trim() : process.cwd();
+  } catch {
+    return process.cwd();
+  }
+}
 
 /**
  * Loads configured product path roots from .gemini/settings.json, falling back to DEFAULT_PRODUCT_ROOTS.
@@ -40,10 +53,14 @@ export async function getProductRoots(repoRoot = null) {
  * @returns {boolean}
  */
 export function fileAffectsProduct(filePath, productRoots = DEFAULT_PRODUCT_ROOTS) {
+  if (!filePath) {
+    return false;
+  }
   const normalized = filePath.replace(/^[./]+/, '');
   for (const root of productRoots) {
-    const cleanRoot = root.endsWith('/') ? root : `${root}/`;
-    if (normalized.startsWith(cleanRoot)) {
+    const cleanRoot = root.replace(/^[./]+/, '');
+    const dirRoot = cleanRoot.endsWith('/') ? cleanRoot : `${cleanRoot}/`;
+    if (normalized === cleanRoot.replace(/\/+$/, '') || normalized.startsWith(dirRoot)) {
       return true;
     }
   }
@@ -63,8 +80,10 @@ export function checkSpelling(text, repoRoot = process.cwd()) {
       ['stdin', '--quiet', '--words-only'],
       { cwd: repoRoot, timeout: 5000 },
       (err, stdout) => {
-        if (err && !stdout) {
-          // cspell not found or non-spelling error; skip gracefully
+        if (!err) {
+          return resolve({ valid: true });
+        }
+        if (err.code === 'ENOENT') {
           return resolve({ valid: true, skipped: true });
         }
         const words = (stdout || '').trim();
@@ -76,7 +95,7 @@ export function checkSpelling(text, repoRoot = process.cwd()) {
             reason: `Commit message contains spelling errors on: ${list}`,
           });
         }
-        resolve({ valid: true });
+        resolve({ valid: false, reason: `Spellcheck execution failed: ${err.message}` });
       },
     );
 
@@ -100,7 +119,7 @@ export function validateCommitMessage({ message, affectsProduct, isMerge = false
   }
 
   const subject = message.split('\n')[0].trim().replace(/\r$/, '');
-  if (isMerge || /^Merge\s+/i.test(subject)) {
+  if (isMerge) {
     return { valid: true };
   }
 
@@ -123,11 +142,11 @@ export function validateCommitMessage({ message, affectsProduct, isMerge = false
   const hasBreakingIndicator = match[2] === '!' || /(^|\s)BREAKING[ -]CHANGE:/m.test(message);
 
   if (!affectsProduct) {
-    if (type === 'feat' || type === 'refactor' || hasBreakingIndicator) {
+    if (type === 'feat' || type === 'refactor' || type === 'fix' || hasBreakingIndicator) {
       return {
         valid: false,
         reason:
-          "Non-product change (outside 'internal/') must NOT use 'feat', 'refactor', or '!' breaking-change indicators.",
+          "Non-product change (outside 'internal/') must NOT use 'feat', 'refactor', 'fix', or '!' breaking-change indicators.",
       };
     }
   }
@@ -156,19 +175,26 @@ export function validateCommitTitle(title, affectsProduct, isMerge = false) {
  * @param {string} [params.repoRoot]
  * @returns {Promise<{valid: boolean, reason?: string}>}
  */
-export async function validateCommit({ message, affectsProduct, checkSpellingFn = checkSpelling, repoRoot = null }) {
-  const root = repoRoot || process.cwd();
+export async function validateCommit({
+  message,
+  affectsProduct,
+  isMerge = false,
+  checkSpellingFn = checkSpelling,
+  repoRoot = null,
+  git = simpleGit(),
+}) {
+  const root = repoRoot || (await getRepoRoot(git));
 
-  const syncResult = validateCommitMessage({ message, affectsProduct });
+  const syncResult = validateCommitMessage({ message, affectsProduct, isMerge });
   if (!syncResult.valid) {
     return syncResult;
   }
 
-  const subject = message.split('\n')[0].trim();
-  const isMerge = /^Merge\s+/i.test(subject);
   if (isMerge) {
     return { valid: true };
   }
+
+  const subject = message.split('\n')[0].trim();
 
   if (checkSpellingFn !== checkSpelling) {
     if (typeof checkSpellingFn === 'function') {
@@ -227,6 +253,7 @@ export async function createCommit({
   git = simpleGit(),
   message,
   checkSpellingFn = checkSpelling,
+  gpgSign = false,
   push = false,
   pushOptions = {},
 }) {
@@ -249,21 +276,46 @@ export async function createCommit({
     }
   }
 
-  const roots = await getProductRoots();
+  const root = await getRepoRoot(git);
+  const roots = await getProductRoots(root);
   const affectsProduct = diffSummary.files.some((f) => fileAffectsProduct(f.file, roots));
-  const validation = await validateCommit({ message, affectsProduct, checkSpellingFn });
+  const validation = await validateCommit({
+    message,
+    affectsProduct,
+    checkSpellingFn,
+    repoRoot: root,
+    git,
+  });
   if (!validation.valid) {
     throw new Error(validation.reason);
   }
 
-  const result = await git.commit(message, undefined, { '-s': null });
+  const commitOptions = { '-s': null };
+  if (gpgSign) {
+    commitOptions['-S'] = null;
+  }
+
+  const result = await git.commit(message, undefined, commitOptions);
   const summary = { ...result, branch: result.branch || currentBranch };
 
   if (push) {
+    const { branch: pushBranchOverride, remote: pushRemoteOverride, ...safePushOptions } = pushOptions;
+    if (pushBranchOverride && pushBranchOverride !== summary.branch) {
+      throw new Error(
+        `Cannot push branch '${pushBranchOverride}' after committing to '${summary.branch}'. Target branch must match commit branch.`,
+      );
+    }
+    if (pushRemoteOverride && pushRemoteOverride.toLowerCase().trim() !== 'origin') {
+      throw new Error(
+        `Cannot push to remote '${pushRemoteOverride}'. Pushes must target your personal fork remote ('origin').`,
+      );
+    }
+
     const pushResult = await pushBranch({
       git,
+      remote: 'origin',
       branch: summary.branch,
-      ...pushOptions,
+      ...safePushOptions,
     });
     summary.pushResult = pushResult;
   }
@@ -320,6 +372,7 @@ export function parseCommitOptions(args) {
   let push = false;
   let force = false;
   let setUpstream = false;
+  let gpgSign = false;
   const remainingArgs = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -330,6 +383,8 @@ export function parseCommitOptions(args) {
       force = true;
     } else if (arg === '-u' || arg === '--set-upstream') {
       setUpstream = true;
+    } else if (arg === '-S' || arg === '--gpg-sign' || arg === '--gpg') {
+      gpgSign = true;
     } else {
       remainingArgs.push(arg);
     }
@@ -338,6 +393,7 @@ export function parseCommitOptions(args) {
   const message = parseCommitArgs(remainingArgs);
   return {
     message,
+    gpgSign,
     push,
     pushArgs: { force, setUpstream },
   };
@@ -353,6 +409,7 @@ Creates a validated conventional commit with spellcheck and SemVer branch safety
 
 Options:
   -m, --message <text>   Specify commit message text (supports multiple flags)
+  -S, --gpg-sign         Cryptographically sign commit with GPG (-S)
   -p, --push             Push commit to personal fork remote ('origin') immediately
   -f, --force            When used with --push, safe force-push with '--force-with-lease'
   -u, --set-upstream     When used with --push, set upstream tracking
@@ -377,6 +434,7 @@ async function main() {
   try {
     const summary = await createCommit({
       message: parsed.message,
+      gpgSign: parsed.gpgSign,
       push: parsed.push,
       pushOptions: parsed.pushArgs,
     });

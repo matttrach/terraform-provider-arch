@@ -48,14 +48,17 @@ func (d *edgeScenariosDataSource) Schema(ctx context.Context, req datasource.Sch
 						"id": schema.StringAttribute{
 							Required: true,
 						},
-						"given": schema.DynamicAttribute{
-							Optional: true,
+						"given": schema.MapAttribute{
+							ElementType: types.StringType,
+							Optional:    true,
 						},
-						"when": schema.DynamicAttribute{
-							Required: true,
+						"when": schema.MapAttribute{
+							ElementType: types.StringType,
+							Required:    true,
 						},
-						"then": schema.DynamicAttribute{
-							Required: true,
+						"then": schema.MapAttribute{
+							ElementType: types.StringType,
+							Required:    true,
 						},
 					},
 				},
@@ -84,7 +87,7 @@ func (d *edgeScenariosDataSource) Read(ctx context.Context, req datasource.ReadR
 
 	hash := sha256.New()
 	hash.Write([]byte(data.SpecLockID.ValueString() + ":edge"))
-	
+
 	data.EdgeLockID = types.StringValue(hex.EncodeToString(hash.Sum(nil)))
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)

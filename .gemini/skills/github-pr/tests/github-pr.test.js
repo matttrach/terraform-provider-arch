@@ -3,7 +3,21 @@ import test from 'node:test';
 import { getCurrentBranch, getCurrentPRNumber, getRepoDetails, sys } from '../scripts/auth.js';
 import { createPR, parseCreateArgs } from '../scripts/create_pr.js';
 import { findPR } from '../scripts/find_pr.js';
+import {
+  hideResolvedCopilotReviews,
+  isCopilotReview,
+  minimizeComment,
+  parseHideArgs,
+} from '../scripts/hide_copilot_review.js';
 import { readComments } from '../scripts/read_comments.js';
+import {
+  chunkCycles,
+  closeThread,
+  filterActionable,
+  isWindowsComment,
+  normalizeThreads,
+  parseRemediateArgs,
+} from '../scripts/remediate_pr.js';
 import { parseReplyArgs, replyComment } from '../scripts/reply-comment.js';
 import { parseResolveArgs, resolveThread } from '../scripts/resolve_comment.js';
 import { parseRespondArgs, respondComment } from '../scripts/respond_comment.js';
@@ -2177,5 +2191,321 @@ test('github-pr skill - createPR unit tests', async (t) => {
     });
 
     assert.strictEqual(capturedPayload.head, 'other-fork:my-feature');
+  });
+});
+
+test('github-pr skill - remediate_pr unit tests', async (t) => {
+  await t.test('isWindowsComment identifies Windows-specific suggestions and excludes POSIX comments', () => {
+    assert.strictEqual(isWindowsComment('Use PowerShell for execution'), true);
+    assert.strictEqual(isWindowsComment('Check cmd.exe compatibility'), true);
+    assert.strictEqual(isWindowsComment('This might fail on Windows systems'), true);
+    assert.strictEqual(isWindowsComment('Support win32 path separators'), true);
+    assert.strictEqual(isWindowsComment('Run script.bat or setup.cmd'), true);
+    assert.strictEqual(isWindowsComment('Handle backslash separator in path'), true);
+    assert.strictEqual(isWindowsComment('Check drive letter C:\\project'), true);
+
+    assert.strictEqual(isWindowsComment('Refactor async handler to return a promise'), false);
+    assert.strictEqual(isWindowsComment('Fix subject line length limit'), false);
+    assert.strictEqual(isWindowsComment(''), false);
+    assert.strictEqual(isWindowsComment(null), false);
+  });
+
+  await t.test('normalizeThreads formats raw review threads cleanly', () => {
+    const raw = [
+      {
+        id: 'PRRT_123',
+        isResolved: false,
+        comments: {
+          nodes: [
+            {
+              databaseId: 999,
+              path: 'tools/validator.js',
+              line: 42,
+              author: { login: 'copilot' },
+              body: 'Fix logic error',
+            },
+          ],
+        },
+      },
+    ];
+
+    const normalized = normalizeThreads(raw);
+    assert.strictEqual(normalized.length, 1);
+    assert.deepStrictEqual(normalized[0], {
+      threadId: 'PRRT_123',
+      isResolved: false,
+      path: 'tools/validator.js',
+      line: 42,
+      author: 'copilot',
+      body: 'Fix logic error',
+      comments: [
+        {
+          id: 999,
+          author: 'copilot',
+          body: 'Fix logic error',
+          path: 'tools/validator.js',
+          line: 42,
+        },
+      ],
+    });
+  });
+
+  await t.test('filterActionable separates resolved and Windows comments from actionable items', () => {
+    const threads = [
+      {
+        threadId: 'T1',
+        isResolved: true,
+        body: 'Already done',
+        comments: [],
+      },
+      {
+        threadId: 'T2',
+        isResolved: false,
+        body: 'Add Windows powershell support',
+        comments: [],
+      },
+      {
+        threadId: 'T3',
+        isResolved: false,
+        body: 'Validate commit subject line length',
+        comments: [],
+      },
+    ];
+
+    const { actionable, ignored } = filterActionable(threads);
+    assert.strictEqual(actionable.length, 1);
+    assert.strictEqual(actionable[0].threadId, 'T3');
+    assert.strictEqual(ignored.length, 2);
+    assert.strictEqual(ignored[0].threadId, 'T1');
+    assert.strictEqual(ignored[1].threadId, 'T2');
+  });
+
+  await t.test('chunkCycles partitions items into 2-item cycles', () => {
+    const items = ['A', 'B', 'C', 'D', 'E'];
+    const cycles = chunkCycles(items, 2);
+    assert.deepStrictEqual(cycles, [['A', 'B'], ['C', 'D'], ['E']]);
+    assert.deepStrictEqual(chunkCycles([], 2), []);
+  });
+
+  await t.test('parseRemediateArgs handles defaults and CLI flags', () => {
+    assert.deepStrictEqual(parseRemediateArgs([]), { prTarget: 'current' });
+    assert.deepStrictEqual(parseRemediateArgs(['458', '--json']), {
+      prTarget: '458',
+      json: true,
+    });
+    assert.deepStrictEqual(parseRemediateArgs(['--close', 'PRRT_123', '-m', 'Fixed issue']), {
+      prTarget: 'current',
+      close: 'PRRT_123',
+      message: 'Fixed issue',
+    });
+  });
+
+  await t.test('closeThread throws when threadId or message is missing', async () => {
+    await assert.rejects(async () => closeThread({ threadId: '', message: 'test' }), /Thread ID is required/);
+    await assert.rejects(async () => closeThread({ threadId: 'T1', message: '   ' }), /Reply message is required/);
+  });
+});
+
+test('github-pr skill - hide_copilot_review unit tests', async (t) => {
+  await t.test('isCopilotReview correctly identifies Copilot review summaries', () => {
+    const validCopilotReview = {
+      author: { login: 'copilot-pull-request-reviewer' },
+      body: '<!-- ccr-overview-v2 -->\n### 🟡 Changes recommended\nSummary...',
+    };
+    assert.strictEqual(isCopilotReview(validCopilotReview), true);
+
+    const humanReview = {
+      author: { login: 'matttrach' },
+      body: '<!-- ccr-overview-v2 --> Changes recommended',
+    };
+    assert.strictEqual(isCopilotReview(humanReview), false);
+
+    const normalBotComment = {
+      author: { login: 'copilot-pull-request-reviewer' },
+      body: 'Regular line comment without review overview markers',
+    };
+    assert.strictEqual(isCopilotReview(normalBotComment), false);
+
+    assert.strictEqual(isCopilotReview(null), false);
+    assert.strictEqual(isCopilotReview({}), false);
+  });
+
+  await t.test('parseHideArgs handles defaults, dry-run, json, and target flags', () => {
+    assert.deepStrictEqual(parseHideArgs([]), {
+      prTarget: 'current',
+      dryRun: false,
+      json: false,
+    });
+
+    assert.deepStrictEqual(parseHideArgs(['458', '--dry-run', '--json']), {
+      prTarget: '458',
+      dryRun: true,
+      json: true,
+    });
+
+    assert.deepStrictEqual(parseHideArgs(['-n', '-h']), {
+      prTarget: 'current',
+      dryRun: true,
+      json: false,
+      help: true,
+    });
+  });
+
+  await t.test('minimizeComment throws when subjectId is missing', async () => {
+    await assert.rejects(async () => minimizeComment({ octokit: {}, subjectId: '' }), /subjectId is required/);
+  });
+
+  await t.test('minimizeComment invokes GraphQL mutation with classifier', async () => {
+    let capturedQuery = null;
+    let capturedVariables = null;
+    const mockOctokit = {
+      graphql: async (query, vars) => {
+        capturedQuery = query;
+        capturedVariables = vars;
+        return {
+          minimizeComment: {
+            minimizedComment: {
+              isMinimized: true,
+              minimizedReason: 'resolved',
+            },
+          },
+        };
+      },
+    };
+
+    const res = await minimizeComment({
+      octokit: mockOctokit,
+      subjectId: 'PRR_123',
+      classifier: 'RESOLVED',
+    });
+
+    assert.strictEqual(res.isMinimized, true);
+    assert.strictEqual(res.minimizedReason, 'resolved');
+    assert.ok(capturedQuery.includes('minimizeComment'));
+    assert.deepStrictEqual(capturedVariables, {
+      input: {
+        subjectId: 'PRR_123',
+        classifier: 'RESOLVED',
+      },
+    });
+  });
+
+  await t.test('hideResolvedCopilotReviews minimizes reviews when associated threads are resolved', async () => {
+    const minimizedIds = [];
+    const mockOctokit = {
+      graphql: async (query, vars) => {
+        if (query.includes('MinimizeComment')) {
+          minimizedIds.push(vars.input.subjectId);
+          return {
+            minimizeComment: {
+              minimizedComment: { isMinimized: true, minimizedReason: 'resolved' },
+            },
+          };
+        }
+        return {
+          repository: {
+            pullRequest: {
+              reviewThreads: {
+                nodes: [
+                  {
+                    id: 'PRRT_1',
+                    isResolved: true,
+                    comments: { nodes: [{ databaseId: 101 }] },
+                  },
+                  {
+                    id: 'PRRT_2',
+                    isResolved: true,
+                    comments: { nodes: [{ databaseId: 102 }] },
+                  },
+                ],
+              },
+              reviews: {
+                pageInfo: { hasNextPage: false },
+                nodes: [
+                  {
+                    id: 'PRR_COPILOT_RESOLVED',
+                    databaseId: 501,
+                    author: { login: 'copilot-pull-request-reviewer' },
+                    body: '<!-- ccr-overview-v2 -->\n### 🟡 Changes recommended',
+                    isMinimized: false,
+                    comments: { nodes: [{ databaseId: 101 }, { databaseId: 102 }] },
+                  },
+                  {
+                    id: 'PRR_COPILOT_ALREADY_MINIMIZED',
+                    databaseId: 502,
+                    author: { login: 'copilot-pull-request-reviewer' },
+                    body: '<!-- ccr-overview-v2 -->\n### 🟡 Changes recommended',
+                    isMinimized: true,
+                    comments: { nodes: [{ databaseId: 101 }] },
+                  },
+                ],
+              },
+            },
+          },
+        };
+      },
+    };
+
+    const res = await hideResolvedCopilotReviews({
+      octokit: mockOctokit,
+      owner: 'rancher',
+      repo: 'terraform-provider-file',
+      prNumber: 458,
+    });
+
+    assert.strictEqual(res.hiddenCount, 1);
+    assert.strictEqual(res.hiddenReviews[0].id, 'PRR_COPILOT_RESOLVED');
+    assert.deepStrictEqual(minimizedIds, ['PRR_COPILOT_RESOLVED']);
+  });
+
+  await t.test('hideResolvedCopilotReviews skips minimization when associated threads are unresolved', async () => {
+    const minimizedIds = [];
+    const mockOctokit = {
+      graphql: async (query, vars) => {
+        if (query.includes('MinimizeComment')) {
+          minimizedIds.push(vars.input.subjectId);
+          return {};
+        }
+        return {
+          repository: {
+            pullRequest: {
+              reviewThreads: {
+                nodes: [
+                  {
+                    id: 'PRRT_1',
+                    isResolved: false,
+                    comments: { nodes: [{ databaseId: 101 }] },
+                  },
+                ],
+              },
+              reviews: {
+                pageInfo: { hasNextPage: false },
+                nodes: [
+                  {
+                    id: 'PRR_COPILOT_UNRESOLVED',
+                    databaseId: 503,
+                    author: { login: 'copilot-pull-request-reviewer' },
+                    body: '<!-- ccr-overview-v2 -->\n### 🟡 Changes recommended',
+                    isMinimized: false,
+                    comments: { nodes: [{ databaseId: 101 }] },
+                  },
+                ],
+              },
+            },
+          },
+        };
+      },
+    };
+
+    const res = await hideResolvedCopilotReviews({
+      octokit: mockOctokit,
+      owner: 'rancher',
+      repo: 'terraform-provider-file',
+      prNumber: 458,
+    });
+
+    assert.strictEqual(res.hiddenCount, 0);
+    assert.strictEqual(res.skippedReviews.length, 1);
+    assert.strictEqual(minimizedIds.length, 0);
   });
 });

@@ -531,6 +531,7 @@ test('runRalphLoop core lifecycle and control flow', async (t) => {
     const result = await runRalphLoop({
       requireInitialDiff: true,
       captureState: mockCapture,
+      validator: async () => ({ success: true }),
       sessionRunner: async () => {
         sessionCalled = true;
         return 'output';

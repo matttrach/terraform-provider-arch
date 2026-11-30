@@ -11,7 +11,7 @@ export const CANONICAL_UPSTREAM_PATTERNS = [/[/:](rancher)\//i, /[/:](rancher-sa
  * @param {string} params.branch - Target branch name
  * @param {Array<{name: string, refs?: {push?: string, fetch?: string}}>} [params.remotesList] - List of configured remotes
  */
-export function validatePushTarget({ remote = 'origin', branch, remotesList = [] }) {
+export function validatePushTarget({ remote = 'origin', branch, remotesList = [], allowedOwner = null }) {
   if (!branch || branch === 'HEAD') {
     throw new Error('Cannot push on a detached HEAD.');
   }
@@ -44,12 +44,42 @@ export function validatePushTarget({ remote = 'origin', branch, remotesList = []
       );
     }
     const pushUrl = targetRemoteInfo.refs?.push || targetRemoteInfo.refs?.fetch || '';
+    if (!pushUrl || !pushUrl.trim()) {
+      throw new Error(
+        `Remote '${remote}' has no configured push or fetch URL. Pushes must fail closed when remote destination cannot be verified.`,
+      );
+    }
     for (const pattern of CANONICAL_UPSTREAM_PATTERNS) {
       if (pattern.test(pushUrl)) {
         throw new Error(
           `Pushing to canonical upstream repository URL (${pushUrl}) is strictly prohibited. Pushes must target your personal non-rancher fork remote ('origin').`,
         );
       }
+    }
+
+    const cleanedUrl = pushUrl.trim().replace(/\.git$/, '');
+    const urlMatch = cleanedUrl.match(/[:/]([^/]+)\/([^/]+)$/);
+    if (!urlMatch) {
+      throw new Error(
+        `Push URL '${pushUrl}' does not match expected GitHub repository format. Pushes must target your personal fork remote.`,
+      );
+    }
+
+    const forkOwner = urlMatch[1].toLowerCase();
+    const expectedOwner = (
+      allowedOwner ||
+      process.env.ALLOWED_FORK_OWNER ||
+      process.env.GH_USER ||
+      process.env.GITHUB_USER ||
+      ''
+    )
+      .toLowerCase()
+      .trim();
+
+    if (expectedOwner && forkOwner !== expectedOwner) {
+      throw new Error(
+        `Push destination fork owner '${urlMatch[1]}' does not match expected fork identity '${expectedOwner}'. Pushes must target your personal fork remote ('origin').`,
+      );
     }
   }
 }
@@ -86,13 +116,16 @@ export async function checkBranchAncestry({ git, remote, branch }) {
   }
 
   try {
-    const countStr = await git.raw(['rev-list', '--count', `HEAD..${remote}/${branch}`]);
+    const countStr = await git.raw(['rev-list', '--count', `${branch}..${remote}/${branch}`]);
     const behindCount = parseInt(countStr.trim(), 10);
     if (!isNaN(behindCount) && behindCount > 0) {
       return { isBehind: true, behindCount };
     }
-  } catch {
-    // Remote ref does not exist locally; safe to proceed
+  } catch (err) {
+    throw new Error(
+      `Failed to compare ancestry between local branch '${branch}' and remote '${remote}/${branch}': ${err?.message || err}. Ancestry check must fail closed on rev-list comparison failure.`,
+      { cause: err },
+    );
   }
 
   return { isBehind: false, behindCount: 0 };
@@ -141,12 +174,31 @@ export async function pushBranch({
 
   validatePushTarget({ remote, branch: targetBranch, remotesList });
 
-  if (!force && !dryRun) {
-    const ancestry = await checkBranchAncestry({ git, remote, branch: targetBranch });
-    if (ancestry.isBehind) {
-      throw new Error(
-        `Local branch '${targetBranch}' is behind '${remote}/${targetBranch}' by ${ancestry.behindCount} commit(s). Pull or rebase remote changes before pushing, or use --force to overwrite.`,
-      );
+  if (!dryRun) {
+    if (force) {
+      try {
+        await git.fetch(remote, targetBranch);
+      } catch (err) {
+        const errMsg = (err?.message || '').toLowerCase();
+        const isMissingBranch =
+          errMsg.includes("couldn't find remote ref") ||
+          errMsg.includes('could not find remote ref') ||
+          (errMsg.includes('remote branch') && errMsg.includes('not found')) ||
+          errMsg.includes('did not match any file(s) known to git');
+        if (!isMissingBranch) {
+          throw new Error(
+            `Failed to refresh tracking ref for '${remote}/${targetBranch}' prior to force-with-lease: ${err?.message || err}. Force push must fail closed when remote is unreachable.`,
+            { cause: err },
+          );
+        }
+      }
+    } else {
+      const ancestry = await checkBranchAncestry({ git, remote, branch: targetBranch });
+      if (ancestry.isBehind) {
+        throw new Error(
+          `Local branch '${targetBranch}' is behind '${remote}/${targetBranch}' by ${ancestry.behindCount} commit(s). Pull or rebase remote changes before pushing, or use --force to overwrite.`,
+        );
+      }
     }
   }
 
@@ -169,7 +221,7 @@ export async function pushBranch({
     force,
     setUpstream,
     dryRun,
-    pushed: true,
+    pushed: !dryRun,
   };
 }
 
@@ -274,11 +326,15 @@ async function main() {
       dryRun: parsed.dryRun,
     });
 
+    if (summary.dryRun) {
+      console.log(
+        `ℹ️ [DRY RUN] Validated push for branch '${summary.branch}' to remote '${summary.remote}'. No changes pushed.`,
+      );
+      return;
+    }
+
     const forceNotice = summary.force ? ' (with --force-with-lease)' : '';
-    const dryRunNotice = summary.dryRun ? ' [dry-run]' : '';
-    console.log(
-      `✅ Successfully pushed branch '${summary.branch}' to remote '${summary.remote}'${forceNotice}${dryRunNotice}!`,
-    );
+    console.log(`✅ Successfully pushed branch '${summary.branch}' to remote '${summary.remote}'${forceNotice}!`);
   } catch (err) {
     console.error(`❌ Error: ${err.message}`);
     process.exit(1);

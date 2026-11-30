@@ -6,6 +6,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
 var (
@@ -63,6 +64,26 @@ func (r *compositionRootResource) Create(ctx context.Context, req resource.Creat
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	crIR := ir.CompositionRoot{
+		Name: data.Name.ValueString(),
+	}
+
+	var ucs []types.String
+	resp.Diagnostics.Append(data.UseCases.ElementsAs(ctx, &ucs, false)...)
+	for _, uc := range ucs {
+		crIR.UseCases = append(crIR.UseCases, uc.ValueString())
+	}
+
+	var adapters []types.String
+	resp.Diagnostics.Append(data.Adapters.ElementsAs(ctx, &adapters, false)...)
+	for _, a := range adapters {
+		crIR.Adapters = append(crIR.Adapters, a.ValueString())
+	}
+
+	// TODO: Pass crIR to the AST generator
+	_ = crIR
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
@@ -84,4 +105,5 @@ func (r *compositionRootResource) Update(ctx context.Context, req resource.Updat
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *compositionRootResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {}
+func (r *compositionRootResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+}

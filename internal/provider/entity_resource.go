@@ -2,10 +2,16 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/matttrach/terraform-provider-arch/internal/ast/go_ast"
+	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
 var (
@@ -17,7 +23,9 @@ func NewEntityResource() resource.Resource {
 	return &entityResource{}
 }
 
-type entityResource struct{}
+type entityResource struct{
+	targetPath string
+}
 
 type entityResourceModel struct {
 	Name   types.String `tfsdk:"name"`
@@ -48,6 +56,12 @@ func (r *entityResource) Configure(ctx context.Context, req resource.ConfigureRe
 	if req.ProviderData == nil {
 		return
 	}
+	pd, ok := req.ProviderData.(*providerData)
+	if !ok {
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *providerData")
+		return
+	}
+	r.targetPath = pd.TargetPath
 }
 
 func (r *entityResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -56,6 +70,70 @@ func (r *entityResource) Create(ctx context.Context, req resource.CreateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	entityIR := ir.Entity{
+		Name:   data.Name.ValueString(),
+		Domain: data.Domain.ValueString(),
+	}
+
+	if r.targetPath == "" {
+		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	release, err := coordinator.Global.Lock(r.targetPath)
+	if err != nil {
+		resp.Diagnostics.AddError("File Lock Error", err.Error())
+		return
+	}
+	defer release()
+
+	sw, err := coordinator.NewStagingWorkspace(r.targetPath)
+	if err != nil {
+		resp.Diagnostics.AddError("Staging Error", err.Error())
+		return
+	}
+	defer sw.Cleanup()
+
+	domainDir := filepath.Join(sw.StagingPath, "domain", entityIR.Domain)
+	if err := os.MkdirAll(domainDir, 0755); err != nil {
+		resp.Diagnostics.AddError("Staging IO Error", err.Error())
+		return
+	}
+
+	entityFile := filepath.Join(domainDir, fmt.Sprintf("%s.go", data.Name.ValueString()))
+	var editor *go_ast.Editor
+	if _, err := os.Stat(entityFile); os.IsNotExist(err) {
+		editor, err = go_ast.NewFile(entityIR.Domain)
+		if err != nil {
+			resp.Diagnostics.AddError("AST Error", err.Error())
+			return
+		}
+	} else {
+		editor, err = go_ast.ParseFile(entityFile)
+		if err != nil {
+			resp.Diagnostics.AddError("AST Parse Error", err.Error())
+			return
+		}
+	}
+
+	editor.GenerateEntity(entityIR)
+
+	if err := editor.SaveToFile(entityFile); err != nil {
+		resp.Diagnostics.AddError("AST Save Error", err.Error())
+		return
+	}
+
+	if err := sw.Verify(); err != nil {
+		resp.Diagnostics.AddError("TDD Verification Failed", err.Error())
+		return
+	}
+
+	if err := sw.Commit(); err != nil {
+		resp.Diagnostics.AddError("Staging Commit Error", err.Error())
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
@@ -77,4 +155,5 @@ func (r *entityResource) Update(ctx context.Context, req resource.UpdateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *entityResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {}
+func (r *entityResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+}

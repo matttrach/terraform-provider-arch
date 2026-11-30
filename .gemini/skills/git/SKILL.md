@@ -34,6 +34,10 @@ The `git` skill provides a safe, curated, and standardized set of Git utilities 
   ```bash
   node ./scripts/get_staged_files.js [--name-only]
   ```
+- **Inspect Files in a Commit**: List all file paths changed, added, or deleted in a specific commit, ref, or HEAD (with seamless root-commit support):
+  ```bash
+  node ./scripts/get_commit_files.js [commit_or_ref] [--json]
+  ```
 
 ### 2. Review Detailed Diffs
 

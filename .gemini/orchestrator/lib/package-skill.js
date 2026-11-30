@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 import { Buffer } from 'node:buffer';
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
+
+const deflateRawAsync = promisify(zlib.deflateRaw);
 
 /**
  * Calculates DOS date and time for ZIP header from Date object.
@@ -23,15 +26,15 @@ function toDosDateTime(date = new Date()) {
 }
 
 /**
- * Creates a ZIP buffer from a directory recursively.
+ * Creates a ZIP buffer from a directory recursively using async I/O.
  * @param {string} sourceDir
- * @returns {Buffer}
+ * @returns {Promise<Buffer>}
  */
-export function zipDirectory(sourceDir) {
+export async function zipDirectory(sourceDir) {
   const entries = [];
 
-  function walk(dir, relPath = '') {
-    const files = fs.readdirSync(dir, { withFileTypes: true });
+  async function walk(dir, relPath = '') {
+    const files = await fs.readdir(dir, { withFileTypes: true });
     // Sort files for deterministic ZIP ordering
     files.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -43,10 +46,9 @@ export function zipDirectory(sourceDir) {
       const entryRelPath = relPath ? `${relPath}/${f.name}` : f.name;
 
       if (f.isDirectory()) {
-        walk(fullPath, entryRelPath);
+        await walk(fullPath, entryRelPath);
       } else if (f.isFile()) {
-        const data = fs.readFileSync(fullPath);
-        const stat = fs.statSync(fullPath);
+        const [data, stat] = await Promise.all([fs.readFile(fullPath), fs.stat(fullPath)]);
         entries.push({
           name: entryRelPath.replace(/\\/g, '/'),
           data,
@@ -56,7 +58,7 @@ export function zipDirectory(sourceDir) {
     }
   }
 
-  walk(sourceDir);
+  await walk(sourceDir);
 
   const localHeaders = [];
   const centralHeaders = [];
@@ -68,8 +70,8 @@ export function zipDirectory(sourceDir) {
     const uncompressed = entry.data;
     const crc = zlib.crc32(uncompressed);
 
-    // Compress with deflateRaw
-    const compressed = zlib.deflateRawSync(uncompressed);
+    // Compress with deflateRaw asynchronously
+    const compressed = await deflateRawAsync(uncompressed);
     const useDeflate = compressed.length < uncompressed.length;
     const method = useDeflate ? 8 : 0;
     const body = useDeflate ? compressed : uncompressed;
@@ -138,31 +140,33 @@ export function zipDirectory(sourceDir) {
 }
 
 /**
- * Packages a skill directory into a .skill file.
+ * Packages a skill directory into a .skill file asynchronously.
  * @param {string} skillDir
  * @param {string} outputDir
- * @returns {string} Path to packaged .skill file
+ * @returns {Promise<string>} Path to packaged .skill file
  */
-export function packageSkill(skillDir, outputDir) {
+export async function packageSkill(skillDir, outputDir) {
   const skillName = path.basename(skillDir);
   const skillMdPath = path.join(skillDir, 'SKILL.md');
 
-  if (!fs.existsSync(skillMdPath)) {
+  try {
+    await fs.access(skillMdPath);
+  } catch {
     throw new Error(`SKILL.md not found in ${skillDir}`);
   }
 
-  const content = fs.readFileSync(skillMdPath, 'utf8');
+  const content = await fs.readFile(skillMdPath, 'utf8');
   if (content.includes('TODO')) {
     throw new Error(`Unresolved TODO found in ${skillMdPath}`);
   }
 
-  const zipBuf = zipDirectory(skillDir);
+  const zipBuf = await zipDirectory(skillDir);
   const outputPath = path.join(outputDir, `${skillName}.skill`);
-  fs.writeFileSync(outputPath, zipBuf);
+  await fs.writeFile(outputPath, zipBuf);
   return outputPath;
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   if (args.length < 1) {
     console.error('Usage: package-skill.js <skill-dir> [output-dir]');
@@ -173,7 +177,7 @@ function main() {
   const outputDir = args[1] ? path.resolve(args[1]) : path.dirname(skillDir);
 
   try {
-    const out = packageSkill(skillDir, outputDir);
+    const out = await packageSkill(skillDir, outputDir);
     console.log(`✅ Successfully packaged skill to: ${out}`);
   } catch (err) {
     console.error(`❌ Error packaging skill: ${err.message}`);

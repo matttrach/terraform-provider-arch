@@ -5,7 +5,6 @@ package provider
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -33,7 +32,7 @@ type ArchProvider struct {
 
 // ArchProviderModel describes the provider data model.
 type ArchProviderModel struct {
-	Endpoint types.String `tfsdk:"endpoint"`
+	TargetPath types.String `tfsdk:"target_path"`
 }
 
 func (p *ArchProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -44,12 +43,17 @@ func (p *ArchProvider) Metadata(ctx context.Context, req provider.MetadataReques
 func (p *ArchProvider) Schema(ctx context.Context, req provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Attributes: map[string]schema.Attribute{
-			"endpoint": schema.StringAttribute{
-				MarkdownDescription: "Example provider attribute",
-				Optional:            true,
+			"target_path": schema.StringAttribute{
+				MarkdownDescription: "The absolute or relative path to the target repository checkout.",
+				Required:            true,
 			},
 		},
 	}
+}
+
+// providerData holds configuration info for resources
+type providerData struct {
+	TargetPath string
 }
 
 func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
@@ -61,13 +65,12 @@ func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		return
 	}
 
-	// Configuration values are now available.
-	// if data.Endpoint.IsNull() { /* ... */ }
+	pd := &providerData{
+		TargetPath: data.TargetPath.ValueString(),
+	}
 
-	// Example client configuration for data sources and resources
-	client := http.DefaultClient
-	resp.DataSourceData = client
-	resp.ResourceData = client
+	resp.DataSourceData = pd
+	resp.ResourceData = pd
 }
 
 func (p *ArchProvider) Resources(ctx context.Context) []func() resource.Resource {
