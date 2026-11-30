@@ -72,11 +72,11 @@ func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 
 func (p *ArchProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
-		// NewArchEntityResource,
-		// NewArchPortResource,
-		// NewArchUseCaseResource,
-		// NewArchAdapterResource,
-		// NewArchCompositionRootResource,
+		NewEntityResource,
+		NewPortResource,
+		NewUseCaseResource,
+		NewAdapterResource,
+		NewCompositionRootResource,
 	}
 }
 
