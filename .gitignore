@@ -37,8 +37,9 @@ report.json
 
 # Keep windows files with windows line endings
 *.winfile eol=crlf
-
-.gemini/node_modules
+*/node_modules
 plans/**
+.agents/tmp/**
+.agents/tmp
 .gemini/tmp/**
 .gemini/tmp
