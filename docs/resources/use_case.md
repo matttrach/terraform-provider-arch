@@ -45,8 +45,11 @@ resource "arch_port" "payment_reader" {
 
 # Writes application/IssueRefund.go and one test per scenario to
 # application/IssueRefund_test.go (.ts and .spec.ts for TypeScript).
+# In Go, the ports are imported from <module>/domain/<domain>, with <module>
+# read from the target's go.mod.
 resource "arch_use_case" "issue_refund" {
   name         = "IssueRefund"
+  domain       = data.arch_behavior_spec.issue_refund.domain
   spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
   scenarios    = data.arch_behavior_spec.issue_refund.scenarios
   dependencies = {
@@ -61,6 +64,7 @@ resource "arch_use_case" "issue_refund" {
 
 ### Required
 
+- `domain` (String) The domain whose ports the use case depends on. In Go it is imported as `<module>/domain/<domain>`, where `<module>` is read from the target's `go.mod`.
 - `name` (String) The name of the use case.
 - `spec_lock_id` (String) The SHA-256 lock ID of the behavior specification.
 

@@ -1,0 +1,84 @@
+// Copyright (c) matttrach
+
+package go_ast_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/matttrach/terraform-provider-arch/internal/ast/go_ast"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
+)
+
+// normalize collapses all whitespace so assertions are independent of gofmt alignment.
+func normalize(b []byte) string {
+	return strings.Join(strings.Fields(string(b)), " ")
+}
+
+func generateUseCase(t *testing.T, uc *ir.UseCase, modulePath string) string {
+	t.Helper()
+	editor, err := go_ast.ParseSource([]byte("package application\n"))
+	if err != nil {
+		t.Fatalf("failed to parse: %v", err)
+	}
+	editor.GenerateUseCase(uc, modulePath)
+	out, err := editor.Bytes()
+	if err != nil {
+		t.Fatalf("failed to restore: %v", err)
+	}
+	return normalize(out)
+}
+
+func TestEditor_GenerateUseCase(t *testing.T) {
+	t.Run("imports the domain package from the module path", func(t *testing.T) {
+		got := generateUseCase(t, &ir.UseCase{
+			Name:   "IssueRefund",
+			Domain: "billing",
+			Dependencies: map[string]ir.Dependency{
+				"Payments": {Port: "PaymentReader", Method: "GetPayment"},
+			},
+		}, "github.com/acme/shop")
+
+		wantImport := `billing "github.com/acme/shop/domain/billing"`
+		if !strings.Contains(got, wantImport) {
+			t.Errorf("expected import %s, got:\n%s", wantImport, got)
+		}
+		wantStruct := "type IssueRefund struct { Payments billing.PaymentReader }"
+		if !strings.Contains(got, wantStruct) {
+			t.Errorf("expected struct %q, got:\n%s", wantStruct, got)
+		}
+		if strings.Contains(got, "example.com/mytarget") {
+			t.Errorf("unexpected hard-coded module path, got:\n%s", got)
+		}
+	})
+
+	t.Run("orders dependency fields by name", func(t *testing.T) {
+		uc := &ir.UseCase{
+			Name:   "IssueRefund",
+			Domain: "refunds",
+			Dependencies: map[string]ir.Dependency{
+				"Payments": {Port: "PaymentReader"},
+				"Accounts": {Port: "AccountReader"},
+				"Ledger":   {Port: "LedgerWriter"},
+			},
+		}
+		want := "type IssueRefund struct { Accounts refunds.AccountReader Ledger refunds.LedgerWriter Payments refunds.PaymentReader }"
+		// Map iteration order is randomized; repeat to catch non-determinism.
+		for i := 0; i < 10; i++ {
+			if got := generateUseCase(t, uc, "example.com/m"); !strings.Contains(got, want) {
+				t.Fatalf("expected struct %q, got:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("adds no import without dependencies", func(t *testing.T) {
+		got := generateUseCase(t, &ir.UseCase{Name: "IssueRefund", Domain: "refunds"}, "github.com/acme/shop")
+
+		if strings.Contains(got, "import") {
+			t.Errorf("expected no import, got:\n%s", got)
+		}
+		if !strings.Contains(got, "type IssueRefund struct") {
+			t.Errorf("expected struct IssueRefund, got:\n%s", got)
+		}
+	})
+}

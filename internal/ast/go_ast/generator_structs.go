@@ -4,6 +4,7 @@ package go_ast
 
 import (
 	"go/token"
+	"sort"
 	"strings"
 
 	"github.com/dave/dst"
@@ -37,16 +38,25 @@ func (e *Editor) GenerateAdapter(adapter ir.Adapter) {
 }
 
 // GenerateUseCase synthesizes a use case struct holding port dependencies.
-func (e *Editor) GenerateUseCase(uc *ir.UseCase) {
-	// For MVP, assume target repository module is example.com/mytarget
-	// A robust solution would read go.mod to get the module name.
-	e.EnsureImport("example.com/mytarget/domain/refunds", "refunds")
+// Ports are referenced from the <modulePath>/domain/<uc.Domain> package, which
+// is imported only when the use case has dependencies. Fields are ordered by
+// dependency name so regeneration is deterministic.
+func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
+	depNames := make([]string, 0, len(uc.Dependencies))
+	for depName := range uc.Dependencies {
+		depNames = append(depNames, depName)
+	}
+	sort.Strings(depNames)
+
+	if len(depNames) > 0 {
+		e.EnsureImport(modulePath+"/domain/"+uc.Domain, uc.Domain)
+	}
 
 	var fields []*dst.Field
-	for depName, dep := range uc.Dependencies {
+	for _, depName := range depNames {
 		fields = append(fields, &dst.Field{
 			Names: []*dst.Ident{{Name: depName}},
-			Type:  &dst.SelectorExpr{X: &dst.Ident{Name: "refunds"}, Sel: &dst.Ident{Name: dep.Port}},
+			Type:  &dst.SelectorExpr{X: &dst.Ident{Name: uc.Domain}, Sel: &dst.Ident{Name: uc.Dependencies[depName].Port}},
 		})
 	}
 	e.AddStruct(uc.Name, fields)

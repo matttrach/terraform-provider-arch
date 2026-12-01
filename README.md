@@ -207,6 +207,7 @@ resource "arch_port" "payment_reader" {
 
 resource "arch_use_case" "issue_refund" {
   name         = "IssueRefund"
+  domain       = data.arch_behavior_spec.issue_refund.domain
   spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
   scenarios    = data.arch_behavior_spec.issue_refund.scenarios
   dependencies = {
@@ -216,7 +217,7 @@ resource "arch_use_case" "issue_refund" {
 }
 ```
 
-…produces this code in the target repository (`application/IssueRefund.go`):
+…produces this code in the target repository (`application/IssueRefund.go`). The import path is the module declared in the target's `go.mod` (here `example.com/mytarget`) followed by `domain/<domain>`:
 
 ```go
 package application
@@ -350,7 +351,7 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ Provider schema for all 5 resources and 2 data sources
 - ✅ HCL → IR translation for every resource
 - ✅ `arch_entity` generates domain structs through the full shadow staging pipeline
-- ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`
+- ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`.
 - ✅ Per-path concurrency locking
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
@@ -363,7 +364,6 @@ The project is being built in six milestones, following the [technical blueprint
 - `arch_port`, `arch_adapter`, and `arch_composition_root` store configuration in state but don't generate code yet.
 - `spec_lock_id` is currently a hash of `domain:use_case` only. It doesn't yet cover the whole spec.
 - The SOLID dependency-inversion check and the CEL security-policy evaluator exist but aren't called during apply.
-- Use case imports are hard-coded to `example.com/mytarget/domain/refunds`. The target module path isn't read from `go.mod` yet.
 - Generated TypeScript isn't type-checked, and unused TypeScript imports aren't pruned.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
 

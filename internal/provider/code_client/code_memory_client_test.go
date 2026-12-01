@@ -49,6 +49,25 @@ func TestMemoryCodeClient_LocateAndRemove(t *testing.T) {
 	}
 }
 
+func TestMemoryCodeClient_WriteUseCaseRecordsTheIR(t *testing.T) {
+	client := &c.MemoryCodeClient{}
+	path := "application/RefundPayment.go"
+	uc := &ir.UseCase{Name: "RefundPayment", Domain: "refunds"}
+	if err := client.WriteUseCase(path, "go", uc); err != nil {
+		t.Fatal(err)
+	}
+	uc.Domain = "billing" // later caller mutations must not leak into the record
+	if got := client.UseCases[path].Domain; got != "refunds" {
+		t.Errorf("expected the recorded domain refunds, got %q", got)
+	}
+	if err := client.WriteUseCase(path, "go", &ir.UseCase{Name: "RefundPayment", Domain: "ledger"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.UseCases[path].Domain; got != "ledger" {
+		t.Errorf("expected the last written domain ledger, got %q", got)
+	}
+}
+
 func TestTestSymbol(t *testing.T) {
 	testCases := []struct {
 		language string
