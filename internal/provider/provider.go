@@ -33,6 +33,7 @@ type ArchProvider struct {
 // ArchProviderModel describes the provider data model.
 type ArchProviderModel struct {
 	TargetPath types.String `tfsdk:"target_path"`
+	Language   types.String `tfsdk:"language"`
 }
 
 func (p *ArchProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -47,6 +48,10 @@ func (p *ArchProvider) Schema(ctx context.Context, req provider.SchemaRequest, r
 				MarkdownDescription: "The absolute or relative path to the target repository checkout.",
 				Required:            true,
 			},
+			"language": schema.StringAttribute{
+				MarkdownDescription: "The target language for code generation (e.g. 'go' or 'typescript'). Defaults to 'go'.",
+				Optional:            true,
+			},
 		},
 	}
 }
@@ -54,6 +59,7 @@ func (p *ArchProvider) Schema(ctx context.Context, req provider.SchemaRequest, r
 // providerData holds configuration info for resources.
 type providerData struct {
 	TargetPath string
+	Language   string
 }
 
 func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
@@ -65,8 +71,14 @@ func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		return
 	}
 
+	lang := data.Language.ValueString()
+	if lang == "" {
+		lang = "go"
+	}
+
 	pd := &providerData{
 		TargetPath: data.TargetPath.ValueString(),
+		Language:   lang,
 	}
 
 	resp.DataSourceData = pd

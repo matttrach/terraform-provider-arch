@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/matttrach/terraform-provider-arch/internal/ast/go_ast"
+	"github.com/matttrach/terraform-provider-arch/internal/ast/ts_ast"
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/validator"
@@ -28,6 +29,7 @@ func NewUseCaseResource() resource.Resource {
 
 type useCaseResource struct {
 	targetPath string
+	language   string
 }
 
 type dependencyModel struct {
@@ -113,6 +115,7 @@ func (r *useCaseResource) Configure(ctx context.Context, req resource.ConfigureR
 		return
 	}
 	r.targetPath = pd.TargetPath
+	r.language = pd.Language
 }
 
 func (r *useCaseResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -167,91 +170,96 @@ func (r *useCaseResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	ucFile := filepath.Join(appDir, fmt.Sprintf("%s.go", ucIR.Name))
-	var editor *go_ast.Editor
-	if _, err := os.Stat(ucFile); os.IsNotExist(err) {
-		editor, err = go_ast.NewFile("application")
-		if err != nil {
-			resp.Diagnostics.AddError("AST Error", err.Error())
+	var scenarios []ir.Scenario
+	if !data.Scenarios.IsNull() && !data.Scenarios.IsUnknown() {
+		var tfsdkScenarios []scenarioModel
+		resp.Diagnostics.Append(data.Scenarios.ElementsAs(ctx, &tfsdkScenarios, false)...)
+		for _, s := range tfsdkScenarios {
+			scenario := ir.Scenario{
+				ID:    s.ID.ValueString(),
+				Given: make(map[string]string),
+				When:  make(map[string]string),
+				Then:  make(map[string]string),
+			}
+
+			if !s.Given.IsNull() {
+				resp.Diagnostics.Append(s.Given.ElementsAs(ctx, &scenario.Given, false)...)
+			}
+			if !s.When.IsNull() {
+				resp.Diagnostics.Append(s.When.ElementsAs(ctx, &scenario.When, false)...)
+			}
+			if !s.Then.IsNull() {
+				resp.Diagnostics.Append(s.Then.ElementsAs(ctx, &scenario.Then, false)...)
+			}
+
+			scenarios = append(scenarios, scenario)
+		}
+	}
+
+	if r.language == "typescript" {
+		ucFile := filepath.Join(appDir, fmt.Sprintf("%s.ts", ucIR.Name))
+		if err := ts_ast.GenerateUseCase(ucFile, ucIR); err != nil {
+			resp.Diagnostics.AddError("TS AST Error", err.Error())
 			return
+		}
+		if len(scenarios) > 0 {
+			testFile := filepath.Join(appDir, fmt.Sprintf("%s.spec.ts", ucIR.Name))
+			if err := ts_ast.GenerateUseCaseTest(testFile, ucIR, scenarios); err != nil {
+				resp.Diagnostics.AddError("TS AST Test Error", err.Error())
+				return
+			}
 		}
 	} else {
-		editor, err = go_ast.ParseFile(ucFile)
-		if err != nil {
-			resp.Diagnostics.AddError("AST Parse Error", err.Error())
-			return
-		}
-	}
-
-	editor.GenerateUseCase(ucIR)
-
-	if err := editor.SaveToFile(ucFile); err != nil {
-		resp.Diagnostics.AddError("AST Save Error", err.Error())
-		return
-	}
-
-	// Generate tests if scenarios exist in the Terraform state
-	var tfsdkScenarios []scenarioModel
-	if !data.Scenarios.IsNull() && !data.Scenarios.IsUnknown() {
-		resp.Diagnostics.Append(data.Scenarios.ElementsAs(ctx, &tfsdkScenarios, false)...)
-	}
-
-	var scenarios []ir.Scenario
-	for _, s := range tfsdkScenarios {
-		scenario := ir.Scenario{
-			ID:    s.ID.ValueString(),
-			Given: make(map[string]string),
-			When:  make(map[string]string),
-			Then:  make(map[string]string),
-		}
-
-		var given map[string]string
-		if !s.Given.IsNull() {
-			resp.Diagnostics.Append(s.Given.ElementsAs(ctx, &given, false)...)
-			scenario.Given = given
-		}
-
-		var when map[string]string
-		if !s.When.IsNull() {
-			resp.Diagnostics.Append(s.When.ElementsAs(ctx, &when, false)...)
-			scenario.When = when
-		}
-
-		var then map[string]string
-		if !s.Then.IsNull() {
-			resp.Diagnostics.Append(s.Then.ElementsAs(ctx, &then, false)...)
-			scenario.Then = then
-		}
-
-		scenarios = append(scenarios, scenario)
-	}
-
-	if len(scenarios) > 0 {
-		testFile := filepath.Join(appDir, fmt.Sprintf("%s_test.go", ucIR.Name))
-		var testEditor *go_ast.Editor
-		if _, err := os.Stat(testFile); os.IsNotExist(err) {
-			testEditor, err = go_ast.NewFile("application_test")
+		ucFile := filepath.Join(appDir, fmt.Sprintf("%s.go", ucIR.Name))
+		var editor *go_ast.Editor
+		if _, err := os.Stat(ucFile); os.IsNotExist(err) {
+			editor, err = go_ast.NewFile("application")
 			if err != nil {
 				resp.Diagnostics.AddError("AST Error", err.Error())
 				return
 			}
 		} else {
-			testEditor, err = go_ast.ParseFile(testFile)
+			editor, err = go_ast.ParseFile(ucFile)
 			if err != nil {
 				resp.Diagnostics.AddError("AST Parse Error", err.Error())
 				return
 			}
 		}
 
-		testEditor.GenerateUseCaseTest(ucIR, scenarios)
+		editor.GenerateUseCase(ucIR)
 
-		if err := testEditor.SaveToFile(testFile); err != nil {
-			resp.Diagnostics.AddError("AST Save Test Error", err.Error())
+		if err := editor.SaveToFile(ucFile); err != nil {
+			resp.Diagnostics.AddError("AST Save Error", err.Error())
 			return
+		}
+
+		if len(scenarios) > 0 {
+			testFile := filepath.Join(appDir, fmt.Sprintf("%s_test.go", ucIR.Name))
+			var testEditor *go_ast.Editor
+			if _, err := os.Stat(testFile); os.IsNotExist(err) {
+				testEditor, err = go_ast.NewFile("application_test")
+				if err != nil {
+					resp.Diagnostics.AddError("AST Error", err.Error())
+					return
+				}
+			} else {
+				testEditor, err = go_ast.ParseFile(testFile)
+				if err != nil {
+					resp.Diagnostics.AddError("AST Parse Error", err.Error())
+					return
+				}
+			}
+
+			testEditor.GenerateUseCaseTest(ucIR, scenarios)
+
+			if err := testEditor.SaveToFile(testFile); err != nil {
+				resp.Diagnostics.AddError("AST Save Test Error", err.Error())
+				return
+			}
 		}
 	}
 
-	if err := sw.Verify(); err != nil {
+	if err := sw.Verify(r.language); err != nil {
 		resp.Diagnostics.AddError("TDD Verification Failed", err.Error())
 		return
 	}
@@ -325,91 +333,96 @@ func (r *useCaseResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	ucFile := filepath.Join(appDir, fmt.Sprintf("%s.go", ucIR.Name))
-	var editor *go_ast.Editor
-	if _, err := os.Stat(ucFile); os.IsNotExist(err) {
-		editor, err = go_ast.NewFile("application")
-		if err != nil {
-			resp.Diagnostics.AddError("AST Error", err.Error())
+	var scenarios []ir.Scenario
+	if !data.Scenarios.IsNull() && !data.Scenarios.IsUnknown() {
+		var tfsdkScenarios []scenarioModel
+		resp.Diagnostics.Append(data.Scenarios.ElementsAs(ctx, &tfsdkScenarios, false)...)
+		for _, s := range tfsdkScenarios {
+			scenario := ir.Scenario{
+				ID:    s.ID.ValueString(),
+				Given: make(map[string]string),
+				When:  make(map[string]string),
+				Then:  make(map[string]string),
+			}
+
+			if !s.Given.IsNull() {
+				resp.Diagnostics.Append(s.Given.ElementsAs(ctx, &scenario.Given, false)...)
+			}
+			if !s.When.IsNull() {
+				resp.Diagnostics.Append(s.When.ElementsAs(ctx, &scenario.When, false)...)
+			}
+			if !s.Then.IsNull() {
+				resp.Diagnostics.Append(s.Then.ElementsAs(ctx, &scenario.Then, false)...)
+			}
+
+			scenarios = append(scenarios, scenario)
+		}
+	}
+
+	if r.language == "typescript" {
+		ucFile := filepath.Join(appDir, fmt.Sprintf("%s.ts", ucIR.Name))
+		if err := ts_ast.GenerateUseCase(ucFile, ucIR); err != nil {
+			resp.Diagnostics.AddError("TS AST Error", err.Error())
 			return
+		}
+		if len(scenarios) > 0 {
+			testFile := filepath.Join(appDir, fmt.Sprintf("%s.spec.ts", ucIR.Name))
+			if err := ts_ast.GenerateUseCaseTest(testFile, ucIR, scenarios); err != nil {
+				resp.Diagnostics.AddError("TS AST Test Error", err.Error())
+				return
+			}
 		}
 	} else {
-		editor, err = go_ast.ParseFile(ucFile)
-		if err != nil {
-			resp.Diagnostics.AddError("AST Parse Error", err.Error())
-			return
-		}
-	}
-
-	editor.GenerateUseCase(ucIR)
-
-	if err := editor.SaveToFile(ucFile); err != nil {
-		resp.Diagnostics.AddError("AST Save Error", err.Error())
-		return
-	}
-
-	// Generate tests if scenarios exist in the Terraform state
-	var tfsdkScenarios []scenarioModel
-	if !data.Scenarios.IsNull() && !data.Scenarios.IsUnknown() {
-		resp.Diagnostics.Append(data.Scenarios.ElementsAs(ctx, &tfsdkScenarios, false)...)
-	}
-
-	var scenarios []ir.Scenario
-	for _, s := range tfsdkScenarios {
-		scenario := ir.Scenario{
-			ID:    s.ID.ValueString(),
-			Given: make(map[string]string),
-			When:  make(map[string]string),
-			Then:  make(map[string]string),
-		}
-
-		var given map[string]string
-		if !s.Given.IsNull() {
-			resp.Diagnostics.Append(s.Given.ElementsAs(ctx, &given, false)...)
-			scenario.Given = given
-		}
-
-		var when map[string]string
-		if !s.When.IsNull() {
-			resp.Diagnostics.Append(s.When.ElementsAs(ctx, &when, false)...)
-			scenario.When = when
-		}
-
-		var then map[string]string
-		if !s.Then.IsNull() {
-			resp.Diagnostics.Append(s.Then.ElementsAs(ctx, &then, false)...)
-			scenario.Then = then
-		}
-
-		scenarios = append(scenarios, scenario)
-	}
-
-	if len(scenarios) > 0 {
-		testFile := filepath.Join(appDir, fmt.Sprintf("%s_test.go", ucIR.Name))
-		var testEditor *go_ast.Editor
-		if _, err := os.Stat(testFile); os.IsNotExist(err) {
-			testEditor, err = go_ast.NewFile("application_test")
+		ucFile := filepath.Join(appDir, fmt.Sprintf("%s.go", ucIR.Name))
+		var editor *go_ast.Editor
+		if _, err := os.Stat(ucFile); os.IsNotExist(err) {
+			editor, err = go_ast.NewFile("application")
 			if err != nil {
 				resp.Diagnostics.AddError("AST Error", err.Error())
 				return
 			}
 		} else {
-			testEditor, err = go_ast.ParseFile(testFile)
+			editor, err = go_ast.ParseFile(ucFile)
 			if err != nil {
 				resp.Diagnostics.AddError("AST Parse Error", err.Error())
 				return
 			}
 		}
 
-		testEditor.GenerateUseCaseTest(ucIR, scenarios)
+		editor.GenerateUseCase(ucIR)
 
-		if err := testEditor.SaveToFile(testFile); err != nil {
-			resp.Diagnostics.AddError("AST Save Test Error", err.Error())
+		if err := editor.SaveToFile(ucFile); err != nil {
+			resp.Diagnostics.AddError("AST Save Error", err.Error())
 			return
+		}
+
+		if len(scenarios) > 0 {
+			testFile := filepath.Join(appDir, fmt.Sprintf("%s_test.go", ucIR.Name))
+			var testEditor *go_ast.Editor
+			if _, err := os.Stat(testFile); os.IsNotExist(err) {
+				testEditor, err = go_ast.NewFile("application_test")
+				if err != nil {
+					resp.Diagnostics.AddError("AST Error", err.Error())
+					return
+				}
+			} else {
+				testEditor, err = go_ast.ParseFile(testFile)
+				if err != nil {
+					resp.Diagnostics.AddError("AST Parse Error", err.Error())
+					return
+				}
+			}
+
+			testEditor.GenerateUseCaseTest(ucIR, scenarios)
+
+			if err := testEditor.SaveToFile(testFile); err != nil {
+				resp.Diagnostics.AddError("AST Save Test Error", err.Error())
+				return
+			}
 		}
 	}
 
-	if err := sw.Verify(); err != nil {
+	if err := sw.Verify(r.language); err != nil {
 		resp.Diagnostics.AddError("TDD Verification Failed", err.Error())
 		return
 	}

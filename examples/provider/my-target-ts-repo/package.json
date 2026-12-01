@@ -1,0 +1,8 @@
+{
+  "name": "my-target-ts-repo",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo 'dummy test passed' && exit 0"
+  }
+}

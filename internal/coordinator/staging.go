@@ -42,9 +42,14 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 	}, nil
 }
 
-// Verify runs `go test -race ./...` inside the staging workspace to ensure changes are valid.
-func (s *StagingWorkspace) Verify() error {
-	cmd := exec.Command("go", "test", "-race", "./...")
+// Verify runs tests inside the staging workspace to ensure changes are valid.
+func (s *StagingWorkspace) Verify(language string) error {
+	var cmd *exec.Cmd
+	if language == "typescript" {
+		cmd = exec.Command("npm", "test")
+	} else {
+		cmd = exec.Command("go", "test", "-race", "./...")
+	}
 	cmd.Dir = s.StagingPath
 
 	out, err := cmd.CombinedOutput()
