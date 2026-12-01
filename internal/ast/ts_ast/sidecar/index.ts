@@ -2,7 +2,7 @@
  * Copyright (c) matttrach
  */
 
-import { ExpressionStatement, Node, Project, SourceFile, SyntaxKind } from "ts-morph";
+import { DiagnosticCategory, ExpressionStatement, Node, Project, SourceFile, SyntaxKind, ts } from "ts-morph";
 import * as fs from "fs";
 import * as path from "path";
 import * as readline from "readline";
@@ -12,6 +12,22 @@ const project = new Project({
     useTrailingCommas: true,
   },
 });
+
+// defaultCompilerOptions type-check a target that has no tsconfig.json of its own.
+const defaultCompilerOptions: ts.CompilerOptions = {
+  strict: true,
+  noEmit: true,
+  skipLibCheck: true,
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+};
+
+// testGlobals declares the describe/it globals generated specs call, for targets without a tsconfig.json.
+// A target with its own tsconfig.json brings its test runner's types instead.
+const testGlobals = `declare function describe(name: string, fn: () => void | Promise<void>): void;
+declare function it(name: string, fn: () => void | Promise<void>): void;
+`;
 
 function ensureFile(filePath: string) {
   if (!fs.existsSync(filePath)) {
@@ -86,6 +102,62 @@ function isEmpty(sourceFile: SourceFile): boolean {
   return sourceFile.getStatements().every((s) => Node.isImportDeclaration(s));
 }
 
+// referencedNames returns the text of every identifier outside the file's import declarations.
+function referencedNames(sourceFile: SourceFile): Set<string> {
+  const names = new Set<string>();
+  for (const id of sourceFile.getDescendantsOfKind(SyntaxKind.Identifier)) {
+    if (!id.getFirstAncestorByKind(SyntaxKind.ImportDeclaration)) {
+      names.add(id.getText());
+    }
+  }
+  return names;
+}
+
+// pruneImports removes the import bindings that were referenced in `before` but no longer are,
+// and import declarations left without bindings. Imports that were already unused, and
+// side-effect imports, are not ours to remove and stay.
+function pruneImports(sourceFile: SourceFile, before: Set<string>) {
+  const after = referencedNames(sourceFile);
+  const stale = (name: string) => before.has(name) && !after.has(name);
+  for (const decl of sourceFile.getImportDeclarations()) {
+    const defaultImport = decl.getDefaultImport()?.getText();
+    const namespaceImport = decl.getNamespaceImport()?.getText();
+    const named = decl.getNamedImports();
+    const bindings = [defaultImport, namespaceImport, ...named.map((n) => (n.getAliasNode() ?? n.getNameNode()).getText())]
+      .filter((b): b is string => b !== undefined);
+    const staleBindings = bindings.filter(stale);
+    if (staleBindings.length === 0) {
+      continue;
+    }
+    if (staleBindings.length === bindings.length) {
+      decl.remove();
+      continue;
+    }
+    for (const spec of named) {
+      if (stale((spec.getAliasNode() ?? spec.getNameNode()).getText())) {
+        spec.remove();
+      }
+    }
+    if (defaultImport !== undefined && stale(defaultImport)) {
+      decl.removeDefaultImport();
+    }
+  }
+}
+
+// formatDiagnostic renders a diagnostic like tsc: "<file>:<line>:<col> - error TS<code>: <message>".
+function formatDiagnostic(dir: string, diagnostic: ReturnType<Project["getPreEmitDiagnostics"]>[number]): string {
+  const message = ts.flattenDiagnosticMessageText(diagnostic.compilerObject.messageText, "\n");
+  const code = `error TS${diagnostic.getCode()}: ${message}`;
+  const sourceFile = diagnostic.getSourceFile();
+  const start = diagnostic.getStart();
+  if (!sourceFile || start === undefined) {
+    return code;
+  }
+  const rel = path.relative(dir, sourceFile.getFilePath()).split(path.sep).join("/");
+  const { line, column } = sourceFile.getLineAndColumnAtPos(start);
+  return `${rel}:${line}:${column} - ${code}`;
+}
+
 const handlers: Record<string, (params: any) => Promise<any> | any> = {
   LocateSymbol: (params: { filePath: string; symbol: string }) => {
     const sourceFile = existingFile(params.filePath);
@@ -105,10 +177,12 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     if (!sourceFile || owned.length === 0) {
       return { removed: false, empty: false };
     }
+    const before = referencedNames(sourceFile);
     // Remove from the bottom up so earlier positions stay valid.
     for (const node of owned.reverse()) {
       (node as any).remove();
     }
+    pruneImports(sourceFile, before);
     sourceFile.saveSync();
     return { removed: true, empty: isEmpty(sourceFile) };
   },
@@ -129,6 +203,14 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       classDecl.addProperty({
         name: "id",
         type: "string",
+      });
+    }
+
+    // Strict mode requires id to be assigned, so the constructor takes it.
+    if (classDecl.getConstructors().length === 0) {
+      classDecl.addConstructor({
+        parameters: [{ name: "id", type: "string" }],
+        statements: "this.id = id;",
       });
     }
 
@@ -154,11 +236,8 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
 
   GenerateUseCase: (params: { filePath: string; uc: any }) => {
     const sourceFile = ensureFile(params.filePath);
-    const { Name, Dependencies } = params.uc;
+    const { Name, Domain, Dependencies } = params.uc;
 
-    // In TS, we probably need an import for the domain interfaces. For MVP, we mock it or import from domain layer.
-    // e.g., import { Port } from "../../domain/refunds";
-    
     let classDecl = sourceFile.getClass(Name);
     if (!classDecl) {
       classDecl = sourceFile.addClass({
@@ -179,6 +258,16 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
           isReadonly: true,
           scope: "private" as any,
         });
+      }
+
+      // Use cases live in application/, beside domain/<domain>/<Port>.ts. The import is type-only,
+      // so it is erased at runtime and needs no file extension.
+      const moduleSpecifier = `../domain/${Domain}/${portName}`;
+      const importDecl = sourceFile.getImportDeclaration((d) => d.getModuleSpecifierValue() === moduleSpecifier);
+      if (!importDecl) {
+        sourceFile.addImportDeclaration({ isTypeOnly: true, namedImports: [portName], moduleSpecifier });
+      } else if (!importDecl.getNamedImports().some((n) => n.getName() === portName)) {
+        importDecl.addNamedImport(portName);
       }
     }
 
@@ -207,8 +296,8 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
         for (const scenario of scenarios) {
             const testName = JSON.stringify(scenario.ID);
             const testBody = `it(${testName}, () => {
-    const when = ${JSON.stringify(scenario.When || {})};
-    const then = ${JSON.stringify(scenario.Then || {})};
+    const when: Record<string, string> = ${JSON.stringify(scenario.When || {})};
+    const then: Record<string, string> = ${JSON.stringify(scenario.Then || {})};
     // Assert logic goes here
     if (then.expect_success) {
         console.log("Asserting", then.expect_success);
@@ -225,6 +314,37 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
 
     sourceFile.saveSync();
     return { success: true };
+  },
+
+  // TypeCheck type-checks the TypeScript project in dir and returns its errors, formatted like tsc.
+  // The target's tsconfig.json is used when there is one; otherwise strict defaults check every .ts
+  // file outside node_modules. Only errors in files under the given layers (and errors with no file,
+  // such as a bad tsconfig.json) are reported, because the rest of the target is not ours.
+  TypeCheck: (params: { dir: string; layers: string[] }) => {
+    const dir = path.resolve(params.dir);
+    const tsconfig = path.join(dir, "tsconfig.json");
+    let checker: Project;
+    if (fs.existsSync(tsconfig)) {
+      checker = new Project({ tsConfigFilePath: tsconfig });
+    } else {
+      checker = new Project({ compilerOptions: defaultCompilerOptions });
+      checker.addSourceFilesAtPaths([path.join(dir, "**/*.ts"), "!" + path.join(dir, "**/node_modules/**")]);
+      checker.createSourceFile(path.join(dir, "__arch_test_globals__.d.ts"), testGlobals, { overwrite: true });
+    }
+
+    const inLayers = (filePath: string) => {
+      const rel = path.relative(dir, filePath);
+      return params.layers.some((layer) => rel === layer || rel.startsWith(layer + path.sep));
+    };
+    const diagnostics = checker
+      .getPreEmitDiagnostics()
+      .filter((d) => d.getCategory() === DiagnosticCategory.Error)
+      .filter((d) => {
+        const sourceFile = d.getSourceFile();
+        return !sourceFile || inLayers(sourceFile.getFilePath());
+      })
+      .map((d) => formatDiagnostic(dir, d));
+    return { diagnostics };
   }
 };
 

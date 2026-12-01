@@ -277,6 +277,37 @@ func TestOsCodeClient_TypeScriptWritePortUpserts(t *testing.T) {
 	}
 }
 
+func TestOsCodeClient_TypeScriptWriteUseCaseImportsPorts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "application", "IssueRefund.ts")
+	client := &c.OsCodeClient{}
+	uc := &ir.UseCase{Name: "IssueRefund", Domain: "refunds", Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader"}}}
+
+	if err := client.WriteUseCase(path, "typescript", uc); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	uc.Dependencies = map[string]ir.Dependency{"ledger": {Port: "LedgerWriter"}}
+	if err := client.WriteUseCase(path, "typescript", uc); err != nil {
+		t.Fatalf("second write: %v", err)
+	}
+
+	src := readFile(t, path)
+	if n := strings.Count(src, "export class IssueRefund"); n != 1 {
+		t.Errorf("expected exactly one IssueRefund class after two writes, got %d:\n%s", n, src)
+	}
+	if strings.Contains(src, "PaymentReader") {
+		t.Errorf("expected the stale PaymentReader import and parameter to be gone:\n%s", src)
+	}
+	if !strings.Contains(src, `import type { LedgerWriter } from "../domain/refunds/LedgerWriter";`) {
+		t.Errorf("expected the LedgerWriter import:\n%s", src)
+	}
+	if err := client.Remove(path, "IssueRefund"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s to be deleted once its imports were pruned, got err=%v", path, err)
+	}
+}
+
 func TestOsCodeClient_TypeScriptWriteUseCaseTestRewrites(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "application", "RefundPayment.spec.ts")
 	client := &c.OsCodeClient{}
