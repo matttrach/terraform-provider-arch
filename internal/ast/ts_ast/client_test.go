@@ -130,6 +130,43 @@ func TestRemoveSymbol(t *testing.T) {
 		}
 	})
 
+	t.Run("Prunes imports that only the removed symbol used", func(t *testing.T) {
+		path := writeTS(t, `import type { PaymentReader } from "../domain/refunds/PaymentReader";
+import { Money, Unused } from "./Money";
+import "./polyfill";
+
+export class IssueRefund {
+  constructor(private readonly payments: PaymentReader, private readonly fee: Money) {}
+}
+
+export const limit: Money = 5;
+`)
+		if removed, empty, err := ts_ast.RemoveSymbol(path, "IssueRefund"); err != nil || !removed || empty {
+			t.Fatalf("expected removed and not empty, got removed=%v empty=%v err=%v", removed, empty, err)
+		}
+		src := readFile(t, path)
+		if strings.Contains(src, "PaymentReader") {
+			t.Errorf("expected the PaymentReader import to be pruned:\n%s", src)
+		}
+		// Money is still used, Unused was already unused (not ours to prune), and side-effect imports stay.
+		for _, keep := range []string{"Money", "Unused", `import "./polyfill";`} {
+			if !strings.Contains(src, keep) {
+				t.Errorf("expected %q to remain:\n%s", keep, src)
+			}
+		}
+	})
+
+	t.Run("Reports empty when pruning leaves nothing", func(t *testing.T) {
+		path := writeTS(t, "import type { PaymentReader } from \"./PaymentReader\";\n\nexport class IssueRefund {\n  constructor(private readonly payments: PaymentReader) {}\n}\n")
+		removed, empty, err := ts_ast.RemoveSymbol(path, "IssueRefund")
+		if err != nil || !removed || !empty {
+			t.Fatalf("expected removed and empty, got removed=%v empty=%v err=%v", removed, empty, err)
+		}
+		if src := readFile(t, path); strings.TrimSpace(src) != "" {
+			t.Errorf("expected an empty file:\n%s", src)
+		}
+	})
+
 	t.Run("Missing symbol or file is a no-op", func(t *testing.T) {
 		path := writeTS(t, symbolsSrc)
 		if removed, empty, err := ts_ast.RemoveSymbol(path, "Nope"); err != nil || removed || empty {
@@ -169,6 +206,66 @@ func TestGeneratePort(t *testing.T) {
 	})
 }
 
+func TestGenerateUseCase(t *testing.T) {
+	refundUseCase := func(deps map[string]ir.Dependency) *ir.UseCase {
+		return &ir.UseCase{Name: "IssueRefund", Domain: "refunds", Dependencies: deps}
+	}
+
+	t.Run("Imports each port type from its domain once", func(t *testing.T) {
+		path := writeTS(t, "")
+		uc := refundUseCase(map[string]ir.Dependency{
+			"payments": {Port: "PaymentReader"},
+			"history":  {Port: "PaymentReader"},
+			"ledger":   {Port: "LedgerWriter"},
+		})
+		if err := ts_ast.GenerateUseCase(path, uc); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		src := readFile(t, path)
+		for _, want := range []string{
+			`import type { PaymentReader } from "../domain/refunds/PaymentReader";`,
+			`import type { LedgerWriter } from "../domain/refunds/LedgerWriter";`,
+			"private readonly payments: PaymentReader",
+			"private readonly ledger: LedgerWriter",
+		} {
+			if n := strings.Count(src, want); n != 1 {
+				t.Errorf("expected %q exactly once, got %d:\n%s", want, n, src)
+			}
+		}
+	})
+
+	t.Run("No dependencies means no imports", func(t *testing.T) {
+		path := writeTS(t, "")
+		if err := ts_ast.GenerateUseCase(path, refundUseCase(nil)); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		if src := readFile(t, path); strings.Contains(src, "import") {
+			t.Errorf("expected no imports:\n%s", src)
+		}
+	})
+
+	t.Run("Regenerating with other dependencies drops stale imports", func(t *testing.T) {
+		path := writeTS(t, "")
+		if err := ts_ast.GenerateUseCase(path, refundUseCase(map[string]ir.Dependency{"payments": {Port: "PaymentReader"}})); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		// The code client regenerates by removing the symbol first.
+		if _, _, err := ts_ast.RemoveSymbol(path, "IssueRefund"); err != nil {
+			t.Fatalf("remove: %v", err)
+		}
+		if err := ts_ast.GenerateUseCase(path, refundUseCase(map[string]ir.Dependency{"ledger": {Port: "LedgerWriter"}})); err != nil {
+			t.Fatalf("regenerate: %v", err)
+		}
+		src := readFile(t, path)
+		if strings.Contains(src, "PaymentReader") {
+			t.Errorf("expected the PaymentReader import to be gone:\n%s", src)
+		}
+		if !strings.Contains(src, `import type { LedgerWriter } from "../domain/refunds/LedgerWriter";`) {
+			t.Errorf("expected the LedgerWriter import:\n%s", src)
+		}
+	})
+}
+
 func TestGenerateUseCaseTest(t *testing.T) {
 	t.Run("Adds its describe block beside another use case's", func(t *testing.T) {
 		path := writeTS(t, "describe(\"Other\", () => {\n});\n")
@@ -183,6 +280,101 @@ func TestGenerateUseCaseTest(t *testing.T) {
 		}
 		if src := readFile(t, path); !strings.Contains(src, `it("happy"`) {
 			t.Errorf("expected the happy scenario:\n%s", src)
+		}
+	})
+}
+
+// archLayers are the directories generated code lives in.
+var archLayers = []string{"domain", "application"}
+
+func writeTarget(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for rel, src := range files {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTypeCheck(t *testing.T) {
+	t.Run("Generated code passes with strict defaults", func(t *testing.T) {
+		root := t.TempDir()
+		// Outside the arch layers, so its missing node types are not reported.
+		writeTarget(t, root, map[string]string{"test/globals.ts": "import { describe } from \"node:test\";\nObject.assign(globalThis, { describe });\n"})
+		domain := filepath.Join(root, "domain", "refunds")
+		application := filepath.Join(root, "application")
+		for _, dir := range []string{domain, application} {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		uc := &ir.UseCase{Name: "IssueRefund", Domain: "refunds", Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader"}}}
+		steps := []func() error{
+			func() error {
+				return ts_ast.GenerateEntity(filepath.Join(domain, "Refund.ts"), ir.Entity{Name: "Refund", Domain: "refunds"})
+			},
+			func() error {
+				return ts_ast.GeneratePort(filepath.Join(domain, "PaymentReader.ts"), ir.Port{Name: "PaymentReader", Domain: "refunds"})
+			},
+			func() error { return ts_ast.GenerateUseCase(filepath.Join(application, "IssueRefund.ts"), uc) },
+			func() error {
+				return ts_ast.GenerateUseCaseTest(filepath.Join(application, "IssueRefund.spec.ts"), uc, []ir.Scenario{
+					{ID: "happy", When: map[string]string{"amount": "10"}, Then: map[string]string{"expect_success": "true"}},
+					{ID: "empty"},
+				})
+			},
+		}
+		for i, step := range steps {
+			if err := step(); err != nil {
+				t.Fatalf("generate step %d: %v", i, err)
+			}
+		}
+		diagnostics, err := ts_ast.TypeCheck(root, archLayers)
+		if err != nil {
+			t.Fatalf("type check: %v", err)
+		}
+		if len(diagnostics) != 0 {
+			t.Errorf("expected no diagnostics, got:\n%s", strings.Join(diagnostics, "\n"))
+		}
+	})
+
+	t.Run("Reports type errors in the arch layers", func(t *testing.T) {
+		root := t.TempDir()
+		writeTarget(t, root, map[string]string{
+			"application/Bad.ts": "export const total: number = \"ten\";\n",
+			"scripts/Ignored.ts": "export const total: number = \"ten\";\n",
+		})
+		diagnostics, err := ts_ast.TypeCheck(root, archLayers)
+		if err != nil {
+			t.Fatalf("type check: %v", err)
+		}
+		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "application/Bad.ts:1:14") || !strings.Contains(diagnostics[0], "TS2322") {
+			t.Errorf("expected one TS2322 diagnostic for application/Bad.ts, got:\n%s", strings.Join(diagnostics, "\n"))
+		}
+	})
+
+	t.Run("Uses the target tsconfig.json when present", func(t *testing.T) {
+		root := t.TempDir()
+		writeTarget(t, root, map[string]string{"application/Loose.ts": "export function echo(value) {\n  return value;\n}\n"})
+		diagnostics, err := ts_ast.TypeCheck(root, archLayers)
+		if err != nil {
+			t.Fatalf("type check: %v", err)
+		}
+		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "TS7006") {
+			t.Fatalf("expected an implicit any error under strict defaults, got:\n%s", strings.Join(diagnostics, "\n"))
+		}
+
+		writeTarget(t, root, map[string]string{"tsconfig.json": "{\"compilerOptions\": {\"strict\": false, \"noEmit\": true}}\n"})
+		diagnostics, err = ts_ast.TypeCheck(root, archLayers)
+		if err != nil {
+			t.Fatalf("type check: %v", err)
+		}
+		if len(diagnostics) != 0 {
+			t.Errorf("expected the non-strict tsconfig to allow implicit any, got:\n%s", strings.Join(diagnostics, "\n"))
 		}
 	})
 }

@@ -5,6 +5,7 @@ package coordinator_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
@@ -54,6 +55,33 @@ func TestStagingWorkspace(t *testing.T) {
 	// Verify the fixed file is now in the origin
 	if _, err := os.Stat(filepath.Join(origDir, "fail_test.go")); err != nil {
 		t.Errorf("expected file to be committed to origin, but got error: %v", err)
+	}
+}
+
+// A TypeScript target is type-checked before its test script runs.
+func TestStagingWorkspace_VerifyTypeChecksTypeScript(t *testing.T) {
+	origDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(origDir, "package.json"), []byte(`{"scripts": {"test": "node -e \"\""}}`+"\n"), 0644)
+	if err := os.MkdirAll(filepath.Join(origDir, "application"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(origDir, "application", "Total.ts"), []byte("export const total: number = 10;\n"), 0644)
+
+	sw, err := coordinator.NewStagingWorkspace(origDir)
+	if err != nil {
+		t.Fatalf("failed to create staging workspace: %v", err)
+	}
+	defer func() { _ = sw.Cleanup() }()
+
+	if err := sw.Verify("typescript"); err != nil {
+		t.Fatalf("expected verify to pass, got: %v", err)
+	}
+
+	// The test script still passes, so only the type check can catch this.
+	_ = os.WriteFile(filepath.Join(sw.StagingPath, "application", "Total.ts"), []byte("export const total: number = \"ten\";\n"), 0644)
+	err = sw.Verify("typescript")
+	if err == nil || !strings.Contains(err.Error(), "TS2322") {
+		t.Fatalf("expected verify to fail with a TS2322 type error, got: %v", err)
 	}
 }
 

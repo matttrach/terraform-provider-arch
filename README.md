@@ -360,12 +360,13 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ HCL → IR translation for every resource
 - ✅ `arch_entity` generates domain structs through the full shadow staging pipeline
 - ✅ `arch_port` generates an empty port interface in its domain, which use cases reference
-- ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`.
+- ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`. TypeScript port imports are type-only imports from `../domain/<domain>/<Port>`.
+- ✅ Generated TypeScript is type-checked before `npm test` runs. The check uses the target's `tsconfig.json` if it has one and strict defaults if not, and it reports errors only in `domain/` and `application/`.
 - ✅ Per-path concurrency locking
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
 - ✅ TypeScript target sidecar using ts-morph embedded via esbuild, including locating and removing generated code
-- ✅ Fragment tracking: `Read` detects drift, and `Delete` removes the generated code and deletes files left empty
+- ✅ Fragment tracking: `Read` detects drift, and `Delete` removes the generated code, prunes imports that only that code used, and deletes files left empty
 - ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
 
 ### Known limitations
@@ -374,7 +375,6 @@ The project is being built in six milestones, following the [technical blueprint
 - Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet.
 - `spec_lock_id` is currently a hash of `domain:use_case` only. It doesn't yet cover the whole spec.
 - The SOLID dependency-inversion check and the CEL security-policy evaluator exist but aren't called during apply.
-- Generated TypeScript isn't type-checked, and unused TypeScript imports aren't pruned.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
 
 ### Roadmap

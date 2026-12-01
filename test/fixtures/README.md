@@ -18,7 +18,7 @@ The TypeScript target has no npm dependencies.
 
 `node --experimental-transform-types --no-warnings --import ./test/globals.ts --test "**/*.spec.ts"`
 
-- `--experimental-transform-types` lets Node run the TypeScript directly. Types are stripped, not checked, so type errors in generated code are not caught.
+- `--experimental-transform-types` lets Node run the TypeScript directly. Node strips types without checking them, so the provider type-checks the generated code itself before running `npm test`. The fixture has no `tsconfig.json`, so the provider's strict defaults apply.
 - The generated specs call `describe` and `it` as globals. `test/globals.ts` provides them from `node:test`.
 - `test/load.spec.ts` imports every non-spec `.ts` module in the target, so a target with only entities, and therefore no generated specs, still loads its generated code.
 

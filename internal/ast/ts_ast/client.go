@@ -210,3 +210,19 @@ func RemoveSymbol(filepath string, symbol string) (removed bool, empty bool, err
 	}
 	return res.Removed, res.Empty, nil
 }
+
+// TypeCheck type-checks the TypeScript project in dir, using its tsconfig.json when present and
+// strict defaults otherwise. It returns the type errors (formatted like tsc) in files under layers,
+// the directories relative to dir that generated code lives in. Errors elsewhere are ignored.
+func TypeCheck(dir string, layers []string) ([]string, error) {
+	var res struct {
+		Diagnostics []string `json:"diagnostics"`
+	}
+	if err := callSidecar("TypeCheck", map[string]interface{}{
+		"dir":    dir,
+		"layers": layers,
+	}, &res); err != nil {
+		return nil, err
+	}
+	return res.Diagnostics, nil
+}

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/matttrach/terraform-provider-arch/internal/ast/ts_ast"
 )
 
 // StagingWorkspace represents an isolated copy of a target repository
@@ -43,10 +44,22 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 	}, nil
 }
 
+// typeScriptLayers are the target directories generated TypeScript lives in. Only type errors
+// there fail verification; the rest of the target is left to its own tooling.
+var typeScriptLayers = []string{"domain", "application"}
+
 // Verify runs tests inside the staging workspace to ensure changes are valid.
+// A TypeScript target is type-checked first, because its test runner only strips types.
 func (s *StagingWorkspace) Verify(language string) error {
 	var cmd *exec.Cmd
 	if language == "typescript" {
+		diagnostics, err := ts_ast.TypeCheck(s.StagingPath, typeScriptLayers)
+		if err != nil {
+			return fmt.Errorf("shadow staging type check error: %w", err)
+		}
+		if len(diagnostics) > 0 {
+			return fmt.Errorf("shadow staging type check failed:\n%s", strings.Join(diagnostics, "\n"))
+		}
 		cmd = exec.Command("npm", "test")
 	} else {
 		cmd = exec.Command("go", "test", "-race", "./...")
