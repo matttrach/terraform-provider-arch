@@ -21,6 +21,7 @@ The provider does **not** call an LLM. The same HCL always produces the same cod
 - [Project Status](#project-status)
 - [Repository Layout](#repository-layout)
 - [Development](#development)
+- [Testing](#testing)
 - [License](#license)
 
 ---
@@ -168,11 +169,11 @@ flowchart TD
 
 ### Example: from spec to code
 
-This HCL (taken from [`main_local.tf`](main_local.tf)):
+This HCL (adapted from [`examples/use-cases/use_case_basic`](examples/use-cases/use_case_basic)):
 
 ```hcl
 provider "arch" {
-  target_path = "./examples/provider/my-target-repo"
+  target_path = "/path/to/target-repo"
 }
 
 data "arch_behavior_spec" "issue_refund" {
@@ -251,7 +252,7 @@ func TestIssueRefund(t *testing.T) {
 }
 ```
 
-Both files are added to the real checkout only after `go test -race ./...` passes in the shadow workspace. You can browse the full output in [`examples/provider/my-target-repo`](examples/provider/my-target-repo).
+Both files are added to the real checkout only after `go test -race ./...` passes in the shadow workspace. With `language = "typescript"` the same configuration writes `application/IssueRefund.ts` and `application/IssueRefund.spec.ts`, verified with `npm test`. The acceptance tests apply this configuration to copies of [`test/fixtures/go_target`](test/fixtures/go_target) and [`test/fixtures/ts_target`](test/fixtures/ts_target).
 
 ---
 
@@ -259,39 +260,50 @@ Both files are added to the real checkout only after `go test -race ./...` passe
 
 ### Requirements
 
-- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0
+- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.16
 - [Go](https://go.dev/doc/install) >= 1.26 (to build the provider, and on `PATH` at apply time so it can run the target repository's tests)
-- A target Go repository with a `go.mod`
+- [Node.js](https://nodejs.org/) >= 24 (to build the embedded TypeScript sidecar, and at apply time for TypeScript targets)
+- A target repository: Go with a `go.mod`, or TypeScript with a `package.json` whose `npm test` runs its specs
 
-### 1. Build and install the provider
+### 1. Build the provider
 
 ```shell
 git clone https://github.com/matttrach/terraform-provider-arch.git
 cd terraform-provider-arch
-go install
+make build
 ```
+
+`make build` bundles the TypeScript sidecar and writes the provider binary to `./bin`.
 
 ### 2. Point Terraform at your local build
 
-Add a [development override](https://developer.hashicorp.com/terraform/cli/config/config-file#development-overrides-for-provider-developers) to your `~/.terraformrc`. A sample is in [`.dev/terraformrc`](.dev/terraformrc):
+Create a [development override](https://developer.hashicorp.com/terraform/cli/config/config-file#development-overrides-for-provider-developers) that points at `./bin`. A sample is in [`.dev/terraformrc`](.dev/terraformrc). Rather than editing `~/.terraformrc`, select the file for one shell with `TF_CLI_CONFIG_FILE`:
 
 ```hcl
 provider_installation {
   dev_overrides {
-    "matttrach/arch" = "/path/to/your/go/bin"
+    "matttrach/arch" = "/path/to/terraform-provider-arch/bin"
   }
   direct {}
 }
 ```
 
-### 3. Apply the example
-
 ```shell
-terraform plan
-terraform apply
+export TF_CLI_CONFIG_FILE=/path/to/terraformrc
 ```
 
-The repository-root [`main_local.tf`](main_local.tf) targets the sample repository in [`examples/provider/my-target-repo`](examples/provider/my-target-repo). After an apply, inspect the generated files there.
+### 3. Apply an example
+
+The [use-case examples](examples/use-cases) are complete root modules. Copy a fixture repository and apply one against it:
+
+```shell
+cp -R test/fixtures/go_target /tmp/target-repo
+cd examples/use-cases/use_case_basic
+terraform plan -var target_path=/tmp/target-repo
+terraform apply -var target_path=/tmp/target-repo
+```
+
+Inspect the generated files in `/tmp/target-repo`, then run `terraform destroy -var target_path=/tmp/target-repo` to remove them again. Add `-var language=typescript` and copy `test/fixtures/ts_target` instead to try the TypeScript target.
 
 ---
 
@@ -301,9 +313,10 @@ Full generated documentation is in [`docs/`](docs). Summary:
 
 ### Provider
 
-| Argument      | Required | Description                                                         |
-| ------------- | -------- | ------------------------------------------------------------------- |
-| `target_path` | yes      | Absolute or relative path to the target repository checkout.        |
+| Argument      | Required | Description                                                                    |
+| ------------- | -------- | ------------------------------------------------------------------------------ |
+| `target_path` | yes      | Absolute or relative path to the target repository checkout.                   |
+| `language`    | no       | Target language: `go` (default) or `typescript`.                               |
 
 Use [provider aliases](https://developer.hashicorp.com/terraform/language/providers/configuration#alias-multiple-provider-configurations) to manage several repositories from one configuration (for example, `arch.billing_go` and `arch.portal_ts`).
 
@@ -316,30 +329,34 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 
 ### Resources
 
-| Resource                                                          | Key inputs                                          | Generates                                                    |
-| ----------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------ |
-| [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`                                    | `domain/<domain>/<Name>.go`                                  |
-| [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | *(planned)* port interface + contract tests + fakes          |
-| [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies` | `application/<Name>.go`, `application/<Name>_test.go`        |
-| [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `port`, `type`                              | *(planned)* HTTP/RPC/SQL adapter implementation              |
-| [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases`, `adapters`                     | *(planned)* dependency wiring + decorators                   |
+| Resource                                                          | Key inputs                                          | Generates                                                              |
+| ----------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
+| [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`                                    | `domain/<domain>/<Name>.go` (`.ts` for TypeScript)                     |
+| [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | *(planned)* port interface + contract tests + fakes                    |
+| [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
+| [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `port`, `type`                              | *(planned)* HTTP/RPC/SQL adapter implementation                        |
+| [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases`, `adapters`                     | *(planned)* dependency wiring + decorators                             |
+
+`arch_entity` and `arch_use_case` export an `id` and a `fragments` list. Each fragment records the file, symbol and line range of a piece of generated code. `Read` uses the fragments to detect drift, and `Delete` uses them to remove exactly that code.
 
 ---
 
 ## Project Status
 
-The project is being built in six milestones, following the [technical blueprint](technical_blueprint.pdf). The repository is currently at **Milestone 4**: TypeScript ts-morph sidecar.
+The project is being built in six milestones, following the [technical blueprint](technical_blueprint.pdf). Milestone 4 (the TypeScript ts-morph sidecar) is done, and the repository is currently at **Milestone 4.5**: the testing harness.
 
 ### What works today
 
 - ✅ Provider schema for all 5 resources and 2 data sources
 - ✅ HCL → IR translation for every resource
 - ✅ `arch_entity` generates domain structs through the full shadow staging pipeline
-- ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race`
+- ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`
 - ✅ Per-path concurrency locking
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
-- ✅ TypeScript target sidecar using ts-morph embedded via esbuild
+- ✅ TypeScript target sidecar using ts-morph embedded via esbuild, including locating and removing generated code
+- ✅ Fragment tracking: `Read` detects drift, and `Delete` removes the generated code and deletes files left empty
+- ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
 
 ### Known limitations
 
@@ -347,8 +364,8 @@ The project is being built in six milestones, following the [technical blueprint
 - `spec_lock_id` is currently a hash of `domain:use_case` only. It doesn't yet cover the whole spec.
 - The SOLID dependency-inversion check and the CEL security-policy evaluator exist but aren't called during apply.
 - Use case imports are hard-coded to `example.com/mytarget/domain/refunds`. The target module path isn't read from `go.mod` yet.
-- `Read` doesn't detect drift and `Delete` doesn't remove generated files.
-- Staging uses `cp -R`, which is slow on very large repositories.
+- Generated TypeScript isn't type-checked, and unused TypeScript imports aren't pruned.
+- Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
 
 ### Roadmap
 
@@ -357,17 +374,15 @@ flowchart LR
     M1["1. Signed intent tokens,<br/>HCL diff guard,<br/>spec data sources"] --> M2["2. CEL type-checking,<br/>SOLID IR validation"]
     M2 --> M3["3. Go dave/dst driver,<br/>shadow test gate"]
     M3 --> M4["4. TypeScript ts-morph<br/>sidecar"]
-    M4 --> E2E["4.5. E2E Acceptance<br/>Test Suite"]
-    E2E --> M5["5. Multi-repo Clean<br/>Architecture modules"]
+    M4 --> M45["4.5. Testing harness<br/>(unit + acceptance)"]
+    M45 --> M5["5. Multi-repo Clean<br/>Architecture modules"]
     M5 --> M6["6. CI status webhooks,<br/>PR refutation citations"]
 
-    style M4 fill:#2563eb,color:#fff
-    style E2E fill:#f59e0b,color:#fff
+    style M45 fill:#2563eb,color:#fff
 ```
 
 Planned capabilities beyond the current milestone:
 
-- **TypeScript target.** A [`ts-morph`](https://ts-morph.com/) sidecar embedded in the provider binary and reached over a JSON-RPC Unix socket.
 - **Intent capability tokens.** A signed `ARCH_INTENT_TOKEN` controls which HCL files an agent may change for a given workflow (`feature_delivery`, `pr_remediation`, `refactor`, `security_hardening`). For example, during PR remediation, core specs are read-only and edge cases can only be added, never removed.
 - **Drift rejection.** Terraform state records a SHA-256 digest of every generated file, so any out-of-band edit shows up as drift.
 - **SOLID and security guardrails.** Narrow ports, decorator-based cross-cutting concerns, redaction of fields marked `sensitive`, required tenant scoping, and bounded pagination.
@@ -379,16 +394,21 @@ Planned capabilities beyond the current milestone:
 ```text
 .
 ├── main.go                     # Provider entrypoint
-├── main_local.tf               # End-to-end local example
 ├── internal/
-│   ├── provider/               # Terraform resources and data sources (schema + CRUD)
+│   ├── provider/               # Terraform resources and data sources (schema + CRUD),
+│   │                           # plus the code, workspace and fragment clients they share
 │   ├── ir/                     # Language-neutral Intermediate Representation
 │   ├── validator/              # SOLID rules and Google CEL policy evaluation
 │   ├── coordinator/            # Per-path locks, spec cache, shadow staging workspace
-│   └── ast/go_ast/             # dave/dst-based Go syntax tree editor and code generators
+│   └── ast/
+│       ├── go_ast/             # dave/dst-based Go syntax tree editor and code generators
+│       └── ts_ast/             # Go client for the embedded ts-morph sidecar (sidecar/)
 ├── examples/                   # HCL examples (also used for docs generation)
-│   └── provider/my-target-repo # Sample target repository with generated output
+│   └── use-cases/              # Complete root modules, applied by the acceptance tests
+├── test/                       # Acceptance tests (separate Go module), see test/README.md
+│   └── fixtures/               # Seed Go and TypeScript target repositories
 ├── docs/                       # Generated provider documentation (tfplugindocs)
+│   └── boilerplate/            # Annotated template for a new resource and its tests
 ├── technical_blueprint.pdf     # Full design specification
 ├── .dev/                       # Hermetic Nix + container development environment
 └── .gemini/                    # AI agent orchestration, skills, and guardrail hooks
@@ -400,17 +420,35 @@ Planned capabilities beyond the current milestone:
 
 The repository includes a reproducible development environment based on Nix flakes and a container that matches CI. See [`.dev/README.md`](.dev/README.md). With [direnv](https://direnv.net/) installed, `cd`-ing into the repository activates it automatically.
 
-| Command          | Description                                                          |
-| ---------------- | -------------------------------------------------------------------- |
-| `make build`     | Compile the provider                                                 |
-| `make install`   | Build and install into `$GOPATH/bin`                                 |
-| `make test`      | Run unit tests                                                       |
-| `make testacc`   | Run acceptance tests (`TF_ACC=1`)                                    |
-| `make lint`      | Run `golangci-lint`                                                  |
-| `make fmt`       | Format all Go sources                                                |
-| `make generate`  | Regenerate `docs/` from schemas and examples                         |
+| Command              | Description                                                                  |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `make sidecar`       | Bundle the TypeScript sidecar (`go:embed`ed, so needed before any Go build)   |
+| `make build`         | Compile the provider into `./bin`                                            |
+| `make install`       | Build and install into `$GOPATH/bin`                                         |
+| `make test`          | Run unit tests                                                               |
+| `make dt t=<pkg>`    | Run specific unit tests, for example `make dt t=./internal/provider/...`     |
+| `make testacc`       | Run acceptance tests (real `terraform` against `./bin`)                      |
+| `make et t=<Test>`   | Run one acceptance test, for example `make et t=TestEntityBasic`             |
+| `make lint`          | Run `golangci-lint`                                                          |
+| `make fmt`           | Format all Go sources                                                        |
+| `make generate`      | Regenerate `docs/` from schemas and examples                                 |
 
-Each resource in `internal/provider/` follows the same pattern: **schema → IR → validate → lock → stage → generate → verify → commit**. To add a new kind of generated code, add an IR type in `internal/ir`, a generator method in `internal/ast/go_ast`, and wire it into the resource's `Create`/`Update`.
+Each resource in `internal/provider/` follows the same pattern: **schema → IR → validate → lock → stage → generate → verify → commit**. To add a new kind of generated code, start from the annotated template in [`docs/boilerplate`](docs/boilerplate): add an IR type in `internal/ir`, a method on the code client, and wire it into the resource's `Create`/`Update`.
+
+---
+
+## Testing
+
+Tests come in two tiers:
+
+| Tier       | Command        | What it covers                                                                                           |
+| ---------- | -------------- | -------------------------------------------------------------------------------------------------------- |
+| Unit       | `make test`    | Resource logic against in-memory code and workspace clients, plus the AST editors, sidecar and staging. |
+| Acceptance | `make testacc` | Real `terraform init/apply/plan/destroy` of each [use-case example](examples/use-cases) against `./bin`. |
+
+Unit tests live next to the code and need no Terraform. Acceptance tests live in the separate [`test/`](test) module. Each test copies a [fixture repository](test/fixtures) to a temporary directory, applies a use-case example to it, and checks the generated files, the target's own test suite, an empty follow-up plan, and a clean destroy. They need Terraform >= 1.16 and load the provider from `./bin` through a dev override, so no global Terraform configuration is changed.
+
+See [`test/README.md`](test/README.md) for the test catalogue and how to add a test, and [`docs/boilerplate`](docs/boilerplate) for the unit test pattern every resource follows.
 
 ---
 
