@@ -136,6 +136,22 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     return { success: true };
   },
 
+  GeneratePort: (params: { filePath: string; port: any }) => {
+    const sourceFile = ensureFile(params.filePath);
+    const { Name: name } = params.port;
+
+    // Method signatures are not modelled yet, so a port is an empty interface.
+    if (!sourceFile.getInterface(name)) {
+      sourceFile.addInterface({
+        name,
+        isExported: true,
+      });
+    }
+
+    sourceFile.saveSync();
+    return { success: true };
+  },
+
   GenerateUseCase: (params: { filePath: string; uc: any }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name, Dependencies } = params.uc;

@@ -15,6 +15,26 @@ func normalize(b []byte) string {
 	return strings.Join(strings.Fields(string(b)), " ")
 }
 
+func TestEditor_GeneratePort(t *testing.T) {
+	editor, err := go_ast.ParseSource([]byte("package refunds\n"))
+	if err != nil {
+		t.Fatalf("failed to parse: %v", err)
+	}
+	editor.GeneratePort(ir.Port{Name: "PaymentReader", Domain: "refunds"})
+	out, err := editor.Bytes()
+	if err != nil {
+		t.Fatalf("failed to restore: %v", err)
+	}
+
+	got := normalize(out)
+	if want := "package refunds type PaymentReader interface{}"; got != want {
+		t.Errorf("expected %q, got %q", want, got)
+	}
+	if _, _, found, err := go_ast.LocateSymbol(out, "PaymentReader"); err != nil || !found {
+		t.Errorf("expected PaymentReader to be locatable, got found=%v err=%v", found, err)
+	}
+}
+
 func generateUseCase(t *testing.T, uc *ir.UseCase, modulePath string) string {
 	t.Helper()
 	editor, err := go_ast.ParseSource([]byte("package application\n"))

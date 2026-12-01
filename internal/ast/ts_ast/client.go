@@ -148,6 +148,14 @@ func GenerateEntity(filepath string, entity ir.Entity) error {
 	}, nil)
 }
 
+// GeneratePort adds an empty exported interface named after the port, if it is missing.
+func GeneratePort(filepath string, port ir.Port) error {
+	return callSidecar("GeneratePort", map[string]interface{}{
+		"filePath": filepath,
+		"port":     port,
+	}, nil)
+}
+
 func GenerateUseCase(filepath string, uc *ir.UseCase) error {
 	return callSidecar("GenerateUseCase", map[string]interface{}{
 		"filePath": filepath,

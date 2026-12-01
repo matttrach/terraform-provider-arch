@@ -63,6 +63,8 @@ test/
 |---|---|---|---|
 | `TestEntityBasic` (`entity/basic`) | `entity_basic` | go | `go_target` |
 | `TestEntityTypescript` (`entity/typescript`) | `entity_basic` | typescript | `ts_target` |
+| `TestPortBasic` (`port/basic`) | `port_basic` | go | `go_target` |
+| `TestPortTypescript` (`port/typescript`) | `port_basic` | typescript | `ts_target` |
 | `TestUseCaseBasic` (`use_case/basic`) | `use_case_basic` | go | `go_target` |
 | `TestUseCaseTypescript` (`use_case/typescript`) | `use_case_basic` | typescript | `ts_target` |
 

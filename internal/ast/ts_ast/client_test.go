@@ -148,6 +148,27 @@ func TestRemoveSymbol(t *testing.T) {
 	})
 }
 
+func TestGeneratePort(t *testing.T) {
+	t.Run("Adds an empty exported interface beside other symbols", func(t *testing.T) {
+		path := writeTS(t, "export class User {}\n")
+		port := ir.Port{Name: "PaymentReader", Domain: "refunds"}
+		for i := 0; i < 2; i++ {
+			if err := ts_ast.GeneratePort(path, port); err != nil {
+				t.Fatalf("generate %d: %v", i, err)
+			}
+		}
+		src := readFile(t, path)
+		if n := strings.Count(src, "export interface PaymentReader {"); n != 1 {
+			t.Errorf("expected exactly one PaymentReader interface, got %d:\n%s", n, src)
+		}
+		for _, symbol := range []string{"User", "PaymentReader"} {
+			if _, _, found, err := ts_ast.LocateSymbol(path, symbol); err != nil || !found {
+				t.Errorf("expected %s, got found=%v err=%v:\n%s", symbol, found, err, src)
+			}
+		}
+	})
+}
+
 func TestGenerateUseCaseTest(t *testing.T) {
 	t.Run("Adds its describe block beside another use case's", func(t *testing.T) {
 		path := writeTS(t, "describe(\"Other\", () => {\n});\n")

@@ -41,6 +41,39 @@ func TestOsCodeClient_WriteEntityUpserts(t *testing.T) {
 	}
 }
 
+func TestOsCodeClient_WritePortUpserts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "domain", "refunds", "PaymentReader.go")
+	client := &c.OsCodeClient{}
+	port := ir.Port{Name: "PaymentReader", Domain: "refunds"}
+
+	for i := 0; i < 2; i++ {
+		if err := client.WritePort(path, "go", port); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+
+	src := readFile(t, path)
+	if !strings.HasPrefix(src, "package refunds\n") {
+		t.Errorf("expected the domain package clause:\n%s", src)
+	}
+	if n := strings.Count(src, "type PaymentReader interface"); n != 1 {
+		t.Errorf("expected exactly one PaymentReader declaration after two writes, got %d:\n%s", n, src)
+	}
+	start, end, err := client.Locate(path, "PaymentReader")
+	if err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if start < 1 || end < start {
+		t.Errorf("expected a valid line range, got %d-%d", start, end)
+	}
+	if err := client.Remove(path, "PaymentReader"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s to be deleted, got err=%v", path, err)
+	}
+}
+
 func TestOsCodeClient_WriteUseCaseImportsTargetModule(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/acme/shop\n\ngo 1.26.0\n"), 0644); err != nil {
@@ -211,6 +244,36 @@ func TestOsCodeClient_TypeScriptWriteEntityUpserts(t *testing.T) {
 	}
 	if start < 1 || end < start {
 		t.Errorf("expected a valid line range, got %d-%d", start, end)
+	}
+}
+
+func TestOsCodeClient_TypeScriptWritePortUpserts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "domain", "refunds", "PaymentReader.ts")
+	client := &c.OsCodeClient{}
+	port := ir.Port{Name: "PaymentReader", Domain: "refunds"}
+
+	for i := 0; i < 2; i++ {
+		if err := client.WritePort(path, "typescript", port); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+
+	src := readFile(t, path)
+	if n := strings.Count(src, "export interface PaymentReader"); n != 1 {
+		t.Errorf("expected exactly one PaymentReader interface after two writes, got %d:\n%s", n, src)
+	}
+	start, end, err := client.Locate(path, "PaymentReader")
+	if err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if start < 1 || end < start {
+		t.Errorf("expected a valid line range, got %d-%d", start, end)
+	}
+	if err := client.Remove(path, "PaymentReader"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s to be deleted, got err=%v", path, err)
 	}
 }
 

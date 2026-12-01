@@ -96,7 +96,7 @@ flowchart LR
 | Concept              | Resource                | Layer           | Purpose                                                                                                   |
 | -------------------- | ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------- |
 | **Entity**           | `arch_entity`           | `domain/`       | Domain aggregates and value objects with no dependencies.                                                 |
-| **Port**             | `arch_port`             | `application/`  | Narrow interfaces written for one consumer each (Interface Segregation).                                  |
+| **Port**             | `arch_port`             | `domain/`       | Narrow interfaces written for one consumer each (Interface Segregation).                                  |
 | **Use Case**         | `arch_use_case`         | `application/`  | Application logic. Binds a locked behavior spec to its port dependencies and generates its tests.        |
 | **Adapter**          | `arch_adapter`          | `adapters/`     | Concrete implementations of ports, such as HTTP/RPC handlers and SQL repositories.                        |
 | **Composition Root** | `arch_composition_root` | `cmd/`          | Wires adapters to ports and wraps use cases in decorators for auth, telemetry, audit, and so on.          |
@@ -217,7 +217,15 @@ resource "arch_use_case" "issue_refund" {
 }
 ```
 
-…produces this code in the target repository (`application/IssueRefund.go`). The import path is the module declared in the target's `go.mod` (here `example.com/mytarget`) followed by `domain/<domain>`:
+…produces the port in the target repository (`domain/refunds/PaymentReader.go`). Ports don't declare methods yet, so the interface is empty:
+
+```go
+package refunds
+
+type PaymentReader interface{}
+```
+
+…the use case (`application/IssueRefund.go`). The import path is the module declared in the target's `go.mod` (here `example.com/mytarget`) followed by `domain/<domain>`:
 
 ```go
 package application
@@ -333,12 +341,12 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 | Resource                                                          | Key inputs                                          | Generates                                                              |
 | ----------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
 | [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`                                    | `domain/<domain>/<Name>.go` (`.ts` for TypeScript)                     |
-| [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | *(planned)* port interface + contract tests + fakes                    |
+| [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | `domain/<domain>/<Name>.go` empty interface (`.ts` for TypeScript); *(planned)* methods, contract tests, fakes |
 | [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
 | [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `port`, `type`                              | *(planned)* HTTP/RPC/SQL adapter implementation                        |
 | [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases`, `adapters`                     | *(planned)* dependency wiring + decorators                             |
 
-`arch_entity` and `arch_use_case` export an `id` and a `fragments` list. Each fragment records the file, symbol and line range of a piece of generated code. `Read` uses the fragments to detect drift, and `Delete` uses them to remove exactly that code.
+`arch_entity`, `arch_port` and `arch_use_case` export an `id` and a `fragments` list. Each fragment records the file, symbol and line range of a piece of generated code. `Read` uses the fragments to detect drift, and `Delete` uses them to remove exactly that code.
 
 ---
 
@@ -351,6 +359,7 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ Provider schema for all 5 resources and 2 data sources
 - ✅ HCL → IR translation for every resource
 - ✅ `arch_entity` generates domain structs through the full shadow staging pipeline
+- ✅ `arch_port` generates an empty port interface in its domain, which use cases reference
 - ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`.
 - ✅ Per-path concurrency locking
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
@@ -361,7 +370,8 @@ The project is being built in six milestones, following the [technical blueprint
 
 ### Known limitations
 
-- `arch_port`, `arch_adapter`, and `arch_composition_root` store configuration in state but don't generate code yet.
+- `arch_adapter` and `arch_composition_root` store configuration in state but don't generate code yet.
+- Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet.
 - `spec_lock_id` is currently a hash of `domain:use_case` only. It doesn't yet cover the whole spec.
 - The SOLID dependency-inversion check and the CEL security-policy evaluator exist but aren't called during apply.
 - Generated TypeScript isn't type-checked, and unused TypeScript imports aren't pruned.
