@@ -3,6 +3,8 @@ default: fmt lint install generate
 build:
 	go build -v ./...
 
+compile: build
+
 install: build
 	go install -v ./...
 
@@ -18,7 +20,15 @@ fmt:
 test:
 	go test -v -cover -timeout=120s -parallel=10 ./...
 
+unit: test
+
 testacc:
 	TF_ACC=1 go test -v -cover -timeout 120m ./...
 
-.PHONY: fmt lint test testacc build install generate
+acc: testacc
+
+testaccrelay: testacc
+
+test-all: test testacc
+
+.PHONY: fmt lint test unit testacc acc testaccrelay test-all build compile install generate
