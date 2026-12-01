@@ -1,0 +1,96 @@
+// Copyright (c) HashiCorp, Inc.
+
+package code_client
+
+import (
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
+)
+
+// fragmentLines is the deterministic height of every fragment the memory client writes.
+const fragmentLines = 10
+
+// LineRange is the 1-based, inclusive span of a fragment in its file.
+type LineRange struct {
+	Start int
+	End   int
+}
+
+// MemoryCodeClient records fragments as "<path>#<symbol>" keys with deterministic line ranges.
+// The first fragment in a file starts at line 3 (after the package clause and a blank line);
+// each later fragment starts two lines after the previous one ends.
+// Writing a symbol that already exists keeps its range.
+type MemoryCodeClient struct {
+	Fragments map[string]LineRange
+	// Order holds the symbols of each path in insertion order.
+	Order map[string][]string
+}
+
+var _ CodeClient = &MemoryCodeClient{} // make sure the MemoryCodeClient implements the CodeClient
+
+func (c *MemoryCodeClient) WriteEntity(path string, _ string, entity ir.Entity) error {
+	c.add(path, entity.Name)
+	return nil
+}
+
+func (c *MemoryCodeClient) WriteUseCase(path string, _ string, uc *ir.UseCase) error {
+	c.add(path, uc.Name)
+	return nil
+}
+
+func (c *MemoryCodeClient) WriteUseCaseTest(path string, _ string, uc *ir.UseCase, _ []ir.Scenario) error {
+	c.add(path, "Test"+uc.Name)
+	return nil
+}
+
+// Key returns the map key for a fragment.
+func Key(path string, symbol string) string {
+	return path + "#" + symbol
+}
+
+func (c *MemoryCodeClient) Locate(path string, symbol string) (int, int, error) {
+	r, ok := c.Fragments[Key(path, symbol)]
+	if !ok {
+		return 0, 0, ErrSymbolNotFound
+	}
+	return r.Start, r.End, nil
+}
+
+// Remove drops the fragment; the ranges of the remaining fragments are left as they were.
+func (c *MemoryCodeClient) Remove(path string, symbol string) error {
+	key := Key(path, symbol)
+	if _, ok := c.Fragments[key]; !ok {
+		return nil
+	}
+	delete(c.Fragments, key)
+	var remaining []string
+	for _, s := range c.Order[path] {
+		if s != symbol {
+			remaining = append(remaining, s)
+		}
+	}
+	if len(remaining) == 0 {
+		delete(c.Order, path)
+	} else {
+		c.Order[path] = remaining
+	}
+	return nil
+}
+
+func (c *MemoryCodeClient) add(path string, symbol string) {
+	if c.Fragments == nil {
+		c.Fragments = make(map[string]LineRange)
+	}
+	if c.Order == nil {
+		c.Order = make(map[string][]string)
+	}
+	key := Key(path, symbol)
+	if _, ok := c.Fragments[key]; ok {
+		return
+	}
+	start := 3
+	if symbols := c.Order[path]; len(symbols) > 0 {
+		start = c.Fragments[Key(path, symbols[len(symbols)-1])].End + 2
+	}
+	c.Fragments[key] = LineRange{Start: start, End: start + fragmentLines - 1}
+	c.Order[path] = append(c.Order[path], symbol)
+}

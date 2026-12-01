@@ -1,6 +1,6 @@
 // Copyright (c) HashiCorp, Inc.
 
-package provider
+package arch_edge_scenarios
 
 import (
 	"context"

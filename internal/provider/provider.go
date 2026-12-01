@@ -14,6 +14,14 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_adapter"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_behavior_spec"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_composition_root"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_edge_scenarios"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_entity"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_port"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_use_case"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 )
 
 // Ensure ArchProvider satisfies various provider interfaces.
@@ -56,12 +64,6 @@ func (p *ArchProvider) Schema(ctx context.Context, req provider.SchemaRequest, r
 	}
 }
 
-// providerData holds configuration info for resources.
-type providerData struct {
-	TargetPath string
-	Language   string
-}
-
 func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var data ArchProviderModel
 
@@ -76,7 +78,8 @@ func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		lang = "go"
 	}
 
-	pd := &providerData{
+	// ProviderData holds configuration info for resources.
+	pd := &provider_data.ProviderData{
 		TargetPath: data.TargetPath.ValueString(),
 		Language:   lang,
 	}
@@ -87,11 +90,11 @@ func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 
 func (p *ArchProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
-		NewEntityResource,
-		NewPortResource,
-		NewUseCaseResource,
-		NewAdapterResource,
-		NewCompositionRootResource,
+		arch_entity.NewEntityResource,
+		arch_port.NewPortResource,
+		arch_use_case.NewUseCaseResource,
+		arch_adapter.NewAdapterResource,
+		arch_composition_root.NewCompositionRootResource,
 	}
 }
 
@@ -101,8 +104,8 @@ func (p *ArchProvider) EphemeralResources(ctx context.Context) []func() ephemera
 
 func (p *ArchProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		NewBehaviorSpecDataSource,
-		NewEdgeScenariosDataSource,
+		arch_behavior_spec.NewBehaviorSpecDataSource,
+		arch_edge_scenarios.NewEdgeScenariosDataSource,
 	}
 }
 

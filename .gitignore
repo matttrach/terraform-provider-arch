@@ -30,6 +30,10 @@ website/vendor
 # Test exclusions
 !command/test-fixtures/**/*.tfstate
 !command/test-fixtures/**/.terraform/
+# Per-test acceptance data (state, TF_DATA_DIR and target copies)
+test/data/
+# gotestsum reports (summarize.sh removes them after a run)
+report.json
 
 # Keep windows files with windows line endings
 *.winfile eol=crlf

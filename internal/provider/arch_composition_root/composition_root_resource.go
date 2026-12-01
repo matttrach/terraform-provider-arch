@@ -1,6 +1,6 @@
 // Copyright (c) HashiCorp, Inc.
 
-package provider
+package arch_composition_root
 
 import (
 	"context"

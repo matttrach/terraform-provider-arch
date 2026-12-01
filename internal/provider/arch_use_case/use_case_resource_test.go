@@ -1,0 +1,609 @@
+// Copyright (c) HashiCorp, Inc.
+
+package arch_use_case
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	cc "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
+	wc "github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
+)
+
+const (
+	defaultTarget = "/target"
+	defaultID     = "" // unknown in a plan
+	ucName        = "RefundPayment"
+	ucGoPath      = "application/RefundPayment.go"
+	ucGoTestPath  = "application/RefundPayment_test.go"
+	ucGoID        = "application/RefundPayment.go#RefundPayment"
+	ucTestSymbol  = "TestRefundPayment"
+)
+
+// check inspects the memory clients after the call.
+type check func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient)
+
+// scenario is the test-side shape of one element of the scenarios list.
+type scenario struct {
+	id    string
+	given map[string]string
+	when  map[string]string
+	then  map[string]string
+}
+
+var happyPath = []scenario{{
+	id:    "happy",
+	given: map[string]string{"payment": "settled"},
+	when:  map[string]string{"action": "refund"},
+	then:  map[string]string{"status": "refunded"},
+}}
+
+var paymentDeps = map[string]map[string]string{"payments": {"port": "PaymentReader", "method": "Get", "key": ""}}
+
+func TestUseCaseResourceMetadata(t *testing.T) {
+	t.Run("Metadata function", func(t *testing.T) {
+		testCases := []struct {
+			name string
+			fit  useCaseResource
+			want resource.MetadataResponse
+		}{
+			{"Basic test", useCaseResource{}, resource.MetadataResponse{TypeName: "arch_use_case"}},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				res := resource.MetadataResponse{}
+				tc.fit.Metadata(context.Background(), resource.MetadataRequest{ProviderTypeName: "arch"}, &res)
+				if res != tc.want {
+					t.Errorf("Metadata() is %v; want %v", res, tc.want)
+				}
+			})
+		}
+	})
+}
+
+func TestUseCaseResourceSchema(t *testing.T) {
+	t.Run("Schema function", func(t *testing.T) {
+		testCases := []struct {
+			name string
+			fit  useCaseResource
+			want resource.SchemaResponse
+		}{
+			{"Basic test", useCaseResource{}, *getResourceSchema()},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				r := resource.SchemaResponse{}
+				tc.fit.Schema(context.Background(), resource.SchemaRequest{}, &r)
+				if diff := cmp.Diff(tc.want, r); diff != "" {
+					t.Errorf("Schema() mismatch (-want +got):\n%s", diff)
+				}
+				for _, computed := range []string{"id", "fragments"} {
+					if a, ok := r.Schema.Attributes[computed]; !ok || !a.IsComputed() {
+						t.Errorf("expected %s to be computed", computed)
+					}
+				}
+				if a, ok := r.Schema.Attributes["name"].(schema.StringAttribute); !ok || len(a.PlanModifiers) == 0 {
+					t.Errorf("expected name to require replacement")
+				}
+			})
+		}
+	})
+}
+
+func TestUseCaseResourceCreate(t *testing.T) {
+	t.Run("Create function", func(t *testing.T) {
+		plan := map[string]string{"id": defaultID, "name": ucName, "spec_lock_id": "abc123"}
+		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123"}
+		testCases := []struct {
+			name  string
+			fit   useCaseResource
+			have  resource.CreateRequest
+			want  resource.CreateResponse
+			check check
+		}{
+			{
+				"Go use case with scenarios writes the use case and its test",
+				newFit("go", nil),
+				getCreateRequest(t, plan, happyPath, paymentDeps),
+				getCreateResponse(t, state, happyPath, paymentDeps, getFragmentsValue(t, []map[string]string{
+					{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+					{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
+				})),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
+			},
+			{
+				"Go use case without scenarios writes no test",
+				newFit("go", nil),
+				getCreateRequest(t, plan, nil, nil),
+				getCreateResponse(t, state, nil, nil, getFragmentsValue(t, []map[string]string{
+					{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+				})),
+				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					assertWorkflow(t, ws, true)
+					if _, ok := code.Order[defaultTarget+"/"+ucGoTestPath]; ok {
+						t.Errorf("expected no test file")
+					}
+				},
+			},
+			{
+				"Typescript use case writes .ts and .spec.ts files",
+				newFit("typescript", nil),
+				getCreateRequest(t, plan, happyPath, nil),
+				getCreateResponse(t,
+					map[string]string{"id": "application/RefundPayment.ts#RefundPayment", "name": ucName, "spec_lock_id": "abc123"},
+					happyPath, nil, getFragmentsValue(t, []map[string]string{
+						{"path": "application/RefundPayment.ts", "symbol": ucName, "start_line": "3", "end_line": "12"},
+						{"path": "application/RefundPayment.spec.ts", "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
+					})),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
+			},
+			{
+				"Dependency without a port fails SOLID validation",
+				newFit("go", nil),
+				getCreateRequest(t, plan, nil, map[string]map[string]string{"payments": {"port": "", "method": "Get", "key": ""}}),
+				withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
+					"use case RefundPayment has dependency payments with no port defined"),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					if len(ws.Opened) != 0 {
+						t.Errorf("expected no staging workspace, got %v", ws.Opened)
+					}
+				},
+			},
+			{
+				"Failed verification commits nothing",
+				newFit("go", errors.New("tests failed")),
+				getCreateRequest(t, plan, happyPath, nil),
+				withCreateError(getCreateResponseContainer(), "TDD Verification Failed", "tests failed"),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, false) },
+			},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				r := getCreateResponseContainer()
+				tc.fit.Create(context.Background(), tc.have, &r)
+				if diff := cmp.Diff(tc.want, r); diff != "" {
+					t.Errorf("Create() mismatch (-want +got):\n%s", diff)
+				}
+				code, ws := memoryClients(t, tc.fit)
+				tc.check(t, code, ws)
+			})
+		}
+	})
+}
+
+func TestUseCaseResourceRead(t *testing.T) {
+	t.Run("Read function", func(t *testing.T) {
+		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123"}
+		fragments := getFragmentsValue(t, []map[string]string{
+			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
+		})
+		testCases := []struct {
+			name  string
+			fit   useCaseResource
+			have  resource.ReadRequest
+			want  resource.ReadResponse
+			check check
+		}{
+			{
+				"Moved fragments refresh their line numbers",
+				newFit("go", nil, seed{ucGoPath, ucName, 5, 14}, seed{ucGoTestPath, ucTestSymbol, 7, 16}),
+				getReadRequest(t, state, happyPath, nil, fragments),
+				getReadResponse(t, state, happyPath, nil, getFragmentsValue(t, []map[string]string{
+					{"path": ucGoPath, "symbol": ucName, "start_line": "5", "end_line": "14"},
+					{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "7", "end_line": "16"},
+				})),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					if len(ws.Opened) != 0 {
+						t.Errorf("expected Read not to open a staging workspace, got %v", ws.Opened)
+					}
+				},
+			},
+			{
+				"Missing test fragment removes the resource from state",
+				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}),
+				getReadRequest(t, state, happyPath, nil, fragments),
+				getRemovedReadResponse(),
+				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
+			},
+			{
+				"Missing primary fragment removes the resource from state",
+				newFit("go", nil, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				getReadRequest(t, state, happyPath, nil, fragments),
+				getRemovedReadResponse(),
+				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
+			},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				r := getReadResponseContainer(tc.have)
+				tc.fit.Read(context.Background(), tc.have, &r)
+				if diff := cmp.Diff(tc.want, r); diff != "" {
+					t.Errorf("Read() mismatch (-want +got):\n%s", diff)
+				}
+				code, ws := memoryClients(t, tc.fit)
+				tc.check(t, code, ws)
+			})
+		}
+	})
+}
+
+func TestUseCaseResourceUpdate(t *testing.T) {
+	t.Run("Update function", func(t *testing.T) {
+		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123"}
+		bothFragments := getFragmentsValue(t, []map[string]string{
+			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
+		})
+		testCases := []struct {
+			name  string
+			fit   useCaseResource
+			have  resource.UpdateRequest
+			want  resource.UpdateResponse
+			check check
+		}{
+			{
+				"Changed scenarios rewrite the test",
+				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				getUpdateRequest(t,
+					updateSide{state, nil, nil, bothFragments},
+					updateSide{state, happyPath, nil, getFragmentsValue(t, nil)}),
+				getUpdateResponse(t, state, happyPath, nil, bothFragments),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
+			},
+			{
+				"Removing all scenarios removes the test",
+				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				getUpdateRequest(t,
+					updateSide{state, happyPath, nil, bothFragments},
+					updateSide{state, nil, nil, getFragmentsValue(t, nil)}),
+				getUpdateResponse(t, state, nil, nil, getFragmentsValue(t, []map[string]string{
+					{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+				})),
+				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					assertWorkflow(t, ws, true)
+					if _, _, err := code.Locate(defaultTarget+"/"+ucGoTestPath, ucTestSymbol); !errors.Is(err, cc.ErrSymbolNotFound) {
+						t.Errorf("expected the test to be removed, got %v", err)
+					}
+				},
+			},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				r := getUpdateResponseContainer()
+				tc.fit.Update(context.Background(), tc.have, &r)
+				if diff := cmp.Diff(tc.want, r); diff != "" {
+					t.Errorf("Update() mismatch (-want +got):\n%s", diff)
+				}
+				code, ws := memoryClients(t, tc.fit)
+				tc.check(t, code, ws)
+			})
+		}
+	})
+}
+
+func TestUseCaseResourceDelete(t *testing.T) {
+	t.Run("Delete function", func(t *testing.T) {
+		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123"}
+		fragments := getFragmentsValue(t, []map[string]string{
+			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
+		})
+		testCases := []struct {
+			name  string
+			fit   useCaseResource
+			have  resource.DeleteRequest
+			want  resource.DeleteResponse
+			check check
+		}{
+			{
+				"Delete removes every fragment and commits",
+				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				getDeleteRequest(t, state, happyPath, paymentDeps, fragments),
+				getDeleteResponse(),
+				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					assertWorkflow(t, ws, true)
+					if len(code.Fragments) != 0 || len(code.Order) != 0 {
+						t.Errorf("expected every fragment and file to be removed, got %v / %v", code.Fragments, code.Order)
+					}
+				},
+			},
+			{
+				"Failed verification commits nothing",
+				newFit("go", errors.New("still referenced"), seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				getDeleteRequest(t, state, happyPath, nil, fragments),
+				withDeleteError(getDeleteResponse(), "TDD Verification Failed", "still referenced"),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, false) },
+			},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				r := getDeleteResponseContainer()
+				tc.fit.Delete(context.Background(), tc.have, &r)
+				if diff := cmp.Diff(tc.want, r); diff != "" {
+					t.Errorf("Delete() mismatch (-want +got):\n%s", diff)
+				}
+				code, ws := memoryClients(t, tc.fit)
+				tc.check(t, code, ws)
+			})
+		}
+	})
+}
+
+// *** Test Helper Functions *** //
+
+// seed is a fragment already present in the memory code client, relative to defaultTarget.
+type seed struct {
+	path   string
+	symbol string
+	start  int
+	end    int
+}
+
+func newFit(language string, verifyErr error, seeds ...seed) useCaseResource {
+	code := &cc.MemoryCodeClient{Fragments: map[string]cc.LineRange{}, Order: map[string][]string{}}
+	for _, s := range seeds {
+		p := defaultTarget + "/" + s.path
+		code.Fragments[cc.Key(p, s.symbol)] = cc.LineRange{Start: s.start, End: s.end}
+		code.Order[p] = append(code.Order[p], s.symbol)
+	}
+	return useCaseResource{
+		targetPath:      defaultTarget,
+		language:        language,
+		codeClient:      code,
+		workspaceClient: &wc.MemoryWorkspaceClient{VerifyErr: verifyErr},
+	}
+}
+
+func memoryClients(t *testing.T, r useCaseResource) (*cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {
+	t.Helper()
+	code, ok := r.codeClient.(*cc.MemoryCodeClient)
+	if !ok {
+		t.Fatalf("expected a memory code client, got %T", r.codeClient)
+	}
+	ws, ok := r.workspaceClient.(*wc.MemoryWorkspaceClient)
+	if !ok {
+		t.Fatalf("expected a memory workspace client, got %T", r.workspaceClient)
+	}
+	return code, ws
+}
+
+// assertWorkflow checks the staging workflow ran once, and whether it was committed.
+func assertWorkflow(t *testing.T, ws *wc.MemoryWorkspaceClient, committed bool) {
+	t.Helper()
+	if len(ws.Opened) != 1 || len(ws.Verified) != 1 || len(ws.Cleaned) != 1 || ws.Released != 1 {
+		t.Errorf("expected one open/verify/cleanup/release, got %+v", ws)
+	}
+	if committed && len(ws.Committed) != 1 {
+		t.Errorf("expected one commit, got %v", ws.Committed)
+	}
+	if !committed && len(ws.Committed) != 0 {
+		t.Errorf("expected nothing committed, got %v", ws.Committed)
+	}
+}
+
+// getObjectValue builds a resource object. In a plan, empty strings are unknown.
+func getObjectValue(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, fragments tftypes.Value, plan bool) tftypes.Value {
+	t.Helper()
+	values := make(map[string]tftypes.Value)
+	for key, value := range data {
+		if plan && value == "" {
+			values[key] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+		} else {
+			values[key] = tftypes.NewValue(tftypes.String, value)
+		}
+	}
+	values["scenarios"] = getScenariosValue(scenarios)
+	values["dependencies"] = getDependenciesValue(deps)
+	values["fragments"] = fragments
+	return tftypes.NewValue(getAttributeTypes(), values)
+}
+
+func getStringMapValue(m map[string]string) tftypes.Value {
+	mapType := tftypes.Map{ElementType: tftypes.String}
+	if m == nil {
+		return tftypes.NewValue(mapType, nil)
+	}
+	values := make(map[string]tftypes.Value, len(m))
+	for k, v := range m {
+		values[k] = tftypes.NewValue(tftypes.String, v)
+	}
+	return tftypes.NewValue(mapType, values)
+}
+
+// getScenariosValue builds the scenarios list; nil means null (not configured).
+func getScenariosValue(scenarios []scenario) tftypes.Value {
+	listType := tftypes.List{ElementType: getScenarioType()}
+	if scenarios == nil {
+		return tftypes.NewValue(listType, nil)
+	}
+	elems := make([]tftypes.Value, 0, len(scenarios))
+	for _, s := range scenarios {
+		elems = append(elems, tftypes.NewValue(getScenarioType(), map[string]tftypes.Value{
+			"id":    tftypes.NewValue(tftypes.String, s.id),
+			"given": getStringMapValue(s.given),
+			"when":  getStringMapValue(s.when),
+			"then":  getStringMapValue(s.then),
+		}))
+	}
+	return tftypes.NewValue(listType, elems)
+}
+
+// getDependenciesValue builds the dependencies map; nil means null. An empty key is null.
+func getDependenciesValue(deps map[string]map[string]string) tftypes.Value {
+	mapType := tftypes.Map{ElementType: getDependencyType()}
+	if deps == nil {
+		return tftypes.NewValue(mapType, nil)
+	}
+	values := make(map[string]tftypes.Value, len(deps))
+	for name, d := range deps {
+		key := tftypes.NewValue(tftypes.String, nil)
+		if d["key"] != "" {
+			key = tftypes.NewValue(tftypes.String, d["key"])
+		}
+		values[name] = tftypes.NewValue(getDependencyType(), map[string]tftypes.Value{
+			"port":   tftypes.NewValue(tftypes.String, d["port"]),
+			"method": tftypes.NewValue(tftypes.String, d["method"]),
+			"key":    key,
+		})
+	}
+	return tftypes.NewValue(mapType, values)
+}
+
+// getFragmentsValue builds the fragments list; nil means unknown (a plan for a computed attribute).
+func getFragmentsValue(t *testing.T, fragments []map[string]string) tftypes.Value {
+	t.Helper()
+	listType := tftypes.List{ElementType: getFragmentType()}
+	if fragments == nil {
+		return tftypes.NewValue(listType, tftypes.UnknownValue)
+	}
+	elems := make([]tftypes.Value, 0, len(fragments))
+	for _, f := range fragments {
+		start, err := strconv.ParseInt(f["start_line"], 10, 64)
+		if err != nil {
+			t.Fatalf("bad start_line %q: %v", f["start_line"], err)
+		}
+		end, err := strconv.ParseInt(f["end_line"], 10, 64)
+		if err != nil {
+			t.Fatalf("bad end_line %q: %v", f["end_line"], err)
+		}
+		elems = append(elems, tftypes.NewValue(getFragmentType(), map[string]tftypes.Value{
+			"path":       tftypes.NewValue(tftypes.String, f["path"]),
+			"symbol":     tftypes.NewValue(tftypes.String, f["symbol"]),
+			"start_line": tftypes.NewValue(tftypes.Number, start),
+			"end_line":   tftypes.NewValue(tftypes.Number, end),
+		}))
+	}
+	return tftypes.NewValue(listType, elems)
+}
+
+func getCreateRequest(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string) resource.CreateRequest {
+	return resource.CreateRequest{
+		Plan: tfsdk.Plan{Raw: getObjectValue(t, data, scenarios, deps, getFragmentsValue(t, nil), true), Schema: getResourceSchema().Schema},
+	}
+}
+func getCreateResponseContainer() resource.CreateResponse {
+	return resource.CreateResponse{State: tfsdk.State{Schema: getResourceSchema().Schema}}
+}
+func getCreateResponse(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, fragments tftypes.Value) resource.CreateResponse {
+	return resource.CreateResponse{
+		State: tfsdk.State{Raw: getObjectValue(t, data, scenarios, deps, fragments, false), Schema: getResourceSchema().Schema},
+	}
+}
+func withCreateError(r resource.CreateResponse, summary string, detail string) resource.CreateResponse {
+	r.Diagnostics = diag.Diagnostics{diag.NewErrorDiagnostic(summary, detail)}
+	return r
+}
+
+func getReadRequest(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, fragments tftypes.Value) resource.ReadRequest {
+	return resource.ReadRequest{
+		State: tfsdk.State{Raw: getObjectValue(t, data, scenarios, deps, fragments, false), Schema: getResourceSchema().Schema},
+	}
+}
+
+// getReadResponseContainer starts from the prior state, as the framework does.
+func getReadResponseContainer(req resource.ReadRequest) resource.ReadResponse {
+	return resource.ReadResponse{State: tfsdk.State{Raw: req.State.Raw.Copy(), Schema: req.State.Schema}}
+}
+func getReadResponse(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, fragments tftypes.Value) resource.ReadResponse {
+	return resource.ReadResponse{
+		State: tfsdk.State{Raw: getObjectValue(t, data, scenarios, deps, fragments, false), Schema: getResourceSchema().Schema},
+	}
+}
+func getRemovedReadResponse() resource.ReadResponse {
+	return resource.ReadResponse{
+		State: tfsdk.State{Raw: tftypes.NewValue(getAttributeTypes(), nil), Schema: getResourceSchema().Schema},
+	}
+}
+
+// updateSide is the prior state or the plan of an update request.
+type updateSide struct {
+	data      map[string]string
+	scenarios []scenario
+	deps      map[string]map[string]string
+	fragments tftypes.Value
+}
+
+func getUpdateRequest(t *testing.T, prior updateSide, plan updateSide) resource.UpdateRequest {
+	return resource.UpdateRequest{
+		State: tfsdk.State{Raw: getObjectValue(t, prior.data, prior.scenarios, prior.deps, prior.fragments, false), Schema: getResourceSchema().Schema},
+		Plan:  tfsdk.Plan{Raw: getObjectValue(t, plan.data, plan.scenarios, plan.deps, plan.fragments, true), Schema: getResourceSchema().Schema},
+	}
+}
+func getUpdateResponseContainer() resource.UpdateResponse {
+	return resource.UpdateResponse{State: tfsdk.State{Schema: getResourceSchema().Schema}}
+}
+func getUpdateResponse(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, fragments tftypes.Value) resource.UpdateResponse {
+	return resource.UpdateResponse{
+		State: tfsdk.State{Raw: getObjectValue(t, data, scenarios, deps, fragments, false), Schema: getResourceSchema().Schema},
+	}
+}
+
+func getDeleteRequest(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, fragments tftypes.Value) resource.DeleteRequest {
+	return resource.DeleteRequest{
+		State: tfsdk.State{Raw: getObjectValue(t, data, scenarios, deps, fragments, false), Schema: getResourceSchema().Schema},
+	}
+}
+func getDeleteResponseContainer() resource.DeleteResponse {
+	// A delete response does not need a schema as it results in a null state.
+	return resource.DeleteResponse{}
+}
+func getDeleteResponse() resource.DeleteResponse {
+	return resource.DeleteResponse{}
+}
+func withDeleteError(r resource.DeleteResponse, summary string, detail string) resource.DeleteResponse {
+	r.Diagnostics = diag.Diagnostics{diag.NewErrorDiagnostic(summary, detail)}
+	return r
+}
+
+func getScenarioType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"id":    tftypes.String,
+		"given": tftypes.Map{ElementType: tftypes.String},
+		"when":  tftypes.Map{ElementType: tftypes.String},
+		"then":  tftypes.Map{ElementType: tftypes.String},
+	}}
+}
+
+func getDependencyType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"port":   tftypes.String,
+		"method": tftypes.String,
+		"key":    tftypes.String,
+	}}
+}
+
+func getFragmentType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"path":       tftypes.String,
+		"symbol":     tftypes.String,
+		"start_line": tftypes.Number,
+		"end_line":   tftypes.Number,
+	}}
+}
+
+func getAttributeTypes() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"id":           tftypes.String,
+		"name":         tftypes.String,
+		"spec_lock_id": tftypes.String,
+		"scenarios":    tftypes.List{ElementType: getScenarioType()},
+		"dependencies": tftypes.Map{ElementType: getDependencyType()},
+		"fragments":    tftypes.List{ElementType: getFragmentType()},
+	}}
+}
+
+func getResourceSchema() *resource.SchemaResponse {
+	var testResource useCaseResource
+	r := &resource.SchemaResponse{}
+	testResource.Schema(context.Background(), resource.SchemaRequest{}, r)
+	return r
+}

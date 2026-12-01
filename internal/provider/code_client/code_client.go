@@ -1,0 +1,31 @@
+// Copyright (c) HashiCorp, Inc.
+
+// Package code_client writes generated code fragments into source files
+// behind a small interface so resources can be unit-tested with an in-memory
+// implementation. Path derivation stays in the resources; the client only
+// dispatches to the language-specific AST editor.
+package code_client
+
+import (
+	"errors"
+
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
+)
+
+// ErrSymbolNotFound is returned by Locate when the file or the symbol does not exist.
+var ErrSymbolNotFound = errors.New("symbol not found")
+
+type CodeClient interface {
+	// WriteEntity upserts the entity's declarations in the file at path, creating it if needed.
+	WriteEntity(path string, language string, entity ir.Entity) error
+	// WriteUseCase upserts the use case's declarations in the file at path, creating it if needed.
+	WriteUseCase(path string, language string, uc *ir.UseCase) error
+	// WriteUseCaseTest upserts the use case's scenario tests in the file at path, creating it if needed.
+	WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error
+	// Locate returns the 1-based, inclusive line span of symbol in the file at path,
+	// or ErrSymbolNotFound when the file or symbol is missing.
+	Locate(path string, symbol string) (start int, end int, err error)
+	// Remove deletes symbol from the file at path, deleting the file once nothing is left.
+	// A missing file or symbol is not an error.
+	Remove(path string, symbol string) error
+}
