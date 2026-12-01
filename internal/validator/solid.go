@@ -4,6 +4,7 @@ package validator
 
 import (
 	"fmt"
+	"go/token"
 	"strings"
 
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
@@ -19,8 +20,12 @@ func ValidateDependencyInversion(domainImports []string) error {
 	return nil
 }
 
-// ValidateUseCase ensures the use case only depends on defined ports.
+// ValidateUseCase ensures the use case only depends on defined ports, and that its
+// domain can be used as the Go package name the ports are imported under.
 func ValidateUseCase(uc *ir.UseCase) error {
+	if !token.IsIdentifier(uc.Domain) || uc.Domain == "_" {
+		return fmt.Errorf("use case %s has domain %q which is not a valid Go package name", uc.Name, uc.Domain)
+	}
 	for name, dep := range uc.Dependencies {
 		if dep.Port == "" {
 			return fmt.Errorf("use case %s has dependency %s with no port defined", uc.Name, name)

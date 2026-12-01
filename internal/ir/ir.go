@@ -24,6 +24,7 @@ type Dependency struct {
 // UseCase binds specifications and dependencies.
 type UseCase struct {
 	Name         string
+	Domain       string // domain whose ports the dependencies reference
 	SpecLockID   string
 	Dependencies map[string]Dependency
 }

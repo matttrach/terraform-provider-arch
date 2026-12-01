@@ -23,6 +23,8 @@ type MemoryCodeClient struct {
 	Fragments map[string]LineRange
 	// Order holds the symbols of each path in insertion order.
 	Order map[string][]string
+	// UseCases holds a copy of the last use case written to each path.
+	UseCases map[string]ir.UseCase
 }
 
 var _ CodeClient = &MemoryCodeClient{} // make sure the MemoryCodeClient implements the CodeClient
@@ -33,6 +35,10 @@ func (c *MemoryCodeClient) WriteEntity(path string, _ string, entity ir.Entity) 
 }
 
 func (c *MemoryCodeClient) WriteUseCase(path string, _ string, uc *ir.UseCase) error {
+	if c.UseCases == nil {
+		c.UseCases = make(map[string]ir.UseCase)
+	}
+	c.UseCases[path] = *uc
 	c.add(path, uc.Name)
 	return nil
 }

@@ -41,6 +41,65 @@ func TestOsCodeClient_WriteEntityUpserts(t *testing.T) {
 	}
 }
 
+func TestOsCodeClient_WriteUseCaseImportsTargetModule(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/acme/shop\n\ngo 1.26.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "application", "IssueRefund.go")
+	client := &c.OsCodeClient{}
+	uc := &ir.UseCase{
+		Name:         "IssueRefund",
+		Domain:       "refunds",
+		Dependencies: map[string]ir.Dependency{"Payments": {Port: "PaymentReader"}},
+	}
+
+	if err := client.WriteUseCase(path, "go", uc); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	src := readFile(t, path)
+	if !strings.Contains(src, `"github.com/acme/shop/domain/refunds"`) {
+		t.Errorf("expected the target module's domain import:\n%s", src)
+	}
+
+	t.Run("changing the domain replaces the import", func(t *testing.T) {
+		uc.Domain = "billing"
+		if err := client.WriteUseCase(path, "go", uc); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		src := readFile(t, path)
+		if strings.Contains(src, "domain/refunds") {
+			t.Errorf("expected the stale refunds import to be pruned:\n%s", src)
+		}
+		if !strings.Contains(src, `"github.com/acme/shop/domain/billing"`) {
+			t.Errorf("expected the billing import:\n%s", src)
+		}
+	})
+
+	t.Run("removing every dependency drops the import", func(t *testing.T) {
+		uc.Dependencies = nil
+		if err := client.WriteUseCase(path, "go", uc); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		if src := readFile(t, path); strings.Contains(src, "import") {
+			t.Errorf("expected no imports without dependencies:\n%s", src)
+		}
+	})
+}
+
+func TestOsCodeClient_WriteUseCaseWithoutGoMod(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "application", "IssueRefund.go")
+	client := &c.OsCodeClient{}
+	uc := &ir.UseCase{Name: "IssueRefund", Domain: "refunds"}
+
+	if err := client.WriteUseCase(path, "go", uc); err == nil {
+		t.Fatal("expected an error when the target has no go.mod")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected no file to be written, got err=%v", err)
+	}
+}
+
 func TestOsCodeClient_WriteUseCaseTestUpserts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "application", "RefundPayment_test.go")
 	client := &c.OsCodeClient{}

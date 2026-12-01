@@ -35,18 +35,26 @@ func (c *OsCodeClient) WriteEntity(path string, language string, entity ir.Entit
 }
 
 func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase) error {
-	if err := ensureDir(path); err != nil {
-		return err
-	}
 	if language == "typescript" {
+		if err := ensureDir(path); err != nil {
+			return err
+		}
 		if err := upsertTS(path, uc.Name, func() error { return ts_ast.GenerateUseCase(path, uc) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
 	}
+	// Ports live in the target's own module, so the import path comes from its go.mod.
+	modulePath, err := go_ast.ModulePath(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("resolving the target Go module: %w", err)
+	}
+	if err := ensureDir(path); err != nil {
+		return err
+	}
 	return editGoFile(path, "application", func(e *go_ast.Editor) {
 		e.RemoveSymbol(uc.Name)
-		e.GenerateUseCase(uc)
+		e.GenerateUseCase(uc, modulePath)
 	})
 }
 

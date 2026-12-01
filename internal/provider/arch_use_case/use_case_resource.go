@@ -54,6 +54,7 @@ type scenarioModel struct {
 type useCaseResourceModel struct {
 	ID           types.String               `tfsdk:"id"`
 	Name         types.String               `tfsdk:"name"`
+	Domain       types.String               `tfsdk:"domain"`
 	SpecLockID   types.String               `tfsdk:"spec_lock_id"`
 	Scenarios    types.List                 `tfsdk:"scenarios"`
 	Dependencies map[string]dependencyModel `tfsdk:"dependencies"`
@@ -75,6 +76,10 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
+			},
+			"domain": schema.StringAttribute{
+				MarkdownDescription: "The domain whose ports the use case depends on. In Go it is imported as `<module>/domain/<domain>`, where `<module>` is read from the target's `go.mod`.",
+				Required:            true,
 			},
 			"spec_lock_id": schema.StringAttribute{
 				MarkdownDescription: "The SHA-256 lock ID of the behavior specification.",
@@ -258,6 +263,7 @@ func (r *useCaseResource) defaultClients() {
 func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceModel, diags *diag.Diagnostics) {
 	ucIR := &ir.UseCase{
 		Name:         data.Name.ValueString(),
+		Domain:       data.Domain.ValueString(),
 		SpecLockID:   data.SpecLockID.ValueString(),
 		Dependencies: make(map[string]ir.Dependency),
 	}

@@ -22,6 +22,7 @@ const (
 	defaultTarget = "/target"
 	defaultID     = "" // unknown in a plan
 	ucName        = "RefundPayment"
+	ucDomain      = "refunds"
 	ucGoPath      = "application/RefundPayment.go"
 	ucGoTestPath  = "application/RefundPayment_test.go"
 	ucGoID        = "application/RefundPayment.go#RefundPayment"
@@ -100,8 +101,8 @@ func TestUseCaseResourceSchema(t *testing.T) {
 
 func TestUseCaseResourceCreate(t *testing.T) {
 	t.Run("Create function", func(t *testing.T) {
-		plan := map[string]string{"id": defaultID, "name": ucName, "spec_lock_id": "abc123"}
-		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123"}
+		plan := map[string]string{"id": defaultID, "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain}
+		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain}
 		testCases := []struct {
 			name  string
 			fit   useCaseResource
@@ -117,7 +118,13 @@ func TestUseCaseResourceCreate(t *testing.T) {
 					{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
 					{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
 				})),
-				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
+				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					assertWorkflow(t, ws, true)
+					uc := code.UseCases[defaultTarget+"/"+ucGoPath]
+					if uc.Domain != ucDomain || uc.Dependencies["payments"].Port != "PaymentReader" {
+						t.Errorf("expected the domain and dependencies to reach the code client, got %+v", uc)
+					}
+				},
 			},
 			{
 				"Go use case without scenarios writes no test",
@@ -138,7 +145,7 @@ func TestUseCaseResourceCreate(t *testing.T) {
 				newFit("typescript", nil),
 				getCreateRequest(t, plan, happyPath, nil),
 				getCreateResponse(t,
-					map[string]string{"id": "application/RefundPayment.ts#RefundPayment", "name": ucName, "spec_lock_id": "abc123"},
+					map[string]string{"id": "application/RefundPayment.ts#RefundPayment", "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain},
 					happyPath, nil, getFragmentsValue(t, []map[string]string{
 						{"path": "application/RefundPayment.ts", "symbol": ucName, "start_line": "3", "end_line": "12"},
 						{"path": "application/RefundPayment.spec.ts", "symbol": ucName, "start_line": "3", "end_line": "12"},
@@ -157,6 +164,18 @@ func TestUseCaseResourceCreate(t *testing.T) {
 				getCreateRequest(t, plan, nil, map[string]map[string]string{"payments": {"port": "", "method": "Get", "key": ""}}),
 				withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
 					"use case RefundPayment has dependency payments with no port defined"),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					if len(ws.Opened) != 0 {
+						t.Errorf("expected no staging workspace, got %v", ws.Opened)
+					}
+				},
+			},
+			{
+				"Domain that is not a Go package name fails SOLID validation",
+				newFit("go", nil),
+				getCreateRequest(t, map[string]string{"id": defaultID, "name": ucName, "spec_lock_id": "abc123", "domain": "my-refunds"}, nil, nil),
+				withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
+					`use case RefundPayment has domain "my-refunds" which is not a valid Go package name`),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					if len(ws.Opened) != 0 {
 						t.Errorf("expected no staging workspace, got %v", ws.Opened)
@@ -187,7 +206,7 @@ func TestUseCaseResourceCreate(t *testing.T) {
 
 func TestUseCaseResourceRead(t *testing.T) {
 	t.Run("Read function", func(t *testing.T) {
-		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123"}
+		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain}
 		fragments := getFragmentsValue(t, []map[string]string{
 			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
 			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
@@ -244,7 +263,7 @@ func TestUseCaseResourceRead(t *testing.T) {
 
 func TestUseCaseResourceUpdate(t *testing.T) {
 	t.Run("Update function", func(t *testing.T) {
-		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123"}
+		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain}
 		bothFragments := getFragmentsValue(t, []map[string]string{
 			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
 			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
@@ -298,7 +317,7 @@ func TestUseCaseResourceUpdate(t *testing.T) {
 
 func TestUseCaseResourceDelete(t *testing.T) {
 	t.Run("Delete function", func(t *testing.T) {
-		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123"}
+		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain}
 		fragments := getFragmentsValue(t, []map[string]string{
 			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
 			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
@@ -601,6 +620,7 @@ func getAttributeTypes() tftypes.Object {
 		"id":           tftypes.String,
 		"name":         tftypes.String,
 		"spec_lock_id": tftypes.String,
+		"domain":       tftypes.String,
 		"scenarios":    tftypes.List{ElementType: getScenarioType()},
 		"dependencies": tftypes.Map{ElementType: getDependencyType()},
 		"fragments":    tftypes.List{ElementType: getFragmentType()},
