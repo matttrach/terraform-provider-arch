@@ -1,4 +1,4 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright (c) matttrach
 
 // Package code_client writes generated code fragments into source files
 // behind a small interface so resources can be unit-tested with an in-memory

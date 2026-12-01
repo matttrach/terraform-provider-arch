@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) matttrach
+ */
+
 import { ExpressionStatement, Node, Project, SourceFile, SyntaxKind } from "ts-morph";
 import * as fs from "fs";
 import * as path from "path";

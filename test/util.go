@@ -1,3 +1,5 @@
+// Copyright (c) matttrach
+
 package test
 
 import (

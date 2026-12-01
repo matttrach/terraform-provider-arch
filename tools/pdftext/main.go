@@ -1,3 +1,5 @@
+// Copyright (c) matttrach
+
 // Command pdftext extracts plain text from a PDF using only the Go standard library.
 //
 // It exists because common extractors (pdftotext, python, mdls) are not available

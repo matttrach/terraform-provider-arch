@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) matttrach
+
 set -euo pipefail
 
 # summarize.sh - reads report.json and prints a summary

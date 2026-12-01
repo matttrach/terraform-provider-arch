@@ -1,5 +1,5 @@
 ```Go
-// Copyright (c) HashiCorp, Inc.
+// Copyright (c) matttrach
 
 package arch_boilerplate
 

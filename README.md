@@ -454,4 +454,4 @@ See [`test/README.md`](test/README.md) for the test catalogue and how to add a t
 
 ## License
 
-[Mozilla Public License 2.0](LICENSE)
+Proprietary. Copyright (c) 2026 matttrach. All rights reserved. See [LICENSE](LICENSE).
