@@ -1,0 +1,79 @@
+# Testing Guide
+
+terraform-provider-arch has two test tiers. Neither uses `terraform-plugin-testing`, and no test builds HCL with string interpolation.
+
+| Tier | Location | What runs | Command |
+|---|---|---|---|
+| **Unit** | `internal/provider/<resource>/<resource>_test.go` | The framework methods, called in-process with memory clients injected | `make test`, or `make dt t=TestName` |
+| **Acceptance** | `test/<resource>/<case>/<case>_test.go` (this module) | A real `terraform` binary applies `examples/use-cases/<name>` to a copy of a fixture | `make testacc`, or `make et t=TestName` |
+
+## Requirements
+
+- Terraform 1.16 or later. The use-cases require `>= 1.16.0`; modern `terraform init` skips dev-overridden providers, so the unpublished `matttrach/arch` is never looked up in the registry. The dev shell (`.dev/flake.nix`) pins 1.17.2.
+- Go 1.26 and `gotestsum`.
+- Node 24 or later, for the TypeScript sidecar bundle and the `ts_target` suite.
+
+`make build` builds the sidecar bundle (`internal/ast/ts_ast/sidecar/dist/bundle.js`, which is `go:embed`ed) and then the provider into `./bin`. `make testacc` and `make et` build first.
+
+## Unit tier
+
+Each resource and data source has its own package, so the test helpers can use short names (`getCreateRequest`, `getFragmentsValue`) without colliding.
+There is one test function per framework method (`Metadata`, `Schema`, `Create`, `Read`, `Update`, `Delete`), each a table of cases:
+
+- `fit`: the function in test, a resource with `code_client.MemoryCodeClient` and `workspace_client.MemoryWorkspaceClient` injected (`newFit(language, verifyErr, seeds...)`),
+- `have`: the framework request, built from Go maps,
+- `want`: the framework response, compared with `cmp.Diff`,
+- `check`: side effects on the memory clients (was the symbol written or removed, was staging committed).
+
+The memory code client gives fragments deterministic line ranges, so `id` and `fragments` are asserted exactly. `docs/boilerplate` has a complete, testable stub to start a new resource from.
+
+## Acceptance tier
+
+```text
+test/
+  go.mod  .terraformrc  util.go  summarize.sh
+  fixtures/go_target/  fixtures/ts_target/   # seed target repositories, see fixtures/README.md
+  <resource>/<case>/<case>_test.go
+  data/<id>/                                  # gitignored, one directory per test run
+```
+
+### Dev overrides
+
+`test/.terraformrc` points `matttrach/arch` at `../../../bin`, relative to `examples/use-cases/<name>` (Terraform's working directory in these tests). Tests pass it as `TF_CLI_CONFIG_FILE`, so your global `~/.terraformrc` is never used or changed.
+
+### Lifecycle of a test
+
+1. `util.GetID()` generates a unique run id.
+2. `util.Setup(t, id, "test/data")` creates the isolated `test/data/<id>` directory.
+3. `util.CopyFixture` copies a fixture to `test/data/<id>/target`. The fixtures themselves are never modified.
+4. `util.GetTerraformOptions` points Terraform at the use-case, with `target_path` and `language` variables, a local backend in `test/data/<id>/tfstate`, `TF_DATA_DIR`, `TF_CLI_CONFIG_FILE` and `-no-color`.
+5. `terraform.InitAndApplyE`, then the assertions.
+6. A deferred `util.TearDown` destroys and deletes `test/data/<id>`.
+
+### Assertions in every case
+
+1. The expected generated files exist (`util.CheckFileExists`).
+2. The generated target passes its own suite (`util.RunTargetSuite`: `go test ./...` or `npm test`). This is the product's core promise.
+3. A second plan has no changes (`terraform.PlanExitCodeE` returns 0).
+4. An explicit `terraform.DestroyE` removes the generated fragments, and the files left empty.
+
+### Catalogue
+
+| Test | Use-case | Language | Fixture |
+|---|---|---|---|
+| `TestEntityBasic` (`entity/basic`) | `entity_basic` | go | `go_target` |
+| `TestEntityTypescript` (`entity/typescript`) | `entity_basic` | typescript | `ts_target` |
+| `TestUseCaseBasic` (`use_case/basic`) | `use_case_basic` | go | `go_target` |
+| `TestUseCaseTypescript` (`use_case/typescript`) | `use_case_basic` | typescript | `ts_target` |
+
+The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
+
+### Adding a test
+
+1. Add or reuse a use-case in `examples/use-cases/<name>` (`main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`, `backend.tf`, `README.md`). It must take `target_path` and `language` variables.
+2. Copy an existing `<case>_test.go` into `test/<resource>/<case>/`, and change the use-case, language, fixture and the generated files it expects.
+3. Run it with `make et t=TestName`.
+
+### Relay tier (reserved)
+
+Tests that create cloud resources will go behind `//go:build relay` and run with `make testaccrelay`, as in [rancher/terraform-provider-file](https://github.com/rancher/terraform-provider-file). `util.GetID` and `util.GetOwner` exist so those resources can be tagged.

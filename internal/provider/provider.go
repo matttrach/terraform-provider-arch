@@ -1,5 +1,4 @@
-// Copyright IBM Corp. 2021, 2026
-// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) matttrach
 
 package provider
 
@@ -14,6 +13,14 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_adapter"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_behavior_spec"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_composition_root"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_edge_scenarios"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_entity"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_port"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_use_case"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 )
 
 // Ensure ArchProvider satisfies various provider interfaces.
@@ -33,6 +40,7 @@ type ArchProvider struct {
 // ArchProviderModel describes the provider data model.
 type ArchProviderModel struct {
 	TargetPath types.String `tfsdk:"target_path"`
+	Language   types.String `tfsdk:"language"`
 }
 
 func (p *ArchProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -47,13 +55,12 @@ func (p *ArchProvider) Schema(ctx context.Context, req provider.SchemaRequest, r
 				MarkdownDescription: "The absolute or relative path to the target repository checkout.",
 				Required:            true,
 			},
+			"language": schema.StringAttribute{
+				MarkdownDescription: "The target language for code generation (e.g. 'go' or 'typescript'). Defaults to 'go'.",
+				Optional:            true,
+			},
 		},
 	}
-}
-
-// providerData holds configuration info for resources.
-type providerData struct {
-	TargetPath string
 }
 
 func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
@@ -65,8 +72,15 @@ func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		return
 	}
 
-	pd := &providerData{
+	lang := data.Language.ValueString()
+	if lang == "" {
+		lang = "go"
+	}
+
+	// ProviderData holds configuration info for resources.
+	pd := &provider_data.ProviderData{
 		TargetPath: data.TargetPath.ValueString(),
+		Language:   lang,
 	}
 
 	resp.DataSourceData = pd
@@ -75,11 +89,11 @@ func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 
 func (p *ArchProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
-		NewEntityResource,
-		NewPortResource,
-		NewUseCaseResource,
-		NewAdapterResource,
-		NewCompositionRootResource,
+		arch_entity.NewEntityResource,
+		arch_port.NewPortResource,
+		arch_use_case.NewUseCaseResource,
+		arch_adapter.NewAdapterResource,
+		arch_composition_root.NewCompositionRootResource,
 	}
 }
 
@@ -89,8 +103,8 @@ func (p *ArchProvider) EphemeralResources(ctx context.Context) []func() ephemera
 
 func (p *ArchProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		NewBehaviorSpecDataSource,
-		NewEdgeScenariosDataSource,
+		arch_behavior_spec.NewBehaviorSpecDataSource,
+		arch_edge_scenarios.NewEdgeScenariosDataSource,
 	}
 }
 

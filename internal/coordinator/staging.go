@@ -1,8 +1,9 @@
-// Copyright (c) HashiCorp, Inc.
+// Copyright (c) matttrach
 
 package coordinator
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -42,9 +43,14 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 	}, nil
 }
 
-// Verify runs `go test -race ./...` inside the staging workspace to ensure changes are valid.
-func (s *StagingWorkspace) Verify() error {
-	cmd := exec.Command("go", "test", "-race", "./...")
+// Verify runs tests inside the staging workspace to ensure changes are valid.
+func (s *StagingWorkspace) Verify(language string) error {
+	var cmd *exec.Cmd
+	if language == "typescript" {
+		cmd = exec.Command("npm", "test")
+	} else {
+		cmd = exec.Command("go", "test", "-race", "./...")
+	}
 	cmd.Dir = s.StagingPath
 
 	out, err := cmd.CombinedOutput()
@@ -54,22 +60,118 @@ func (s *StagingWorkspace) Verify() error {
 	return nil
 }
 
-// Commit copies the modified files back to the original repository.
-// Currently this is a simplistic bulk copy.
+// Commit mirrors the staging workspace back onto the original repository
+// (rsync -a --delete style): files that changed are copied with their mode,
+// symlinks are recreated, and anything absent from staging is removed from
+// the original. Unchanged files are left alone so their mtimes are kept.
 func (s *StagingWorkspace) Commit() error {
-	// Easiest approach for MVP is rsync or cp from staging back to original
-	// We'll use cp with -a to preserve attributes. Note that trailing slash on stagingPath is important for rsync.
-	// But `cp -a stagingPath/* originalPath/` works on macOS/Linux.
+	if err := filepath.WalkDir(s.StagingPath, func(src string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(s.StagingPath, src)
+		if err != nil {
+			return err
+		}
+		return mirrorEntry(src, filepath.Join(s.OriginalPath, rel), d)
+	}); err != nil {
+		return fmt.Errorf("failed to commit staging changes: %w", err)
+	}
 
-	// Ensure we handle hidden files correctly
-	cmdStr := fmt.Sprintf("cp -a %s/. %s/", s.StagingPath, s.OriginalPath)
-	cmd := exec.Command("sh", "-c", cmdStr)
-
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to commit staging changes: %w\nOutput: %s", err, string(out))
+	if err := filepath.WalkDir(s.OriginalPath, func(dst string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(s.OriginalPath, dst)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Lstat(filepath.Join(s.StagingPath, rel)); os.IsNotExist(err) {
+			if err := os.RemoveAll(dst); err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		} else if err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("failed to remove deleted files from original: %w", err)
 	}
 
 	return nil
+}
+
+// mirrorEntry makes dst match the staging entry src.
+func mirrorEntry(src, dst string, d os.DirEntry) error {
+	info, err := d.Info()
+	if err != nil {
+		return err
+	}
+	existing, statErr := os.Lstat(dst)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return statErr
+	}
+	exists := statErr == nil
+
+	switch {
+	case info.IsDir():
+		if exists && !existing.IsDir() {
+			if err := os.RemoveAll(dst); err != nil {
+				return err
+			}
+		}
+		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+			return err
+		}
+		return os.Chmod(dst, info.Mode().Perm())
+
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		if exists {
+			if existing.Mode()&os.ModeSymlink != 0 {
+				if cur, err := os.Readlink(dst); err == nil && cur == target {
+					return nil
+				}
+			}
+			if err := os.RemoveAll(dst); err != nil {
+				return err
+			}
+		}
+		return os.Symlink(target, dst)
+
+	case info.Mode().IsRegular():
+		content, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		if exists {
+			if existing.Mode().IsRegular() {
+				if cur, err := os.ReadFile(dst); err == nil && bytes.Equal(cur, content) {
+					if existing.Mode().Perm() == info.Mode().Perm() {
+						return nil
+					}
+					return os.Chmod(dst, info.Mode().Perm())
+				}
+			} else if err := os.RemoveAll(dst); err != nil {
+				return err
+			}
+		}
+		if err := os.WriteFile(dst, content, info.Mode().Perm()); err != nil {
+			return err
+		}
+		return os.Chmod(dst, info.Mode().Perm())
+
+	default:
+		// Sockets, devices and pipes have no place in a source tree.
+		return nil
+	}
 }
 
 // Cleanup removes the temporary staging directory.

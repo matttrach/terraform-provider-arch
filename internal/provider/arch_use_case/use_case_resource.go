@@ -1,0 +1,395 @@
+// Copyright (c) matttrach
+
+package arch_use_case
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
+	"github.com/matttrach/terraform-provider-arch/internal/validator"
+)
+
+var (
+	_ resource.Resource              = &useCaseResource{}
+	_ resource.ResourceWithConfigure = &useCaseResource{}
+)
+
+func NewUseCaseResource() resource.Resource {
+	return &useCaseResource{}
+}
+
+type useCaseResource struct {
+	targetPath      string
+	language        string
+	codeClient      code_client.CodeClient
+	workspaceClient workspace_client.WorkspaceClient
+}
+
+type dependencyModel struct {
+	Port   types.String `tfsdk:"port"`
+	Method types.String `tfsdk:"method"`
+	Key    types.String `tfsdk:"key"`
+}
+
+// scenarioModel mirrors the scenario objects of the arch_behavior_spec data source.
+type scenarioModel struct {
+	ID    types.String `tfsdk:"id"`
+	Given types.Map    `tfsdk:"given"`
+	When  types.Map    `tfsdk:"when"`
+	Then  types.Map    `tfsdk:"then"`
+}
+
+type useCaseResourceModel struct {
+	ID           types.String               `tfsdk:"id"`
+	Name         types.String               `tfsdk:"name"`
+	SpecLockID   types.String               `tfsdk:"spec_lock_id"`
+	Scenarios    types.List                 `tfsdk:"scenarios"`
+	Dependencies map[string]dependencyModel `tfsdk:"dependencies"`
+	Fragments    types.List                 `tfsdk:"fragments"`
+}
+
+func (r *useCaseResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_use_case"
+}
+
+func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests.",
+		Attributes: map[string]schema.Attribute{
+			"id": fragment.IDAttribute(),
+			"name": schema.StringAttribute{
+				MarkdownDescription: "The name of the use case.",
+				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"spec_lock_id": schema.StringAttribute{
+				MarkdownDescription: "The SHA-256 lock ID of the behavior specification.",
+				Required:            true,
+			},
+			"scenarios": schema.ListNestedAttribute{
+				MarkdownDescription: "Core given/when/then scenarios passed from the behavior spec.",
+				Optional:            true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"id": schema.StringAttribute{
+							Required: true,
+						},
+						"given": schema.MapAttribute{
+							ElementType: types.StringType,
+							Optional:    true,
+						},
+						"when": schema.MapAttribute{
+							ElementType: types.StringType,
+							Required:    true,
+						},
+						"then": schema.MapAttribute{
+							ElementType: types.StringType,
+							Required:    true,
+						},
+					},
+				},
+			},
+			"dependencies": schema.MapNestedAttribute{
+				MarkdownDescription: "Port dependencies for this use case.",
+				Optional:            true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"port": schema.StringAttribute{
+							Required: true,
+						},
+						"method": schema.StringAttribute{
+							Required: true,
+						},
+						"key": schema.StringAttribute{
+							Optional: true,
+						},
+					},
+				},
+			},
+			"fragments": fragment.ListAttribute(),
+		},
+	}
+}
+
+func (r *useCaseResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+	pd, ok := req.ProviderData.(*provider_data.ProviderData)
+	if !ok {
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *provider_data.ProviderData")
+		return
+	}
+	r.targetPath = pd.TargetPath
+	r.language = pd.Language
+}
+
+func (r *useCaseResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	r.defaultClients()
+
+	var data useCaseResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	r.generate(ctx, &data, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// Read re-locates every fragment in the target (no staging). If any is gone,
+// the resource is removed from state so Terraform recreates it.
+func (r *useCaseResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	r.defaultClients()
+
+	var data useCaseResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if r.targetPath == "" {
+		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	refs := r.refs(data.Name.ValueString(), hasScenarios(data.Scenarios))
+	fragments, found, diags := fragment.Locate(ctx, r.codeClient, r.targetPath, refs)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !found {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	data.ID = types.StringValue(refs[0].ID())
+	data.Fragments = fragments
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+func (r *useCaseResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	r.defaultClients()
+
+	var data useCaseResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	r.generate(ctx, &data, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// Delete removes the use case's fragments in a staging copy, verifies it, and
+// mirrors it back. Files left empty are deleted by the code client.
+func (r *useCaseResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	r.defaultClients()
+
+	var data useCaseResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if r.targetPath == "" {
+		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	staging, release, err := r.workspaceClient.Open(r.targetPath)
+	if err != nil {
+		resp.Diagnostics.AddError("Staging Error", err.Error())
+		return
+	}
+	defer release()
+	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
+
+	// Remove the test as well even if no scenarios are recorded; a missing fragment is skipped.
+	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString(), true)); err != nil {
+		resp.Diagnostics.AddError("Code Removal Error", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
+		resp.Diagnostics.AddError("TDD Verification Failed", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Commit(staging, r.targetPath); err != nil {
+		resp.Diagnostics.AddError("Staging Commit Error", err.Error())
+		return
+	}
+}
+
+// defaultClients lazily falls back to the OS clients; unit tests inject memory clients instead.
+func (r *useCaseResource) defaultClients() {
+	if r.codeClient == nil {
+		r.codeClient = &code_client.OsCodeClient{}
+	}
+	if r.workspaceClient == nil {
+		r.workspaceClient = &workspace_client.OsWorkspaceClient{}
+	}
+}
+
+// generate validates the use case, writes it (and its scenario tests) into a staging copy
+// of the target, verifies the staging copy, and commits it back.
+func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceModel, diags *diag.Diagnostics) {
+	ucIR := &ir.UseCase{
+		Name:         data.Name.ValueString(),
+		SpecLockID:   data.SpecLockID.ValueString(),
+		Dependencies: make(map[string]ir.Dependency),
+	}
+
+	for k, v := range data.Dependencies {
+		ucIR.Dependencies[k] = ir.Dependency{
+			Port:   v.Port.ValueString(),
+			Method: v.Method.ValueString(),
+			Key:    v.Key.ValueString(),
+		}
+	}
+
+	if err := validator.ValidateUseCase(ucIR); err != nil {
+		diags.AddError("SOLID Validation Error", err.Error())
+		return
+	}
+
+	if r.targetPath == "" {
+		diags.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	staging, release, err := r.workspaceClient.Open(r.targetPath)
+	if err != nil {
+		diags.AddError("Staging Error", err.Error())
+		return
+	}
+	defer release()
+	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
+
+	scenarios := scenariosFromModel(ctx, data.Scenarios, diags)
+	if diags.HasError() {
+		return
+	}
+
+	ucFile, testFile := r.useCasePaths(ucIR.Name)
+	if err := r.codeClient.WriteUseCase(filepath.Join(staging, ucFile), r.language, ucIR); err != nil {
+		diags.AddError("Code Generation Error", err.Error())
+		return
+	}
+	if len(scenarios) > 0 {
+		if err := r.codeClient.WriteUseCaseTest(filepath.Join(staging, testFile), r.language, ucIR, scenarios); err != nil {
+			diags.AddError("Test Generation Error", err.Error())
+			return
+		}
+	} else if err := r.codeClient.Remove(filepath.Join(staging, testFile), r.testSymbol(ucIR.Name)); err != nil {
+		diags.AddError("Test Generation Error", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
+		diags.AddError("TDD Verification Failed", err.Error())
+		return
+	}
+
+	refs := r.refs(ucIR.Name, len(scenarios) > 0)
+	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
+	diags.Append(d...)
+	if diags.HasError() {
+		return
+	}
+	if !found {
+		diags.AddError("Code Generation Error", fmt.Sprintf("generated fragments of %s not found", refs[0].ID()))
+		return
+	}
+
+	if err := r.workspaceClient.Commit(staging, r.targetPath); err != nil {
+		diags.AddError("Staging Commit Error", err.Error())
+		return
+	}
+
+	data.ID = types.StringValue(refs[0].ID())
+	data.Fragments = fragments
+}
+
+// refs are the fragments the use case owns; the first is the primary one named by `id`.
+// The test function is owned only when the use case has scenarios.
+func (r *useCaseResource) refs(name string, withTest bool) []fragment.Ref {
+	ucFile, testFile := r.useCasePaths(name)
+	refs := []fragment.Ref{{Path: ucFile, Symbol: name}}
+	if withTest {
+		refs = append(refs, fragment.Ref{Path: testFile, Symbol: r.testSymbol(name)})
+	}
+	return refs
+}
+
+// testSymbol is the single test (a Go test function, or a TypeScript describe block)
+// that holds one case per scenario.
+func (r *useCaseResource) testSymbol(name string) string {
+	return code_client.TestSymbol(r.language, name)
+}
+
+func hasScenarios(list types.List) bool {
+	return !list.IsNull() && !list.IsUnknown() && len(list.Elements()) > 0
+}
+
+// useCasePaths returns the use case file and its test file, relative to the target root.
+func (r *useCaseResource) useCasePaths(name string) (string, string) {
+	if r.language == "typescript" {
+		return filepath.Join("application", fmt.Sprintf("%s.ts", name)),
+			filepath.Join("application", fmt.Sprintf("%s.spec.ts", name))
+	}
+	return filepath.Join("application", fmt.Sprintf("%s.go", name)),
+		filepath.Join("application", fmt.Sprintf("%s_test.go", name))
+}
+
+func scenariosFromModel(ctx context.Context, list types.List, diags *diag.Diagnostics) []ir.Scenario {
+	var scenarios []ir.Scenario
+	if list.IsNull() || list.IsUnknown() {
+		return scenarios
+	}
+	var tfsdkScenarios []scenarioModel
+	diags.Append(list.ElementsAs(ctx, &tfsdkScenarios, false)...)
+	for _, s := range tfsdkScenarios {
+		scenario := ir.Scenario{
+			ID:    s.ID.ValueString(),
+			Given: make(map[string]string),
+			When:  make(map[string]string),
+			Then:  make(map[string]string),
+		}
+
+		if !s.Given.IsNull() {
+			diags.Append(s.Given.ElementsAs(ctx, &scenario.Given, false)...)
+		}
+		if !s.When.IsNull() {
+			diags.Append(s.When.ElementsAs(ctx, &scenario.When, false)...)
+		}
+		if !s.Then.IsNull() {
+			diags.Append(s.Then.ElementsAs(ctx, &scenario.Then, false)...)
+		}
+
+		scenarios = append(scenarios, scenario)
+	}
+	return scenarios
+}
