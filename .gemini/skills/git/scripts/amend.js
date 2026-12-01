@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { simpleGit } from 'simple-git';
 import {
   checkSpelling,

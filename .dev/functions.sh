@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) HashiCorp, Inc.
+
 #
 # Helper: functions.sh
 # Description: Development utility functions and git prompt helpers.

@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { getCurrentPRNumber, getOctokit, getRepoDetails } from './auth.js';
 
 export const MINIMIZE_COMMENT_MUTATION = `

@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';

@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { z } from '@google/gemini-cli-sdk';
 import assert from 'node:assert';
 import fs from 'node:fs/promises';

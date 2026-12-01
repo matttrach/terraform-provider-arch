@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { Buffer } from 'node:buffer';
 import { getCurrentBranch, getOctokit, getRepoDetails } from './auth.js';
 import { findFailedRuns } from './find_failed_runs.js';

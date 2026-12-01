@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) HashiCorp, Inc.
+
 #
 # Helper: aliases.sh
 # Description: Standard shell aliases for development workflow.

@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import toml from '@iarna/toml';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) HashiCorp, Inc.
+
 #
 # Helper: variables.sh
 # Description: Environment variables and prompt configuration for development shell.

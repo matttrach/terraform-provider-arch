@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) HashiCorp, Inc.
+
 #
 # Helper: container-run.sh
 # Description: Launches the isolated development container matching the CI environment.

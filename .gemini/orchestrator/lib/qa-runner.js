@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 

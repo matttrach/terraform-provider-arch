@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import assert from 'node:assert';
 import fs from 'node:fs/promises';
 import path from 'node:path';

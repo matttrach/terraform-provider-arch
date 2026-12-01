@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { simpleGit } from 'simple-git';
 /**
  * Gets concise commit log for current branch or specific file/branch.

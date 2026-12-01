@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { getCurrentBranch, getOctokit, getRepoDetails } from './auth.js';
 import { parseRunArgs } from './find_failed_runs.js';
 

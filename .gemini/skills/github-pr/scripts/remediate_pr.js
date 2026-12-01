@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import { getCurrentPRNumber, getOctokit, getRepoDetails } from './auth.js';
 import { hideResolvedCopilotReviews } from './hide_copilot_review.js';
 import { readComments } from './read_comments.js';

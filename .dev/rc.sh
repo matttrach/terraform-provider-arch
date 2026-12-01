@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) HashiCorp, Inc.
+
 #
 # Helper: rc.sh
 # Description: Sources environment variables, functions, and aliases for the development shell.

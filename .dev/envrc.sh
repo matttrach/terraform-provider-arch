@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) HashiCorp, Inc.
+
 #
 # Helper: envrc.sh
 # Description: Workstation entrypoint and direnv integration for the portable environment.

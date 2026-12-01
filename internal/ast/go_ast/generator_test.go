@@ -1,3 +1,5 @@
+// Copyright (c) HashiCorp, Inc.
+
 package go_ast_test
 
 import (

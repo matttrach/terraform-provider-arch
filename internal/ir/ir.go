@@ -1,3 +1,5 @@
+// Copyright (c) HashiCorp, Inc.
+
 package ir
 
 // Entity represents a Clean Architecture domain entity.

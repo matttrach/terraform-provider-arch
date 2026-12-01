@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import assert from 'node:assert';
 import { Buffer } from 'node:buffer';
 import path from 'node:path';

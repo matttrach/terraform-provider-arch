@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import assert from 'node:assert';
 import test from 'node:test';
 import { getCurrentBranch, getCurrentPRNumber, getRepoDetails, sys } from '../scripts/auth.js';

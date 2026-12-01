@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getRepoRoot, runCommand } from './utils.js';

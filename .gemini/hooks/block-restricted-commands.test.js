@@ -1,3 +1,7 @@
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 import assert from 'node:assert';
 import { spawn } from 'node:child_process';
 import test from 'node:test';

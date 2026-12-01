@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Copyright (c) HashiCorp, Inc.
+ */
+
 
 import { Buffer } from 'node:buffer';
 import path from 'node:path';
