@@ -49,6 +49,26 @@ func TestMemoryCodeClient_LocateAndRemove(t *testing.T) {
 	}
 }
 
+func TestMemoryCodeClient_WritePortRecordsTheFragment(t *testing.T) {
+	client := &c.MemoryCodeClient{}
+	path := "domain/refunds/PaymentReader.go"
+	for i := 0; i < 2; i++ {
+		if err := client.WritePort(path, "go", ir.Port{Name: "PaymentReader", Domain: "refunds"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start, end, err := client.Locate(path, "PaymentReader")
+	if err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if start != 3 || end != 12 {
+		t.Errorf("expected PaymentReader at lines 3-12, got %d-%d", start, end)
+	}
+	if got := client.Order[path]; len(got) != 1 {
+		t.Errorf("expected a single fragment after two writes, got %v", got)
+	}
+}
+
 func TestMemoryCodeClient_WriteUseCaseRecordsTheIR(t *testing.T) {
 	client := &c.MemoryCodeClient{}
 	path := "application/RefundPayment.go"

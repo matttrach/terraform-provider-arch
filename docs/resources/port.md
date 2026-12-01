@@ -13,7 +13,8 @@ Generates narrow, consumer-specific interfaces (ISP) plus shared Liskov contract
 ## Example Usage
 
 ```terraform
-# Stored in state only: port code generation is planned.
+# Writes an empty interface to domain/refunds/PaymentReader.go (.ts for TypeScript).
+# Method signatures are planned.
 resource "arch_port" "payment_reader" {
   name   = "PaymentReader"
   domain = "refunds"
@@ -27,3 +28,18 @@ resource "arch_port" "payment_reader" {
 
 - `domain` (String) The domain this port belongs to.
 - `name` (String) The name of the port interface.
+
+### Read-Only
+
+- `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
+- `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
+
+<a id="nestedatt--fragments"></a>
+### Nested Schema for `fragments`
+
+Read-Only:
+
+- `end_line` (Number) The last line of the fragment (1-based, inclusive).
+- `path` (String) The file, relative to the target root.
+- `start_line` (Number) The first line of the fragment (1-based, inclusive).
+- `symbol` (String) The top-level symbol that identifies the fragment.

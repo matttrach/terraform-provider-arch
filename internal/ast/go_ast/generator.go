@@ -10,9 +10,14 @@ import (
 
 // AddInterface adds a new interface definition to the file.
 func (e *Editor) AddInterface(name string, methods []*dst.Field) {
+	// Giving the braces positions keeps them on one line, so an empty interface prints as
+	// interface{}; with methods, that would also squash the methods onto one line.
+	empty := len(methods) == 0
 	interfaceType := &dst.InterfaceType{
 		Methods: &dst.FieldList{
-			List: methods,
+			Opening: empty,
+			List:    methods,
+			Closing: empty,
 		},
 	}
 

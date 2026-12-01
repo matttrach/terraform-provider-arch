@@ -50,8 +50,8 @@ func TestUseCaseTypescript(t *testing.T) {
 		t.Fatalf("Error applying %s: %s", useCase, err)
 	}
 
-	// The PaymentReader port is hand-supplied by the fixture, so it is not listed here.
 	generated := []string{
+		filepath.Join(targetDir, "domain", "refunds", "PaymentReader.ts"),
 		filepath.Join(targetDir, "application", "IssueRefund.ts"),
 		filepath.Join(targetDir, "application", "IssueRefund.spec.ts"),
 	}

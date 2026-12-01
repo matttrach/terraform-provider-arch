@@ -34,6 +34,22 @@ func (c *OsCodeClient) WriteEntity(path string, language string, entity ir.Entit
 	})
 }
 
+func (c *OsCodeClient) WritePort(path string, language string, port ir.Port) error {
+	if err := ensureDir(path); err != nil {
+		return err
+	}
+	if language == "typescript" {
+		if err := upsertTS(path, port.Name, func() error { return ts_ast.GeneratePort(path, port) }); err != nil {
+			return fmt.Errorf("TS AST error: %w", err)
+		}
+		return nil
+	}
+	return editGoFile(path, port.Domain, func(e *go_ast.Editor) {
+		e.RemoveSymbol(port.Name)
+		e.GeneratePort(port)
+	})
+}
+
 func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase) error {
 	if language == "typescript" {
 		if err := ensureDir(path); err != nil {

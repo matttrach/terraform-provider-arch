@@ -34,6 +34,11 @@ func (c *MemoryCodeClient) WriteEntity(path string, _ string, entity ir.Entity) 
 	return nil
 }
 
+func (c *MemoryCodeClient) WritePort(path string, _ string, port ir.Port) error {
+	c.add(path, port.Name)
+	return nil
+}
+
 func (c *MemoryCodeClient) WriteUseCase(path string, _ string, uc *ir.UseCase) error {
 	if c.UseCases == nil {
 		c.UseCases = make(map[string]ir.UseCase)

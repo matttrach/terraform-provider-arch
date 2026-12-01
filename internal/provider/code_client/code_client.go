@@ -27,6 +27,8 @@ func TestSymbol(language string, useCase string) string {
 type CodeClient interface {
 	// WriteEntity upserts the entity's declarations in the file at path, creating it if needed.
 	WriteEntity(path string, language string, entity ir.Entity) error
+	// WritePort upserts the port's interface in the file at path, creating it if needed.
+	WritePort(path string, language string, port ir.Port) error
 	// WriteUseCase upserts the use case's declarations in the file at path, creating it if needed.
 	WriteUseCase(path string, language string, uc *ir.UseCase) error
 	// WriteUseCaseTest upserts the use case's scenario tests in the file at path, creating it if needed.

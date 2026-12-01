@@ -5,11 +5,8 @@ Each test copies a fixture to `test/data/<id>/target` and points the provider's 
 
 | Fixture | Language | Contents |
 |---|---|---|
-| `go_target` | go | `go.mod` (`example.com/archtarget`), an empty `main.go`, and a hand-supplied `domain/refunds/PaymentReader.go` port |
-| `ts_target` | typescript | `package.json` with an `npm test` script, `test/globals.ts`, `test/load.spec.ts`, and a hand-supplied `domain/refunds/PaymentReader.ts` port |
-
-The `PaymentReader` port is hand-supplied because `arch_port` does not generate code yet.
-Remove it when it does.
+| `go_target` | go | `go.mod` (`example.com/archtarget`) and an empty `main.go` |
+| `ts_target` | typescript | `package.json` with an `npm test` script, `test/globals.ts`, and `test/load.spec.ts` |
 
 The Go use-case generator reads the import path of the ports from the target's `go.mod`.
 The fixture's module is deliberately not a path the provider could guess, so the Go acceptance tests fail if that ever regresses.
