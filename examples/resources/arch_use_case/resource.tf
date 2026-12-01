@@ -1,18 +1,3 @@
-# Copyright (c) HashiCorp, Inc.
-
-terraform {
-  required_providers {
-    arch = {
-      source  = "matttrach/arch"
-      version = "0.1.0"
-    }
-  }
-}
-
-provider "arch" {
-  target_path = "./examples/provider/my-target-repo"
-}
-
 data "arch_behavior_spec" "issue_refund" {
   domain   = "refunds"
   use_case = "IssueRefund"
@@ -43,6 +28,8 @@ resource "arch_port" "payment_reader" {
   domain = "refunds"
 }
 
+# Writes application/IssueRefund.go and one test per scenario to
+# application/IssueRefund_test.go (.ts and .spec.ts for TypeScript).
 resource "arch_use_case" "issue_refund" {
   name         = "IssueRefund"
   spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
