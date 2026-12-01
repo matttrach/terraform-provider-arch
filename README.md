@@ -328,7 +328,7 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 
 ## Project Status
 
-The project is being built in six milestones, following the [technical blueprint](technical_blueprint.pdf). The repository is currently at **Milestone 3**: syntax tree generation and shadow staging.
+The project is being built in six milestones, following the [technical blueprint](technical_blueprint.pdf). The repository is currently at **Milestone 4**: TypeScript ts-morph sidecar.
 
 ### What works today
 
@@ -339,6 +339,7 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ Per-path concurrency locking
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
+- ✅ TypeScript target sidecar using ts-morph embedded via esbuild
 
 ### Known limitations
 
@@ -356,10 +357,12 @@ flowchart LR
     M1["1. Signed intent tokens,<br/>HCL diff guard,<br/>spec data sources"] --> M2["2. CEL type-checking,<br/>SOLID IR validation"]
     M2 --> M3["3. Go dave/dst driver,<br/>shadow test gate"]
     M3 --> M4["4. TypeScript ts-morph<br/>sidecar"]
-    M4 --> M5["5. Multi-repo Clean<br/>Architecture modules"]
+    M4 --> E2E["4.5. E2E Acceptance<br/>Test Suite"]
+    E2E --> M5["5. Multi-repo Clean<br/>Architecture modules"]
     M5 --> M6["6. CI status webhooks,<br/>PR refutation citations"]
 
-    style M3 fill:#2563eb,color:#fff
+    style M4 fill:#2563eb,color:#fff
+    style E2E fill:#f59e0b,color:#fff
 ```
 
 Planned capabilities beyond the current milestone:
