@@ -1,13 +1,16 @@
 # Terraform Provider testing workflow.
 name: Tests
 
-# This GitHub action runs your tests for each pull request and push.
+# This GitHub action runs your tests for each pull request, and for each push to main.
+# Pushes to other branches are covered by their pull request, so they don't run twice.
 # Optionally, you can turn it on using a schedule for regular testing.
 on:
   pull_request:
     paths-ignore:
       - "README.md"
   push:
+    branches:
+      - main
     paths-ignore:
       - "README.md"
 
