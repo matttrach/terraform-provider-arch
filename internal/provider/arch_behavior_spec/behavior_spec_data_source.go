@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -207,7 +206,6 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 	// Register the parsed scenarios into the global coordinator cache for the resource to use
 	if coordinator.Global != nil {
 		coordinator.Global.SetSpec(specLockID, irScenarios)
-		fmt.Printf("\n[DEBUG] Saved spec %s with %d scenarios\n", specLockID, len(irScenarios))
 	}
 
 	// Save data into Terraform state
