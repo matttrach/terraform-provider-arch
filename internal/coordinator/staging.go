@@ -27,7 +27,7 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 	runID := uuid.New().String()
 	stagingPath := filepath.Join(os.TempDir(), fmt.Sprintf("arch-tx-%s", runID))
 
-	// For MVP, we use `cp -R` to copy the repository. 
+	// For MVP, we use `cp -R` to copy the repository.
 	// In production, rsync or git worktree/clone might be faster.
 	cmd := exec.Command("cp", "-R", absOriginal, stagingPath)
 	if err := cmd.Run(); err != nil {
@@ -44,7 +44,7 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 func (s *StagingWorkspace) Verify() error {
 	cmd := exec.Command("go", "test", "-race", "./...")
 	cmd.Dir = s.StagingPath
-	
+
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("shadow staging verification failed:\n%s\n%w", string(out), err)
@@ -58,15 +58,15 @@ func (s *StagingWorkspace) Commit() error {
 	// Easiest approach for MVP is rsync or cp from staging back to original
 	// We'll use cp with -a to preserve attributes. Note that trailing slash on stagingPath is important for rsync.
 	// But `cp -a stagingPath/* originalPath/` works on macOS/Linux.
-	
+
 	// Ensure we handle hidden files correctly
 	cmdStr := fmt.Sprintf("cp -a %s/. %s/", s.StagingPath, s.OriginalPath)
 	cmd := exec.Command("sh", "-c", cmdStr)
-	
+
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to commit staging changes: %w\nOutput: %s", err, string(out))
 	}
-	
+
 	return nil
 }
 

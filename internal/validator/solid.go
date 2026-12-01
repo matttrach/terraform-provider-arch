@@ -7,7 +7,7 @@ import (
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
-// ValidateDependencyInversion checks that domain elements don't depend on outer layers
+// ValidateDependencyInversion checks that domain elements don't depend on outer layers.
 func ValidateDependencyInversion(domainImports []string) error {
 	for _, imp := range domainImports {
 		if strings.HasPrefix(imp, "application/") || strings.HasPrefix(imp, "adapters/") || strings.HasPrefix(imp, "cmd/") {
@@ -17,7 +17,7 @@ func ValidateDependencyInversion(domainImports []string) error {
 	return nil
 }
 
-// ValidateUseCase ensures the use case only depends on defined ports
+// ValidateUseCase ensures the use case only depends on defined ports.
 func ValidateUseCase(uc *ir.UseCase) error {
 	for name, dep := range uc.Dependencies {
 		if dep.Port == "" {

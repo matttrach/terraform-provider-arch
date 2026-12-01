@@ -23,7 +23,7 @@ func NewEntityResource() resource.Resource {
 	return &entityResource{}
 }
 
-type entityResource struct{
+type entityResource struct {
 	targetPath string
 }
 
@@ -93,7 +93,7 @@ func (r *entityResource) Create(ctx context.Context, req resource.CreateRequest,
 		resp.Diagnostics.AddError("Staging Error", err.Error())
 		return
 	}
-	defer sw.Cleanup()
+	defer func() { _ = sw.Cleanup() }()
 
 	domainDir := filepath.Join(sw.StagingPath, "domain", entityIR.Domain)
 	if err := os.MkdirAll(domainDir, 0755); err != nil {

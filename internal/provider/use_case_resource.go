@@ -24,7 +24,7 @@ func NewUseCaseResource() resource.Resource {
 	return &useCaseResource{}
 }
 
-type useCaseResource struct{
+type useCaseResource struct {
 	targetPath string
 }
 
@@ -156,7 +156,7 @@ func (r *useCaseResource) Create(ctx context.Context, req resource.CreateRequest
 		resp.Diagnostics.AddError("Staging Error", err.Error())
 		return
 	}
-	defer sw.Cleanup()
+	defer func() { _ = sw.Cleanup() }()
 
 	// Setup application layer directory for use case
 	appDir := filepath.Join(sw.StagingPath, "application")
@@ -314,7 +314,7 @@ func (r *useCaseResource) Update(ctx context.Context, req resource.UpdateRequest
 		resp.Diagnostics.AddError("Staging Error", err.Error())
 		return
 	}
-	defer sw.Cleanup()
+	defer func() { _ = sw.Cleanup() }()
 
 	// Setup application layer directory for use case
 	appDir := filepath.Join(sw.StagingPath, "application")

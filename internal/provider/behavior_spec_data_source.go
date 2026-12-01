@@ -171,7 +171,7 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 
 	var scenarios []scenarioModel
 	resp.Diagnostics.Append(data.Scenarios.ElementsAs(ctx, &scenarios, false)...)
-	
+
 	var irScenarios []ir.Scenario
 	for _, s := range scenarios {
 		scenario := ir.Scenario{

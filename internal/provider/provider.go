@@ -51,7 +51,7 @@ func (p *ArchProvider) Schema(ctx context.Context, req provider.SchemaRequest, r
 	}
 }
 
-// providerData holds configuration info for resources
+// providerData holds configuration info for resources.
 type providerData struct {
 	TargetPath string
 }

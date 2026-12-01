@@ -113,7 +113,7 @@ func main() {}
 			{Names: []*dst.Ident{{Name: "m"}}, Type: &dst.StarExpr{X: &dst.Ident{Name: "MyAdapter"}}},
 		},
 	}
-	
+
 	body := &dst.BlockStmt{
 		List: []dst.Stmt{
 			&dst.ReturnStmt{

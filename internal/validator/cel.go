@@ -6,12 +6,12 @@ import (
 	"github.com/google/cel-go/cel"
 )
 
-// Validator evaluates CEL expressions for domain constraints and invariants
+// Validator evaluates CEL expressions for domain constraints and invariants.
 type Validator struct {
 	env *cel.Env
 }
 
-// New returns a new CEL validator with common architectural variables configured
+// New returns a new CEL validator with common architectural variables configured.
 func New() (*Validator, error) {
 	// For example, we might want to evaluate invariants with variables like:
 	// - amount_cents (int)
@@ -32,7 +32,7 @@ func New() (*Validator, error) {
 	}, nil
 }
 
-// CheckSecurityPolicy ensures that a security policy constraint expression evaluates to true
+// CheckSecurityPolicy ensures that a security policy constraint expression evaluates to true.
 func (v *Validator) CheckSecurityPolicy(expr string, vars map[string]interface{}) (bool, error) {
 	if expr == "" {
 		return true, nil

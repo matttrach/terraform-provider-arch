@@ -11,17 +11,17 @@ import (
 func TestStagingWorkspace(t *testing.T) {
 	// Create a temporary mock "repository" to clone
 	origDir := t.TempDir()
-	
+
 	// Create a valid go module with a simple test in the origin
-	os.WriteFile(filepath.Join(origDir, "go.mod"), []byte("module example.com/test\n\ngo 1.21\n"), 0644)
-	os.WriteFile(filepath.Join(origDir, "main.go"), []byte("package main\nfunc main() {}\n"), 0644)
-	os.WriteFile(filepath.Join(origDir, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"), 0644)
+	_ = os.WriteFile(filepath.Join(origDir, "go.mod"), []byte("module example.com/test\n\ngo 1.21\n"), 0644)
+	_ = os.WriteFile(filepath.Join(origDir, "main.go"), []byte("package main\nfunc main() {}\n"), 0644)
+	_ = os.WriteFile(filepath.Join(origDir, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"), 0644)
 
 	sw, err := coordinator.NewStagingWorkspace(origDir)
 	if err != nil {
 		t.Fatalf("failed to create staging workspace: %v", err)
 	}
-	defer sw.Cleanup()
+	defer func() { _ = sw.Cleanup() }()
 
 	if sw.StagingPath == "" || sw.StagingPath == origDir {
 		t.Errorf("expected distinct staging path, got %q", sw.StagingPath)
@@ -33,13 +33,13 @@ func TestStagingWorkspace(t *testing.T) {
 	}
 
 	// Add a new failing test file to the staging area to ensure verify actually catches errors
-	os.WriteFile(filepath.Join(sw.StagingPath, "fail_test.go"), []byte("package main\nimport \"testing\"\nfunc TestFail(t *testing.T) { t.Fail() }\n"), 0644)
+	_ = os.WriteFile(filepath.Join(sw.StagingPath, "fail_test.go"), []byte("package main\nimport \"testing\"\nfunc TestFail(t *testing.T) { t.Fail() }\n"), 0644)
 	if err := sw.Verify(); err == nil {
 		t.Fatalf("expected verify to fail with failing test, but it succeeded")
 	}
 
 	// Fix the test in staging
-	os.WriteFile(filepath.Join(sw.StagingPath, "fail_test.go"), []byte("package main\nimport \"testing\"\nfunc TestFail(t *testing.T) {}\n"), 0644)
+	_ = os.WriteFile(filepath.Join(sw.StagingPath, "fail_test.go"), []byte("package main\nimport \"testing\"\nfunc TestFail(t *testing.T) {}\n"), 0644)
 	if err := sw.Verify(); err != nil {
 		t.Fatalf("expected verify to succeed after fixing test, but got error: %v", err)
 	}

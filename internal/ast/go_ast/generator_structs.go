@@ -129,7 +129,7 @@ func (e *Editor) GenerateUseCaseTest(uc *ir.UseCase, scenarios []ir.Scenario) {
 
 			for k := range s.Then {
 				camelKey := toCamelCase(k)
-				
+
 				cond := &dst.BinaryExpr{
 					X: &dst.SelectorExpr{
 						X:   &dst.Ident{Name: "then"},
@@ -138,7 +138,7 @@ func (e *Editor) GenerateUseCaseTest(uc *ir.UseCase, scenarios []ir.Scenario) {
 					Op: token.NEQ,
 					Y:  &dst.BasicLit{Kind: token.STRING, Value: `""`},
 				}
-				
+
 				logCall := &dst.CallExpr{
 					Fun: &dst.SelectorExpr{X: &dst.Ident{Name: "t"}, Sel: &dst.Ident{Name: "Logf"}},
 					Args: []dst.Expr{
@@ -149,7 +149,7 @@ func (e *Editor) GenerateUseCaseTest(uc *ir.UseCase, scenarios []ir.Scenario) {
 						},
 					},
 				}
-				
+
 				testBody = append(testBody, &dst.IfStmt{
 					Cond: cond,
 					Body: &dst.BlockStmt{
