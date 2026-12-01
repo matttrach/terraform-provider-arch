@@ -3,7 +3,6 @@
 package code_client
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,7 +23,7 @@ func (c *OsCodeClient) WriteEntity(path string, language string, entity ir.Entit
 		return err
 	}
 	if language == "typescript" {
-		if err := ts_ast.GenerateEntity(path, entity); err != nil {
+		if err := upsertTS(path, entity.Name, func() error { return ts_ast.GenerateEntity(path, entity) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
@@ -40,7 +39,7 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 		return err
 	}
 	if language == "typescript" {
-		if err := ts_ast.GenerateUseCase(path, uc); err != nil {
+		if err := upsertTS(path, uc.Name, func() error { return ts_ast.GenerateUseCase(path, uc) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
@@ -51,20 +50,31 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 	})
 }
 
+// WriteUseCaseTest writes one test function holding every scenario, named by TestSymbol.
 func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error {
 	if err := ensureDir(path); err != nil {
 		return err
 	}
+	symbol := TestSymbol(language, uc.Name)
 	if language == "typescript" {
-		if err := ts_ast.GenerateUseCaseTest(path, uc, scenarios); err != nil {
+		if err := upsertTS(path, symbol, func() error { return ts_ast.GenerateUseCaseTest(path, uc, scenarios) }); err != nil {
 			return fmt.Errorf("TS AST test error: %w", err)
 		}
 		return nil
 	}
 	return editGoFile(path, "application_test", func(e *go_ast.Editor) {
-		e.RemoveSymbol("Test" + uc.Name)
+		e.RemoveSymbol(symbol)
 		e.GenerateUseCaseTest(uc, scenarios)
 	})
+}
+
+// upsertTS removes symbol before generating it, because the TS generators only add what is
+// missing and would otherwise keep stale members (for example, a scenario that was removed).
+func upsertTS(path string, symbol string, generate func() error) error {
+	if _, _, err := ts_ast.RemoveSymbol(path, symbol); err != nil {
+		return err
+	}
+	return generate()
 }
 
 func ensureDir(path string) error {
@@ -76,7 +86,14 @@ func ensureDir(path string) error {
 
 func (c *OsCodeClient) Locate(path string, symbol string) (int, int, error) {
 	if isTypeScript(path) {
-		return 0, 0, errTypeScriptUnsupported
+		start, end, found, err := ts_ast.LocateSymbol(path, symbol)
+		if err != nil {
+			return 0, 0, fmt.Errorf("TS AST error: %w", err)
+		}
+		if !found {
+			return 0, 0, ErrSymbolNotFound
+		}
+		return start, end, nil
 	}
 	src, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -97,7 +114,7 @@ func (c *OsCodeClient) Locate(path string, symbol string) (int, int, error) {
 
 func (c *OsCodeClient) Remove(path string, symbol string) error {
 	if isTypeScript(path) {
-		return errTypeScriptUnsupported
+		return removeTS(path, symbol)
 	}
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
@@ -121,8 +138,19 @@ func (c *OsCodeClient) Remove(path string, symbol string) error {
 	return nil
 }
 
-// errTypeScriptUnsupported is returned until the ts-morph sidecar gains locate/remove RPCs.
-var errTypeScriptUnsupported = errors.New("locate/remove is not implemented for typescript yet")
+// removeTS removes symbol through the sidecar, and deletes the file if only imports remain.
+func removeTS(path string, symbol string) error {
+	removed, empty, err := ts_ast.RemoveSymbol(path, symbol)
+	if err != nil {
+		return fmt.Errorf("TS AST error: %w", err)
+	}
+	if removed && empty {
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove error: %w", err)
+		}
+	}
+	return nil
+}
 
 func isTypeScript(path string) bool {
 	return strings.HasSuffix(path, ".ts")

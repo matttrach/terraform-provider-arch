@@ -303,7 +303,7 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 			diags.AddError("Test Generation Error", err.Error())
 			return
 		}
-	} else if err := r.codeClient.Remove(filepath.Join(staging, testFile), testSymbol(ucIR.Name)); err != nil {
+	} else if err := r.codeClient.Remove(filepath.Join(staging, testFile), r.testSymbol(ucIR.Name)); err != nil {
 		diags.AddError("Test Generation Error", err.Error())
 		return
 	}
@@ -339,14 +339,15 @@ func (r *useCaseResource) refs(name string, withTest bool) []fragment.Ref {
 	ucFile, testFile := r.useCasePaths(name)
 	refs := []fragment.Ref{{Path: ucFile, Symbol: name}}
 	if withTest {
-		refs = append(refs, fragment.Ref{Path: testFile, Symbol: testSymbol(name)})
+		refs = append(refs, fragment.Ref{Path: testFile, Symbol: r.testSymbol(name)})
 	}
 	return refs
 }
 
-// testSymbol is the single test function that holds a subtest per scenario.
-func testSymbol(name string) string {
-	return "Test" + name
+// testSymbol is the single test (a Go test function, or a TypeScript describe block)
+// that holds one case per scenario.
+func (r *useCaseResource) testSymbol(name string) string {
+	return code_client.TestSymbol(r.language, name)
 }
 
 func hasScenarios(list types.List) bool {

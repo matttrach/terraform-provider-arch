@@ -37,8 +37,8 @@ func (c *MemoryCodeClient) WriteUseCase(path string, _ string, uc *ir.UseCase) e
 	return nil
 }
 
-func (c *MemoryCodeClient) WriteUseCaseTest(path string, _ string, uc *ir.UseCase, _ []ir.Scenario) error {
-	c.add(path, "Test"+uc.Name)
+func (c *MemoryCodeClient) WriteUseCaseTest(path string, language string, uc *ir.UseCase, _ []ir.Scenario) error {
+	c.add(path, TestSymbol(language, uc.Name))
 	return nil
 }
 

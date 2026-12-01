@@ -15,6 +15,15 @@ import (
 // ErrSymbolNotFound is returned by Locate when the file or the symbol does not exist.
 var ErrSymbolNotFound = errors.New("symbol not found")
 
+// TestSymbol names the single test function that holds a use case's scenarios:
+// `Test<Name>` in Go, and the `describe("<Name>")` block (symbol `<Name>`) in TypeScript.
+func TestSymbol(language string, useCase string) string {
+	if language == "typescript" {
+		return useCase
+	}
+	return "Test" + useCase
+}
+
 type CodeClient interface {
 	// WriteEntity upserts the entity's declarations in the file at path, creating it if needed.
 	WriteEntity(path string, language string, entity ir.Entity) error

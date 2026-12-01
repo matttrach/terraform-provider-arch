@@ -141,9 +141,15 @@ func TestUseCaseResourceCreate(t *testing.T) {
 					map[string]string{"id": "application/RefundPayment.ts#RefundPayment", "name": ucName, "spec_lock_id": "abc123"},
 					happyPath, nil, getFragmentsValue(t, []map[string]string{
 						{"path": "application/RefundPayment.ts", "symbol": ucName, "start_line": "3", "end_line": "12"},
-						{"path": "application/RefundPayment.spec.ts", "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
+						{"path": "application/RefundPayment.spec.ts", "symbol": ucName, "start_line": "3", "end_line": "12"},
 					})),
-				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
+				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					assertWorkflow(t, ws, true)
+					// The TypeScript test is a describe block named after the use case.
+					if _, _, err := code.Locate(defaultTarget+"/application/RefundPayment.spec.ts", ucName); err != nil {
+						t.Errorf("expected the describe block to be written: %v", err)
+					}
+				},
 			},
 			{
 				"Dependency without a port fails SOLID validation",

@@ -84,7 +84,8 @@ type rpcError struct {
 	Stack   string `json:"stack,omitempty"`
 }
 
-func callSidecar(method string, params interface{}) error {
+// callSidecar sends one JSON-RPC request. When result is non-nil, the response's result is decoded into it.
+func callSidecar(method string, params interface{}, result interface{}) error {
 	if err := initSidecar(); err != nil {
 		return err
 	}
@@ -130,6 +131,11 @@ func callSidecar(method string, params interface{}) error {
 		return fmt.Errorf("sidecar response ID mismatch: expected %d, got %d", id, res.ID)
 	}
 
+	if result != nil {
+		if err := json.Unmarshal(res.Result, result); err != nil {
+			return fmt.Errorf("failed to decode sidecar %s result: %v", method, err)
+		}
+	}
 	return nil
 }
 
@@ -137,14 +143,14 @@ func GenerateEntity(filepath string, entity ir.Entity) error {
 	return callSidecar("GenerateEntity", map[string]interface{}{
 		"filePath": filepath,
 		"entity":   entity,
-	})
+	}, nil)
 }
 
 func GenerateUseCase(filepath string, uc *ir.UseCase) error {
 	return callSidecar("GenerateUseCase", map[string]interface{}{
 		"filePath": filepath,
 		"uc":       uc,
-	})
+	}, nil)
 }
 
 func GenerateUseCaseTest(filepath string, uc *ir.UseCase, scenarios []ir.Scenario) error {
@@ -152,5 +158,45 @@ func GenerateUseCaseTest(filepath string, uc *ir.UseCase, scenarios []ir.Scenari
 		"filePath":  filepath,
 		"uc":        uc,
 		"scenarios": scenarios,
-	})
+	}, nil)
+}
+
+// A TypeScript symbol owns these top-level statements:
+//   - the class, interface, function (with its overloads), type alias, enum or variable named after it,
+//   - a `describe("<symbol>", …)` call, which is how generated test suites are named.
+//
+// JSDoc comments belong to the statement they document.
+
+// LocateSymbol returns the 1-based, inclusive line span covering every statement owned by
+// symbol in the file at path. found is false when the file is missing or nothing belongs to symbol.
+func LocateSymbol(filepath string, symbol string) (start int, end int, found bool, err error) {
+	var res struct {
+		Found bool `json:"found"`
+		Start int  `json:"start"`
+		End   int  `json:"end"`
+	}
+	if err := callSidecar("LocateSymbol", map[string]interface{}{
+		"filePath": filepath,
+		"symbol":   symbol,
+	}, &res); err != nil {
+		return 0, 0, false, err
+	}
+	return res.Start, res.End, res.Found, nil
+}
+
+// RemoveSymbol deletes every statement owned by symbol and saves the file. It reports whether
+// anything was removed, and whether the file is left empty (nothing but imports). A missing
+// file is a no-op; the file is never deleted here.
+func RemoveSymbol(filepath string, symbol string) (removed bool, empty bool, err error) {
+	var res struct {
+		Removed bool `json:"removed"`
+		Empty   bool `json:"empty"`
+	}
+	if err := callSidecar("RemoveSymbol", map[string]interface{}{
+		"filePath": filepath,
+		"symbol":   symbol,
+	}, &res); err != nil {
+		return false, false, err
+	}
+	return res.Removed, res.Empty, nil
 }

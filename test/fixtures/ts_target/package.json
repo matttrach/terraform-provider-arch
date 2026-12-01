@@ -1,0 +1,8 @@
+{
+  "name": "ts-target",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-transform-types --no-warnings --import ./test/globals.ts --test \"**/*.spec.ts\""
+  }
+}

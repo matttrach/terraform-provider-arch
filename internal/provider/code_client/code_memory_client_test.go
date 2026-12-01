@@ -48,3 +48,42 @@ func TestMemoryCodeClient_LocateAndRemove(t *testing.T) {
 		t.Errorf("expected removing a missing symbol to be a no-op, got %v", err)
 	}
 }
+
+func TestTestSymbol(t *testing.T) {
+	testCases := []struct {
+		language string
+		want     string
+	}{
+		{"go", "TestRefundPayment"},
+		{"typescript", "RefundPayment"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.language, func(t *testing.T) {
+			if got := c.TestSymbol(tc.language, "RefundPayment"); got != tc.want {
+				t.Errorf("TestSymbol(%q) = %q; want %q", tc.language, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMemoryCodeClient_WriteUseCaseTestUsesTheTestSymbol(t *testing.T) {
+	testCases := []struct {
+		language string
+		path     string
+		symbol   string
+	}{
+		{"go", "application/RefundPayment_test.go", "TestRefundPayment"},
+		{"typescript", "application/RefundPayment.spec.ts", "RefundPayment"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.language, func(t *testing.T) {
+			client := &c.MemoryCodeClient{}
+			if err := client.WriteUseCaseTest(tc.path, tc.language, &ir.UseCase{Name: "RefundPayment"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := client.Locate(tc.path, tc.symbol); err != nil {
+				t.Errorf("expected %s to be written: %v", tc.symbol, err)
+			}
+		})
+	}
+}
