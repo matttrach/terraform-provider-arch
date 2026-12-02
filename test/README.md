@@ -67,8 +67,11 @@ test/
 | `TestPortTypescript` (`port/typescript`) | `port_basic` | typescript | `ts_target` |
 | `TestUseCaseBasic` (`use_case/basic`) | `use_case_basic` | go | `go_target` |
 | `TestUseCaseTypescript` (`use_case/typescript`) | `use_case_basic` | typescript | `ts_target` |
+| `TestAdapterBasic` (`adapter/basic`) | `adapter_basic` | go | `go_target` |
+| `TestAdapterTypescript` (`adapter/typescript`) | `adapter_basic` | typescript | `ts_target` |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
+The adapter tests also check that the adapter declares it implements its port.
 
 ### Adding a test
 

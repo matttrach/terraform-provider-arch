@@ -33,6 +33,8 @@ type CodeClient interface {
 	WriteUseCase(path string, language string, uc *ir.UseCase) error
 	// WriteUseCaseTest upserts the use case's scenario tests in the file at path, creating it if needed.
 	WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error
+	// WriteAdapter upserts the adapter's declarations in the file at path, creating it if needed.
+	WriteAdapter(path string, language string, adapter ir.Adapter) error
 	// Locate returns the 1-based, inclusive line span of symbol in the file at path,
 	// or ErrSymbolNotFound when the file or symbol is missing.
 	Locate(path string, symbol string) (start int, end int, err error)

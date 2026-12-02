@@ -31,9 +31,10 @@ type UseCase struct {
 
 // Adapter synthesizes HTTP/RPC/SQL implementations for Ports.
 type Adapter struct {
-	Name string
-	Port string
-	Type string // e.g., "http", "rpc", "sql"
+	Name   string
+	Port   string
+	Domain string // domain the port belongs to
+	Type   string // e.g., "http", "rpc", "sql"
 }
 
 // CompositionRoot wires UseCases to Adapters.

@@ -46,7 +46,7 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 
 // typeScriptLayers are the target directories generated TypeScript lives in. Only type errors
 // there fail verification; the rest of the target is left to its own tooling.
-var typeScriptLayers = []string{"domain", "application"}
+var typeScriptLayers = []string{"domain", "application", "adapters"}
 
 // Verify runs tests inside the staging workspace to ensure changes are valid.
 // A TypeScript target is type-checked first, because its test runner only strips types.

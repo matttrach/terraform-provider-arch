@@ -144,6 +144,17 @@ function pruneImports(sourceFile: SourceFile, before: Set<string>) {
   }
 }
 
+// ensureTypeImport adds `import type { name } from "moduleSpecifier"`, or adds name to an
+// existing import from that module, unless it is already imported.
+function ensureTypeImport(sourceFile: SourceFile, name: string, moduleSpecifier: string) {
+  const importDecl = sourceFile.getImportDeclaration((d) => d.getModuleSpecifierValue() === moduleSpecifier);
+  if (!importDecl) {
+    sourceFile.addImportDeclaration({ isTypeOnly: true, namedImports: [name], moduleSpecifier });
+  } else if (!importDecl.getNamedImports().some((n) => n.getName() === name)) {
+    importDecl.addNamedImport(name);
+  }
+}
+
 // formatDiagnostic renders a diagnostic like tsc: "<file>:<line>:<col> - error TS<code>: <message>".
 function formatDiagnostic(dir: string, diagnostic: ReturnType<Project["getPreEmitDiagnostics"]>[number]): string {
   const message = ts.flattenDiagnosticMessageText(diagnostic.compilerObject.messageText, "\n");
@@ -262,13 +273,25 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
 
       // Use cases live in application/, beside domain/<domain>/<Port>.ts. The import is type-only,
       // so it is erased at runtime and needs no file extension.
-      const moduleSpecifier = `../domain/${Domain}/${portName}`;
-      const importDecl = sourceFile.getImportDeclaration((d) => d.getModuleSpecifierValue() === moduleSpecifier);
-      if (!importDecl) {
-        sourceFile.addImportDeclaration({ isTypeOnly: true, namedImports: [portName], moduleSpecifier });
-      } else if (!importDecl.getNamedImports().some((n) => n.getName() === portName)) {
-        importDecl.addNamedImport(portName);
-      }
+      ensureTypeImport(sourceFile, portName, `../domain/${Domain}/${portName}`);
+    }
+
+    sourceFile.saveSync();
+    return { success: true };
+  },
+
+  GenerateAdapter: (params: { filePath: string; adapter: any }) => {
+    const sourceFile = ensureFile(params.filePath);
+    const { Name, Port, Domain } = params.adapter;
+
+    // Adapters live in adapters/, beside domain/<domain>/<Port>.ts.
+    ensureTypeImport(sourceFile, Port, `../domain/${Domain}/${Port}`);
+    if (!sourceFile.getClass(Name)) {
+      sourceFile.addClass({
+        name: Name,
+        isExported: true,
+        implements: [Port],
+      });
     }
 
     sourceFile.saveSync();

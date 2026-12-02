@@ -53,6 +53,11 @@ func (c *MemoryCodeClient) WriteUseCaseTest(path string, language string, uc *ir
 	return nil
 }
 
+func (c *MemoryCodeClient) WriteAdapter(path string, _ string, adapter ir.Adapter) error {
+	c.add(path, adapter.Name)
+	return nil
+}
+
 // Key returns the map key for a fragment.
 func Key(path string, symbol string) string {
 	return path + "#" + symbol

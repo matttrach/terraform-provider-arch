@@ -3,21 +3,21 @@
 page_title: "arch_adapter Resource - arch"
 subcategory: ""
 description: |-
-  Synthesizes HTTP/RPC handlers, parameterized SQL repositories, idempotency stores, or typed TypeScript API clients.
+  Generates an adapter in adapters/ that implements a port: a struct with a compile-time interface assertion (Go) or a class that implements the port (TypeScript).
 ---
 
 # arch_adapter (Resource)
 
-Synthesizes HTTP/RPC handlers, parameterized SQL repositories, idempotency stores, or typed TypeScript API clients.
+Generates an adapter in `adapters/` that implements a port: a struct with a compile-time interface assertion (Go) or a class that `implements` the port (TypeScript).
 
 ## Example Usage
 
 ```terraform
-# Stored in state only: adapter code generation is planned.
 resource "arch_adapter" "payment_reader_sql" {
-  name = "PaymentReaderSQL"
-  port = "PaymentReader"
-  type = "sql"
+  name   = "PaymentReaderSQL"
+  domain = "refunds"
+  port   = "PaymentReader"
+  type   = "sql"
 }
 ```
 
@@ -26,6 +26,22 @@ resource "arch_adapter" "payment_reader_sql" {
 
 ### Required
 
+- `domain` (String) The domain the port belongs to.
 - `name` (String) The name of the adapter.
 - `port` (String) The port this adapter implements.
 - `type` (String) The type of adapter (e.g., http, sql, grpc).
+
+### Read-Only
+
+- `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
+- `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
+
+<a id="nestedatt--fragments"></a>
+### Nested Schema for `fragments`
+
+Read-Only:
+
+- `end_line` (Number) The last line of the fragment (1-based, inclusive).
+- `path` (String) The file, relative to the target root.
+- `start_line` (Number) The first line of the fragment (1-based, inclusive).
+- `symbol` (String) The top-level symbol that identifies the fragment.

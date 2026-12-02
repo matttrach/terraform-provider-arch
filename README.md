@@ -343,10 +343,10 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 | [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`                                    | `domain/<domain>/<Name>.go` (`.ts` for TypeScript)                     |
 | [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | `domain/<domain>/<Name>.go` empty interface (`.ts` for TypeScript); *(planned)* methods, contract tests, fakes |
 | [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
-| [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `port`, `type`                              | *(planned)* HTTP/RPC/SQL adapter implementation                        |
+| [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`                    | `adapters/<Name>.go` struct asserting it implements the port (`.ts` class that `implements` it for TypeScript); *(planned)* HTTP/RPC/SQL behavior |
 | [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases`, `adapters`                     | *(planned)* dependency wiring + decorators                             |
 
-`arch_entity`, `arch_port` and `arch_use_case` export an `id` and a `fragments` list. Each fragment records the file, symbol and line range of a piece of generated code. `Read` uses the fragments to detect drift, and `Delete` uses them to remove exactly that code.
+`arch_entity`, `arch_port`, `arch_use_case` and `arch_adapter` export an `id` and a `fragments` list. Each fragment records the file, symbol and line range of a piece of generated code. `Read` uses the fragments to detect drift, and `Delete` uses them to remove exactly that code.
 
 ---
 
@@ -361,7 +361,8 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ `arch_entity` generates domain structs through the full shadow staging pipeline
 - ✅ `arch_port` generates an empty port interface in its domain, which use cases reference
 - ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`. TypeScript port imports are type-only imports from `../domain/<domain>/<Port>`.
-- ✅ Generated TypeScript is type-checked before `npm test` runs. The check uses the target's `tsconfig.json` if it has one and strict defaults if not, and it reports errors only in `domain/` and `application/`.
+- ✅ `arch_adapter` generates an adapter in `adapters/` that the compiler checks against its port: a Go struct with a `var _ Port = (*Adapter)(nil)` assertion, or a TypeScript class that `implements` the port
+- ✅ Generated TypeScript is type-checked before `npm test` runs. The check uses the target's `tsconfig.json` if it has one and strict defaults if not, and it reports errors only in `domain/`, `application/` and `adapters/`.
 - ✅ Per-path concurrency locking
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
@@ -371,8 +372,8 @@ The project is being built in six milestones, following the [technical blueprint
 
 ### Known limitations
 
-- `arch_adapter` and `arch_composition_root` store configuration in state but don't generate code yet.
-- Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet.
+- `arch_composition_root` stores configuration in state but doesn't generate code yet.
+- Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet, so adapters are empty too, and `type` only affects the Go adapter's doc comment.
 - `spec_lock_id` is currently a hash of `domain:use_case` only. It doesn't yet cover the whole spec.
 - The SOLID dependency-inversion check and the CEL security-policy evaluator exist but aren't called during apply.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
