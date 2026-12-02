@@ -37,7 +37,7 @@ data "arch_edge_scenarios" "issue_refund" {
 
 ### Read-Only
 
-- `edge_lock_id` (String) The SHA-256 lock ID of this edge scenarios extension.
+- `edge_lock_id` (String) The SHA-256 lock ID of this edge scenarios extension. It covers `spec_lock_id` and every scenario, so changing either changes it.
 
 <a id="nestedatt--scenarios"></a>
 ### Nested Schema for `scenarios`

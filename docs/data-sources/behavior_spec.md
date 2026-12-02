@@ -55,7 +55,7 @@ data "arch_behavior_spec" "issue_refund" {
 
 ### Read-Only
 
-- `spec_lock_id` (String) The SHA-256 lock ID of this specification.
+- `spec_lock_id` (String) The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract and scenarios. Any change to the spec changes it. Unset optional attributes hash like their defaults, and `required_roles` order doesn't matter.
 
 <a id="nestedatt--contract"></a>
 ### Nested Schema for `contract`

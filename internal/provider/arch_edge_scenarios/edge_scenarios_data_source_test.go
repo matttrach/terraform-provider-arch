@@ -12,13 +12,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/lockid"
 )
 
 const (
-	// refundLockID is sha256("refunds:IssueRefund"), the behavior_spec lock ID.
+	// refundLockID stands in for the spec_lock_id of the behavior spec being extended.
 	refundLockID = "4830108c421502c65b8a3c1fa3c1e6add8726d543d97bbf6ef61cd97a1871869"
-	// refundEdgeLockID is sha256(refundLockID + ":edge").
-	refundEdgeLockID = "723c556d0ec802554b6e5d794b3faafd4f741288817b40545d7a72dfbee14345"
 )
 
 // scenario is the test-side shape of one element of the scenarios list.
@@ -88,6 +88,14 @@ func TestEdgeScenariosDataSourceSchema(t *testing.T) {
 
 func TestEdgeScenariosDataSourceRead(t *testing.T) {
 	t.Run("Read function", func(t *testing.T) {
+		unsettledIR := []ir.Scenario{{
+			ID:    "unsettled",
+			Given: map[string]string{"payment": "pending"},
+			When:  map[string]string{"action": "refund"},
+			Then:  map[string]string{"error": "not_settled"},
+		}}
+		bare := []scenario{{id: "bare", when: map[string]string{"a": "b"}, then: map[string]string{"c": "d"}}}
+		bareIR := []ir.Scenario{{ID: "bare", When: map[string]string{"a": "b"}, Then: map[string]string{"c": "d"}}}
 		testCases := []struct {
 			name string
 			fit  edgeScenariosDataSource
@@ -95,16 +103,22 @@ func TestEdgeScenariosDataSourceRead(t *testing.T) {
 			want datasource.ReadResponse
 		}{
 			{
-				"Edge lock ID extends the spec lock ID",
+				"Edge lock ID covers the spec lock ID and the scenarios",
 				edgeScenariosDataSource{},
 				getReadRequest(t, map[string]string{"spec_lock_id": refundLockID}, unsettled),
-				getReadResponse(t, map[string]string{"spec_lock_id": refundLockID, "edge_lock_id": refundEdgeLockID}, unsettled),
+				getReadResponse(t, map[string]string{"spec_lock_id": refundLockID, "edge_lock_id": lockid.EdgeLockID(refundLockID, unsettledIR)}, unsettled),
+			},
+			{
+				"A scenario without given hashes like an empty given",
+				edgeScenariosDataSource{},
+				getReadRequest(t, map[string]string{"spec_lock_id": refundLockID}, bare),
+				getReadResponse(t, map[string]string{"spec_lock_id": refundLockID, "edge_lock_id": lockid.EdgeLockID(refundLockID, bareIR)}, bare),
 			},
 			{
 				"Empty scenarios still produce an edge lock ID",
 				edgeScenariosDataSource{},
 				getReadRequest(t, map[string]string{"spec_lock_id": refundLockID}, []scenario{}),
-				getReadResponse(t, map[string]string{"spec_lock_id": refundLockID, "edge_lock_id": refundEdgeLockID}, []scenario{}),
+				getReadResponse(t, map[string]string{"spec_lock_id": refundLockID, "edge_lock_id": lockid.EdgeLockID(refundLockID, nil)}, []scenario{}),
 			},
 		}
 		for _, tc := range testCases {

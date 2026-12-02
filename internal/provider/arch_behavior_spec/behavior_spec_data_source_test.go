@@ -11,16 +11,36 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/lockid"
 )
 
-const (
-	// refundLockID is sha256("refunds:IssueRefund").
-	refundLockID = "4830108c421502c65b8a3c1fa3c1e6add8726d543d97bbf6ef61cd97a1871869"
-)
+// specLockID is the lock ID Read must produce for the fixture config with these scenarios. It
+// mirrors every field of getSecurityPolicyValue and getContractValue, so a field that Read leaves
+// out of the hash changes the result.
+func specLockID(scenarios []ir.Scenario) string {
+	rateLimit, maxLen := int64(5), int64(36)
+	return lockid.SpecLockID(lockid.Spec{
+		Domain:  "refunds",
+		UseCase: "IssueRefund",
+		SecurityPolicy: lockid.SecurityPolicy{
+			Authentication: "jwt",
+			RequiredRoles:  []string{"refund_agent"},
+			TenantScoped:   true,
+			RateLimitRPS:   &rateLimit,
+			AuditLog:       true,
+		},
+		Contract: lockid.Contract{
+			Inputs:  map[string]lockid.Input{"payment_id": {Type: "string", Required: true, Sensitive: true, MaxLen: &maxLen}},
+			Outputs: map[string]lockid.Output{"status": {Type: "string"}},
+		},
+		Scenarios: scenarios,
+	})
+}
 
 // scenario is the test-side shape of one element of the scenarios list.
 type scenario struct {
@@ -96,7 +116,23 @@ func TestBehaviorSpecDataSourceSchema(t *testing.T) {
 func TestBehaviorSpecDataSourceRead(t *testing.T) {
 	t.Run("Read function", func(t *testing.T) {
 		config := map[string]string{"domain": "refunds", "use_case": "IssueRefund"}
-		state := map[string]string{"domain": "refunds", "use_case": "IssueRefund", "spec_lock_id": refundLockID}
+		happyIR := []ir.Scenario{{
+			ID:    "happy",
+			Given: map[string]string{"payment": "settled"},
+			When:  map[string]string{"action": "refund"},
+			Then:  map[string]string{"status": "refunded"},
+		}}
+		bare := []scenario{{id: "bare", when: map[string]string{"a": "b"}, then: map[string]string{"c": "d"}}}
+		bareIR := []ir.Scenario{{
+			ID:    "bare",
+			Given: map[string]string{},
+			When:  map[string]string{"a": "b"},
+			Then:  map[string]string{"c": "d"},
+		}}
+		// state is the config plus the lock ID of the whole spec.
+		state := func(scenarios []ir.Scenario) map[string]string {
+			return map[string]string{"domain": "refunds", "use_case": "IssueRefund", "spec_lock_id": specLockID(scenarios)}
+		}
 		testCases := []struct {
 			name  string
 			fit   behaviorSpecDataSource
@@ -105,39 +141,25 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 			check check
 		}{
 			{
-				"Scenarios are registered under the spec_lock_id",
+				"Scenarios are registered under the spec_lock_id of the whole spec",
 				behaviorSpecDataSource{},
 				getReadRequest(t, config, happyPath),
-				getReadResponse(t, state, happyPath),
-				func(t *testing.T, c *coordinator.FileCoordinator) {
-					assertSpec(t, c, refundLockID, []ir.Scenario{{
-						ID:    "happy",
-						Given: map[string]string{"payment": "settled"},
-						When:  map[string]string{"action": "refund"},
-						Then:  map[string]string{"status": "refunded"},
-					}})
-				},
+				getReadResponse(t, state(happyIR), happyPath),
+				func(t *testing.T, c *coordinator.FileCoordinator) { assertSpec(t, c, specLockID(happyIR), happyIR) },
 			},
 			{
 				"A scenario without given registers an empty given",
 				behaviorSpecDataSource{},
-				getReadRequest(t, config, []scenario{{id: "bare", when: map[string]string{"a": "b"}, then: map[string]string{"c": "d"}}}),
-				getReadResponse(t, state, []scenario{{id: "bare", when: map[string]string{"a": "b"}, then: map[string]string{"c": "d"}}}),
-				func(t *testing.T, c *coordinator.FileCoordinator) {
-					assertSpec(t, c, refundLockID, []ir.Scenario{{
-						ID:    "bare",
-						Given: map[string]string{},
-						When:  map[string]string{"a": "b"},
-						Then:  map[string]string{"c": "d"},
-					}})
-				},
+				getReadRequest(t, config, bare),
+				getReadResponse(t, state(bareIR), bare),
+				func(t *testing.T, c *coordinator.FileCoordinator) { assertSpec(t, c, specLockID(bareIR), bareIR) },
 			},
 			{
 				"No scenarios registers an empty spec",
 				behaviorSpecDataSource{},
 				getReadRequest(t, config, nil),
-				getReadResponse(t, state, nil),
-				func(t *testing.T, c *coordinator.FileCoordinator) { assertSpec(t, c, refundLockID, nil) },
+				getReadResponse(t, state(nil), nil),
+				func(t *testing.T, c *coordinator.FileCoordinator) { assertSpec(t, c, specLockID(nil), nil) },
 			},
 		}
 		for _, tc := range testCases {
@@ -153,6 +175,49 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 				}
 				tc.check(t, c)
 			})
+		}
+	})
+
+	t.Run("Unset optional attributes hash like their defaults", func(t *testing.T) {
+		useCoordinator(t)
+		config := map[string]string{"domain": "refunds", "use_case": "IssueRefund"}
+		policy := tftypes.NewValue(getSecurityPolicyType(), map[string]tftypes.Value{
+			"authentication": tftypes.NewValue(tftypes.String, "jwt"),
+			"required_roles": tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
+			"tenant_scoped":  tftypes.NewValue(tftypes.Bool, false),
+			"rate_limit_rps": tftypes.NewValue(tftypes.Number, nil),
+			"audit_log":      tftypes.NewValue(tftypes.Bool, false),
+		})
+		contract := tftypes.NewValue(getContractType(), map[string]tftypes.Value{
+			"inputs": tftypes.NewValue(tftypes.Map{ElementType: getInputType()}, map[string]tftypes.Value{
+				"payment_id": tftypes.NewValue(getInputType(), map[string]tftypes.Value{
+					"type":      tftypes.NewValue(tftypes.String, "uuid"),
+					"required":  tftypes.NewValue(tftypes.Bool, false),
+					"sensitive": tftypes.NewValue(tftypes.Bool, nil),
+					"max_len":   tftypes.NewValue(tftypes.Number, nil),
+				}),
+			}),
+			"outputs": tftypes.NewValue(tftypes.Map{ElementType: getOutputType()}, map[string]tftypes.Value{}),
+		})
+		req := datasource.ReadRequest{
+			Config: tfsdk.Config{Raw: getObjectValueWith(config, nil, policy, contract), Schema: getDataSourceSchema().Schema},
+		}
+		want := lockid.SpecLockID(lockid.Spec{
+			Domain:         "refunds",
+			UseCase:        "IssueRefund",
+			SecurityPolicy: lockid.SecurityPolicy{Authentication: "jwt"},
+			Contract:       lockid.Contract{Inputs: map[string]lockid.Input{"payment_id": {Type: "uuid"}}},
+		})
+		r := getReadResponseContainer(req)
+		ds := behaviorSpecDataSource{}
+		ds.Read(context.Background(), req, &r)
+		if r.Diagnostics.HasError() {
+			t.Fatalf("Read() diagnostics: %v", r.Diagnostics)
+		}
+		var got string
+		r.Diagnostics.Append(r.State.GetAttribute(context.Background(), path.Root("spec_lock_id"), &got)...)
+		if got != want {
+			t.Errorf("spec_lock_id = %s; want %s", got, want)
 		}
 	})
 }
@@ -205,9 +270,14 @@ func captureStdout(t *testing.T, fn func()) string {
 
 // getObjectValue builds a data source object. A missing string key is null (an unset computed value in config).
 func getObjectValue(data map[string]string, scenarios []scenario) tftypes.Value {
+	return getObjectValueWith(data, scenarios, getSecurityPolicyValue(), getContractValue())
+}
+
+// getObjectValueWith is getObjectValue with a custom security policy and contract.
+func getObjectValueWith(data map[string]string, scenarios []scenario, policy, contract tftypes.Value) tftypes.Value {
 	values := map[string]tftypes.Value{
-		"security_policy": getSecurityPolicyValue(),
-		"contract":        getContractValue(),
+		"security_policy": policy,
+		"contract":        contract,
 		"scenarios":       getScenariosValue(scenarios),
 	}
 	for _, key := range []string{"domain", "use_case", "spec_lock_id"} {
@@ -250,7 +320,7 @@ func getScenariosValue(scenarios []scenario) tftypes.Value {
 	return tftypes.NewValue(listType, elems)
 }
 
-// getSecurityPolicyValue is a fixed policy; Read passes it through unchanged.
+// getSecurityPolicyValue is a fixed policy that sets every attribute, so the lock ID test covers each one.
 func getSecurityPolicyValue() tftypes.Value {
 	return tftypes.NewValue(getSecurityPolicyType(), map[string]tftypes.Value{
 		"authentication": tftypes.NewValue(tftypes.String, "jwt"),
@@ -258,19 +328,19 @@ func getSecurityPolicyValue() tftypes.Value {
 			tftypes.NewValue(tftypes.String, "refund_agent"),
 		}),
 		"tenant_scoped":  tftypes.NewValue(tftypes.Bool, true),
-		"rate_limit_rps": tftypes.NewValue(tftypes.Number, nil),
+		"rate_limit_rps": tftypes.NewValue(tftypes.Number, int64(5)),
 		"audit_log":      tftypes.NewValue(tftypes.Bool, true),
 	})
 }
 
-// getContractValue is a fixed contract; Read passes it through unchanged.
+// getContractValue is a fixed contract that sets every attribute, so the lock ID test covers each one.
 func getContractValue() tftypes.Value {
 	return tftypes.NewValue(getContractType(), map[string]tftypes.Value{
 		"inputs": tftypes.NewValue(tftypes.Map{ElementType: getInputType()}, map[string]tftypes.Value{
 			"payment_id": tftypes.NewValue(getInputType(), map[string]tftypes.Value{
 				"type":      tftypes.NewValue(tftypes.String, "string"),
 				"required":  tftypes.NewValue(tftypes.Bool, true),
-				"sensitive": tftypes.NewValue(tftypes.Bool, nil),
+				"sensitive": tftypes.NewValue(tftypes.Bool, true),
 				"max_len":   tftypes.NewValue(tftypes.Number, int64(36)),
 			}),
 		}),
