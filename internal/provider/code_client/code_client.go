@@ -24,12 +24,22 @@ func TestSymbol(language string, useCase string) string {
 	return "Test" + useCase
 }
 
+// ConstructorSymbol names the use case's constructor when it is a separate symbol:
+// `New<Name>` in Go. It is "" in TypeScript, where the constructor is part of the class.
+func ConstructorSymbol(language string, useCase string) string {
+	if language == "typescript" {
+		return ""
+	}
+	return "New" + useCase
+}
+
 type CodeClient interface {
 	// WriteEntity upserts the entity's declarations in the file at path, creating it if needed.
 	WriteEntity(path string, language string, entity ir.Entity) error
 	// WritePort upserts the port's interface in the file at path, creating it if needed.
 	WritePort(path string, language string, port ir.Port) error
-	// WriteUseCase upserts the use case's declarations in the file at path, creating it if needed.
+	// WriteUseCase upserts the use case's declarations (and its ConstructorSymbol, if any)
+	// in the file at path, creating it if needed.
 	WriteUseCase(path string, language string, uc *ir.UseCase) error
 	// WriteUseCaseTest upserts the use case's scenario tests in the file at path, creating it if needed.
 	WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error

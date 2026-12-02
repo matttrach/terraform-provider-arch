@@ -70,6 +70,7 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 	}
 	return editGoFile(path, "application", func(e *go_ast.Editor) {
 		e.RemoveSymbol(uc.Name)
+		e.RemoveSymbol(ConstructorSymbol(language, uc.Name))
 		e.GenerateUseCase(uc, modulePath)
 	})
 }

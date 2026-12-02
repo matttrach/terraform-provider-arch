@@ -120,6 +120,43 @@ func TestOsCodeClient_WriteUseCaseImportsTargetModule(t *testing.T) {
 	})
 }
 
+func TestOsCodeClient_WriteUseCaseUpsertsTheConstructor(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/acme/shop\n\ngo 1.26.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "application", "IssueRefund.go")
+	client := &c.OsCodeClient{}
+	uc := &ir.UseCase{
+		Name:         "IssueRefund",
+		Domain:       "refunds",
+		Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader"}},
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := client.WriteUseCase(path, "go", uc); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	src := readFile(t, path)
+	if n := strings.Count(src, "func NewIssueRefund("); n != 1 {
+		t.Errorf("expected exactly one constructor after two writes, got %d:\n%s", n, src)
+	}
+	if _, _, err := client.Locate(path, "NewIssueRefund"); err != nil {
+		t.Errorf("locate constructor: %v", err)
+	}
+
+	if err := client.Remove(path, "IssueRefund"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if err := client.Remove(path, "NewIssueRefund"); err != nil {
+		t.Fatalf("remove constructor: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s to be deleted once both symbols are removed, got err=%v", path, err)
+	}
+}
+
 func TestOsCodeClient_WriteAdapterUpserts(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/acme/shop\n\ngo 1.26.0\n"), 0644); err != nil {

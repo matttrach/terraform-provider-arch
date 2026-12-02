@@ -100,6 +100,60 @@ func TestEditor_GenerateUseCase(t *testing.T) {
 		if !strings.Contains(got, "type IssueRefund struct{}") {
 			t.Errorf("expected empty struct IssueRefund, got:\n%s", got)
 		}
+		wantCtor := "func NewIssueRefund() *IssueRefund { return &IssueRefund{} }"
+		if !strings.Contains(got, wantCtor) {
+			t.Errorf("expected constructor %q, got:\n%s", wantCtor, got)
+		}
+	})
+
+	t.Run("adds a constructor taking the dependencies in field order", func(t *testing.T) {
+		uc := &ir.UseCase{
+			Name:   "IssueRefund",
+			Domain: "refunds",
+			Dependencies: map[string]ir.Dependency{
+				"payments": {Port: "PaymentReader"},
+				"ledger":   {Port: "LedgerWriter"},
+			},
+		}
+		want := "// NewIssueRefund builds IssueRefund from its dependencies. " +
+			"func NewIssueRefund(ledger refunds.LedgerWriter, payments refunds.PaymentReader) *IssueRefund " +
+			"{ return &IssueRefund{ ledger: ledger, payments: payments, } }"
+		for i := 0; i < 10; i++ {
+			if got := generateUseCase(t, uc, "example.com/m"); !strings.Contains(got, want) {
+				t.Fatalf("expected constructor %q, got:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("the constructor is a separate symbol", func(t *testing.T) {
+		editor, err := go_ast.ParseSource([]byte("package application\n"))
+		if err != nil {
+			t.Fatalf("failed to parse: %v", err)
+		}
+		editor.GenerateUseCase(&ir.UseCase{
+			Name:         "IssueRefund",
+			Domain:       "refunds",
+			Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader"}},
+		}, "example.com/m")
+		out, err := editor.Bytes()
+		if err != nil {
+			t.Fatalf("failed to restore: %v", err)
+		}
+
+		lines := strings.Split(string(out), "\n")
+		span := func(symbol string) string {
+			start, end, found, err := go_ast.LocateSymbol(out, symbol)
+			if err != nil || !found {
+				t.Fatalf("expected %s to be locatable, got found=%v err=%v", symbol, found, err)
+			}
+			return strings.Join(lines[start-1:end], "\n")
+		}
+		if s := span("IssueRefund"); strings.Contains(s, "func NewIssueRefund") {
+			t.Errorf("expected the struct span to exclude the constructor, got:\n%s", s)
+		}
+		if s := span("NewIssueRefund"); !strings.HasPrefix(s, "// NewIssueRefund") || strings.Contains(s, "type IssueRefund") {
+			t.Errorf("expected the constructor span to hold only the constructor and its doc, got:\n%s", s)
+		}
 	})
 }
 

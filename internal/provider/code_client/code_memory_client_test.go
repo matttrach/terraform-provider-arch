@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	c "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 )
@@ -124,6 +125,48 @@ func TestTestSymbol(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConstructorSymbol(t *testing.T) {
+	testCases := []struct {
+		language string
+		want     string
+	}{
+		{"go", "NewRefundPayment"},
+		{"typescript", ""}, // the constructor is part of the class
+	}
+	for _, tc := range testCases {
+		t.Run(tc.language, func(t *testing.T) {
+			if got := c.ConstructorSymbol(tc.language, "RefundPayment"); got != tc.want {
+				t.Errorf("ConstructorSymbol(%q) = %q; want %q", tc.language, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMemoryCodeClient_WriteUseCaseRecordsTheConstructor(t *testing.T) {
+	t.Run("go", func(t *testing.T) {
+		client := &c.MemoryCodeClient{}
+		path := "application/RefundPayment.go"
+		for i := 0; i < 2; i++ {
+			if err := client.WriteUseCase(path, "go", &ir.UseCase{Name: "RefundPayment"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if diff := cmp.Diff([]string{"RefundPayment", "NewRefundPayment"}, client.Order[path]); diff != "" {
+			t.Errorf("Order mismatch (-want +got):\n%s", diff)
+		}
+	})
+	t.Run("typescript", func(t *testing.T) {
+		client := &c.MemoryCodeClient{}
+		path := "application/RefundPayment.ts"
+		if err := client.WriteUseCase(path, "typescript", &ir.UseCase{Name: "RefundPayment"}); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"RefundPayment"}, client.Order[path]); diff != "" {
+			t.Errorf("Order mismatch (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestMemoryCodeClient_WriteUseCaseTestUsesTheTestSymbol(t *testing.T) {

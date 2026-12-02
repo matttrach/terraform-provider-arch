@@ -57,10 +57,12 @@ func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) {
 	e.File.Decls = append(e.File.Decls, assertion)
 }
 
-// GenerateUseCase synthesizes a use case struct holding port dependencies.
+// GenerateUseCase synthesizes a use case struct holding port dependencies, and its
+// New<Name> constructor (a separate symbol) so code outside the application package
+// can inject the unexported dependency fields.
 // Ports are referenced from the <modulePath>/domain/<uc.Domain> package, which
-// is imported only when the use case has dependencies. Fields are ordered by
-// dependency name so regeneration is deterministic.
+// is imported only when the use case has dependencies. Fields and constructor
+// parameters are ordered by dependency name so regeneration is deterministic.
 func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
 	depNames := make([]string, 0, len(uc.Dependencies))
 	for depName := range uc.Dependencies {
@@ -72,14 +74,50 @@ func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
 		e.EnsureImport(modulePath+"/domain/"+uc.Domain, uc.Domain)
 	}
 
+	portType := func(depName string) dst.Expr {
+		return &dst.SelectorExpr{X: &dst.Ident{Name: uc.Domain}, Sel: &dst.Ident{Name: uc.Dependencies[depName].Port}}
+	}
+
 	var fields []*dst.Field
 	for _, depName := range depNames {
 		fields = append(fields, &dst.Field{
 			Names: []*dst.Ident{{Name: depName}},
-			Type:  &dst.SelectorExpr{X: &dst.Ident{Name: uc.Domain}, Sel: &dst.Ident{Name: uc.Dependencies[depName].Port}},
+			Type:  portType(depName),
 		})
 	}
 	e.AddStruct(uc.Name, fields)
+
+	var params []*dst.Field
+	var elts []dst.Expr
+	for i, depName := range depNames {
+		params = append(params, &dst.Field{
+			Names: []*dst.Ident{{Name: depName}},
+			Type:  portType(depName),
+		})
+		kv := &dst.KeyValueExpr{Key: &dst.Ident{Name: depName}, Value: &dst.Ident{Name: depName}}
+		// One field per line, with a trailing comma after the last one.
+		kv.Decs.Before = dst.NewLine
+		if i == len(depNames)-1 {
+			kv.Decs.After = dst.NewLine
+		}
+		elts = append(elts, kv)
+	}
+
+	ctor := &dst.FuncDecl{
+		Name: &dst.Ident{Name: "New" + uc.Name},
+		Type: &dst.FuncType{
+			Params:  &dst.FieldList{List: params},
+			Results: &dst.FieldList{List: []*dst.Field{{Type: &dst.StarExpr{X: &dst.Ident{Name: uc.Name}}}}},
+		},
+		Body: &dst.BlockStmt{List: []dst.Stmt{
+			&dst.ReturnStmt{Results: []dst.Expr{
+				&dst.UnaryExpr{Op: token.AND, X: &dst.CompositeLit{Type: &dst.Ident{Name: uc.Name}, Elts: elts}},
+			}},
+		}},
+	}
+	ctor.Decs.Before = dst.EmptyLine
+	ctor.Decs.Start.Append("// New" + uc.Name + " builds " + uc.Name + " from its dependencies.")
+	e.File.Decls = append(e.File.Decls, ctor)
 }
 
 func toCamelCase(s string) string {

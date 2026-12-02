@@ -225,7 +225,7 @@ package refunds
 type PaymentReader interface{}
 ```
 
-…the use case (`application/IssueRefund.go`). The import path is the module declared in the target's `go.mod` (here `example.com/mytarget`) followed by `domain/<domain>`:
+…the use case (`application/IssueRefund.go`). The import path is the module declared in the target's `go.mod` (here `example.com/mytarget`) followed by `domain/<domain>`. The dependency fields are unexported, so a `New<Name>` constructor lets the composition root inject them:
 
 ```go
 package application
@@ -234,6 +234,13 @@ import refunds "example.com/mytarget/domain/refunds"
 
 type IssueRefund struct {
 	payments refunds.PaymentReader
+}
+
+// NewIssueRefund builds IssueRefund from its dependencies.
+func NewIssueRefund(payments refunds.PaymentReader) *IssueRefund {
+	return &IssueRefund{
+		payments: payments,
+	}
 }
 ```
 

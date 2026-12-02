@@ -39,12 +39,15 @@ func (c *MemoryCodeClient) WritePort(path string, _ string, port ir.Port) error 
 	return nil
 }
 
-func (c *MemoryCodeClient) WriteUseCase(path string, _ string, uc *ir.UseCase) error {
+func (c *MemoryCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase) error {
 	if c.UseCases == nil {
 		c.UseCases = make(map[string]ir.UseCase)
 	}
 	c.UseCases[path] = *uc
 	c.add(path, uc.Name)
+	if ctor := ConstructorSymbol(language, uc.Name); ctor != "" {
+		c.add(path, ctor)
+	}
 	return nil
 }
 

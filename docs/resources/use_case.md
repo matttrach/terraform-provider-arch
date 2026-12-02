@@ -3,12 +3,12 @@
 page_title: "arch_use_case Resource - arch"
 subcategory: ""
 description: |-
-  Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests.
+  Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. In Go it also generates a New<Name> constructor that takes the dependencies, so the composition root can inject them.
 ---
 
 # arch_use_case (Resource)
 
-Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests.
+Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them.
 
 ## Example Usage
 
