@@ -25,6 +25,8 @@ type MemoryCodeClient struct {
 	Order map[string][]string
 	// UseCases holds a copy of the last use case written to each path.
 	UseCases map[string]ir.UseCase
+	// CompositionRoots holds a copy of the last composition root written to each path.
+	CompositionRoots map[string]ir.CompositionRoot
 }
 
 var _ CodeClient = &MemoryCodeClient{} // make sure the MemoryCodeClient implements the CodeClient
@@ -58,6 +60,28 @@ func (c *MemoryCodeClient) WriteUseCaseTest(path string, language string, uc *ir
 
 func (c *MemoryCodeClient) WriteAdapter(path string, _ string, adapter ir.Adapter) error {
 	c.add(path, adapter.Name)
+	return nil
+}
+
+func (c *MemoryCodeClient) WriteCompositionRoot(path string, language string, root ir.CompositionRoot) error {
+	if c.CompositionRoots == nil {
+		c.CompositionRoots = make(map[string]ir.CompositionRoot)
+	}
+	recorded := ir.CompositionRoot{Name: root.Name}
+	for _, uc := range root.UseCases {
+		wiring := ir.UseCaseWiring{Name: uc.Name}
+		if uc.Bindings != nil {
+			wiring.Bindings = make(map[string]string, len(uc.Bindings))
+			for dep, adapter := range uc.Bindings {
+				wiring.Bindings[dep] = adapter
+			}
+		}
+		recorded.UseCases = append(recorded.UseCases, wiring)
+	}
+	c.CompositionRoots[path] = recorded
+	for _, symbol := range CompositionRootSymbols(language, root.Name) {
+		c.add(path, symbol)
+	}
 	return nil
 }
 

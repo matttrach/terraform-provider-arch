@@ -222,6 +222,122 @@ func TestOsCodeClient_WriteUseCaseWithoutGoMod(t *testing.T) {
 	}
 }
 
+func TestOsCodeClient_WriteCompositionRootUpserts(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/acme/shop\n\ngo 1.26.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "cmd", "refundsapi", "main.go")
+	client := &c.OsCodeClient{}
+	cr := ir.CompositionRoot{
+		Name:     "RefundsAPI",
+		UseCases: []ir.UseCaseWiring{{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL"}}},
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := client.WriteCompositionRoot(path, "go", cr); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	src := readFile(t, path)
+	if !strings.HasPrefix(src, "package main\n") {
+		t.Errorf("expected the main package clause:\n%s", src)
+	}
+	for _, want := range []string{
+		`"github.com/acme/shop/adapters"`,
+		`"github.com/acme/shop/application"`,
+		"type RefundsAPI struct",
+		"func NewRefundsAPI() *RefundsAPI",
+		"application.NewIssueRefund(&adapters.PaymentReaderSQL{})",
+		"func main()",
+	} {
+		if n := strings.Count(src, want); n != 1 {
+			t.Errorf("expected %q exactly once after two writes, got %d:\n%s", want, n, src)
+		}
+	}
+
+	t.Run("dropping every binding drops the adapters import", func(t *testing.T) {
+		cr.UseCases[0].Bindings = nil
+		if err := client.WriteCompositionRoot(path, "go", cr); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		src := readFile(t, path)
+		if strings.Contains(src, "/adapters") {
+			t.Errorf("expected the adapters import to be pruned:\n%s", src)
+		}
+		if !strings.Contains(src, "application.NewIssueRefund()") {
+			t.Errorf("expected the unbound constructor call:\n%s", src)
+		}
+	})
+
+	t.Run("removing every symbol deletes the file", func(t *testing.T) {
+		for _, symbol := range c.CompositionRootSymbols("go", cr.Name) {
+			if _, _, err := client.Locate(path, symbol); err != nil {
+				t.Errorf("locate %s: %v", symbol, err)
+			}
+			if err := client.Remove(path, symbol); err != nil {
+				t.Fatalf("remove %s: %v", symbol, err)
+			}
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be deleted, got err=%v", path, err)
+		}
+	})
+}
+
+func TestOsCodeClient_WriteCompositionRootWithoutGoMod(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cmd", "refundsapi", "main.go")
+	client := &c.OsCodeClient{}
+
+	if err := client.WriteCompositionRoot(path, "go", ir.CompositionRoot{Name: "RefundsAPI"}); err == nil {
+		t.Fatal("expected an error when the target has no go.mod")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected no file to be written, got err=%v", err)
+	}
+}
+
+func TestOsCodeClient_TypeScriptWriteCompositionRootUpserts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app", "RefundsAPI.ts")
+	client := &c.OsCodeClient{}
+	cr := ir.CompositionRoot{
+		Name:     "RefundsAPI",
+		UseCases: []ir.UseCaseWiring{{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL"}}},
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := client.WriteCompositionRoot(path, "typescript", cr); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	for _, want := range []string{
+		`import { PaymentReaderSQL } from "../adapters/PaymentReaderSQL.ts";`,
+		"export interface RefundsAPI {",
+		"issueRefund: new IssueRefund(new PaymentReaderSQL()),",
+	} {
+		if n := strings.Count(readFile(t, path), want); n != 1 {
+			t.Errorf("expected %q exactly once after two writes, got %d:\n%s", want, n, readFile(t, path))
+		}
+	}
+
+	cr.UseCases[0].Bindings = nil
+	if err := client.WriteCompositionRoot(path, "typescript", cr); err != nil {
+		t.Fatalf("rewrite: %v", err)
+	}
+	if src := readFile(t, path); strings.Contains(src, "PaymentReaderSQL") || !strings.Contains(src, "new IssueRefund()") {
+		t.Errorf("expected the dropped binding and its import to be gone:\n%s", src)
+	}
+
+	for _, symbol := range c.CompositionRootSymbols("typescript", cr.Name) {
+		if err := client.Remove(path, symbol); err != nil {
+			t.Fatalf("remove %s: %v", symbol, err)
+		}
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s to be deleted, got err=%v", path, err)
+	}
+}
+
 func TestOsCodeClient_WriteUseCaseTestUpserts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "application", "RefundPayment_test.go")
 	client := &c.OsCodeClient{}

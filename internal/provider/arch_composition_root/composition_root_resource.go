@@ -4,11 +4,22 @@ package arch_composition_root
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
+	"github.com/matttrach/terraform-provider-arch/internal/validator"
 )
 
 var (
@@ -20,12 +31,23 @@ func NewCompositionRootResource() resource.Resource {
 	return &compositionRootResource{}
 }
 
-type compositionRootResource struct{}
+type compositionRootResource struct {
+	targetPath      string
+	language        string
+	codeClient      code_client.CodeClient
+	workspaceClient workspace_client.WorkspaceClient
+}
+
+type useCaseWiringModel struct {
+	Name     types.String `tfsdk:"name"`
+	Bindings types.Map    `tfsdk:"bindings"`
+}
 
 type compositionRootResourceModel struct {
-	Name     types.String `tfsdk:"name"`
-	UseCases types.List   `tfsdk:"use_cases"`
-	Adapters types.List   `tfsdk:"adapters"`
+	ID        types.String `tfsdk:"id"`
+	Name      types.String `tfsdk:"name"`
+	UseCases  types.List   `tfsdk:"use_cases"`
+	Fragments types.List   `tfsdk:"fragments"`
 }
 
 func (r *compositionRootResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -34,22 +56,39 @@ func (r *compositionRootResource) Metadata(ctx context.Context, req resource.Met
 
 func (r *compositionRootResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Wires concrete adapters to ports and wraps use cases in Open/Closed decorators (auth, roles, telemetry, audit, transactions).",
+		MarkdownDescription: "Generates the composition root that wires concrete adapters into use cases. " +
+			"In Go it is `cmd/<name>/main.go`: a `<Name>` struct holding the wired use cases, a `New<Name>` " +
+			"constructor that calls each use case's `New<UseCase>` constructor with its adapters, and `main`. " +
+			"In TypeScript it is `app/<Name>.ts`: a `<Name>` interface and a `create<Name>` factory. " +
+			"A missing or mistyped binding fails verification, because the generated code does not compile.",
 		Attributes: map[string]schema.Attribute{
+			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
-				MarkdownDescription: "The name of the composition root.",
+				MarkdownDescription: "The name of the composition root, an exported identifier such as `RefundsAPI`.",
 				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-			"use_cases": schema.ListAttribute{
-				ElementType:         types.StringType,
-				MarkdownDescription: "The use cases to wire up.",
+			"use_cases": schema.ListNestedAttribute{
+				MarkdownDescription: "The use cases to wire, in the order they appear in the generated code.",
 				Optional:            true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"name": schema.StringAttribute{
+							MarkdownDescription: "The name of the use case, usually `arch_use_case.<x>.name`.",
+							Required:            true,
+						},
+						"bindings": schema.MapAttribute{
+							MarkdownDescription: "The adapter injected into each of the use case's dependencies, " +
+								"keyed by dependency name, usually `arch_adapter.<x>.name`.",
+							ElementType: types.StringType,
+							Optional:    true,
+						},
+					},
+				},
 			},
-			"adapters": schema.ListAttribute{
-				ElementType:         types.StringType,
-				MarkdownDescription: "The adapters to bind.",
-				Optional:            true,
-			},
+			"fragments": fragment.ListAttribute(),
 		},
 	}
 }
@@ -58,54 +97,219 @@ func (r *compositionRootResource) Configure(ctx context.Context, req resource.Co
 	if req.ProviderData == nil {
 		return
 	}
+	pd, ok := req.ProviderData.(*provider_data.ProviderData)
+	if !ok {
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *provider_data.ProviderData")
+		return
+	}
+	r.targetPath = pd.TargetPath
+	r.language = pd.Language
 }
 
 func (r *compositionRootResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	r.defaultClients()
+
 	var data compositionRootResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	crIR := ir.CompositionRoot{
-		Name: data.Name.ValueString(),
+	r.generate(ctx, &data, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
 	}
-
-	var ucs []types.String
-	resp.Diagnostics.Append(data.UseCases.ElementsAs(ctx, &ucs, false)...)
-	for _, uc := range ucs {
-		crIR.UseCases = append(crIR.UseCases, uc.ValueString())
-	}
-
-	var adapters []types.String
-	resp.Diagnostics.Append(data.Adapters.ElementsAs(ctx, &adapters, false)...)
-	for _, a := range adapters {
-		crIR.Adapters = append(crIR.Adapters, a.ValueString())
-	}
-
-	// TODO: Pass crIR to the AST generator
-	_ = crIR
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
+// Read re-locates the composition root in the target (no staging). If any of its
+// symbols is gone, the resource is removed from state so Terraform recreates it.
 func (r *compositionRootResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	r.defaultClients()
+
 	var data compositionRootResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if r.targetPath == "" {
+		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	refs := r.refs(data.Name.ValueString())
+	fragments, found, diags := fragment.Locate(ctx, r.codeClient, r.targetPath, refs)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !found {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	data.ID = types.StringValue(refs[0].ID())
+	data.Fragments = fragments
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
+// Update regenerates the composition root, for example after a use case or binding changes.
 func (r *compositionRootResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	r.defaultClients()
+
 	var data compositionRootResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	r.generate(ctx, &data, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
+// Delete removes the composition root's fragments in a staging copy, verifies it, and
+// mirrors it back. Files left empty are deleted by the code client.
 func (r *compositionRootResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	r.defaultClients()
+
+	var data compositionRootResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if r.targetPath == "" {
+		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	staging, release, err := r.workspaceClient.Open(r.targetPath)
+	if err != nil {
+		resp.Diagnostics.AddError("Staging Error", err.Error())
+		return
+	}
+	defer release()
+	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
+
+	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString())); err != nil {
+		resp.Diagnostics.AddError("Code Removal Error", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
+		resp.Diagnostics.AddError("TDD Verification Failed", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Commit(staging, r.targetPath); err != nil {
+		resp.Diagnostics.AddError("Staging Commit Error", err.Error())
+		return
+	}
+}
+
+// defaultClients lazily falls back to the OS clients; unit tests inject memory clients instead.
+func (r *compositionRootResource) defaultClients() {
+	if r.codeClient == nil {
+		r.codeClient = &code_client.OsCodeClient{}
+	}
+	if r.workspaceClient == nil {
+		r.workspaceClient = &workspace_client.OsWorkspaceClient{}
+	}
+}
+
+// generate validates the composition root, upserts it into a staging copy of the target,
+// verifies the staging copy, records the fragments, and commits it back.
+func (r *compositionRootResource) generate(ctx context.Context, data *compositionRootResourceModel, diags *diag.Diagnostics) {
+	rootIR := compositionRootIR(ctx, *data, diags)
+	if diags.HasError() {
+		return
+	}
+	if err := validator.ValidateCompositionRoot(&rootIR); err != nil {
+		diags.AddError("SOLID Validation Error", err.Error())
+		return
+	}
+
+	if r.targetPath == "" {
+		diags.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	staging, release, err := r.workspaceClient.Open(r.targetPath)
+	if err != nil {
+		diags.AddError("Staging Error", err.Error())
+		return
+	}
+	defer release()
+	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
+
+	rootFile := filepath.Join(staging, r.rootPath(rootIR.Name))
+	if err := r.codeClient.WriteCompositionRoot(rootFile, r.language, rootIR); err != nil {
+		diags.AddError("Code Generation Error", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
+		diags.AddError("TDD Verification Failed", err.Error())
+		return
+	}
+
+	refs := r.refs(rootIR.Name)
+	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
+	diags.Append(d...)
+	if diags.HasError() {
+		return
+	}
+	if !found {
+		diags.AddError("Code Generation Error", fmt.Sprintf("generated fragment %s not found", refs[0].ID()))
+		return
+	}
+
+	if err := r.workspaceClient.Commit(staging, r.targetPath); err != nil {
+		diags.AddError("Staging Commit Error", err.Error())
+		return
+	}
+
+	data.ID = types.StringValue(refs[0].ID())
+	data.Fragments = fragments
+}
+
+// compositionRootIR converts the model, keeping the configured use case order.
+func compositionRootIR(ctx context.Context, data compositionRootResourceModel, diags *diag.Diagnostics) ir.CompositionRoot {
+	root := ir.CompositionRoot{Name: data.Name.ValueString()}
+	if data.UseCases.IsNull() || data.UseCases.IsUnknown() {
+		return root
+	}
+	var useCases []useCaseWiringModel
+	diags.Append(data.UseCases.ElementsAs(ctx, &useCases, false)...)
+	for _, uc := range useCases {
+		wiring := ir.UseCaseWiring{Name: uc.Name.ValueString()}
+		if !uc.Bindings.IsNull() && !uc.Bindings.IsUnknown() {
+			diags.Append(uc.Bindings.ElementsAs(ctx, &wiring.Bindings, false)...)
+		}
+		root.UseCases = append(root.UseCases, wiring)
+	}
+	return root
+}
+
+// refs are the fragments the composition root owns; the first is the primary one named by `id`.
+func (r *compositionRootResource) refs(name string) []fragment.Ref {
+	path := r.rootPath(name)
+	var refs []fragment.Ref
+	for _, symbol := range code_client.CompositionRootSymbols(r.language, name) {
+		refs = append(refs, fragment.Ref{Path: path, Symbol: symbol})
+	}
+	return refs
+}
+
+// rootPath is the composition root's file, relative to the target root: the main package
+// cmd/<name>/main.go in Go, and app/<Name>.ts beside the other layers in TypeScript.
+func (r *compositionRootResource) rootPath(name string) string {
+	if r.language == "typescript" {
+		return filepath.Join("app", name+".ts")
+	}
+	return filepath.Join("cmd", strings.ToLower(name), "main.go")
 }

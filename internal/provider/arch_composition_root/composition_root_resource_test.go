@@ -1,0 +1,509 @@
+// Copyright (c) matttrach
+
+package arch_composition_root
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	cc "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
+	wc "github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
+)
+
+const (
+	defaultTarget = "/target"
+	defaultID     = "" // unknown in a plan
+	rootName      = "RefundsAPI"
+	rootGoPath    = "cmd/refundsapi/main.go"
+	rootGoID      = rootGoPath + "#RefundsAPI"
+	rootTSPath    = "app/RefundsAPI.ts"
+	rootTSID      = rootTSPath + "#RefundsAPI"
+)
+
+// check inspects the memory clients after the call.
+type check func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient)
+
+// wiring is a configured use_cases element; nil bindings are null.
+type wiring struct {
+	name     string
+	bindings map[string]string
+}
+
+// defaultWirings wires one use case with a binding and one without.
+var defaultWirings = []wiring{
+	{"ListRefunds", nil},
+	{"IssueRefund", map[string]string{"payments": "PaymentReaderSQL", "ledger": "LedgerWriterSQL"}},
+}
+
+// goFragments are the Go symbols the memory client records for the composition root, in order.
+func goFragments(t *testing.T) tftypes.Value {
+	return getFragmentsValue(t, []map[string]string{
+		{"path": rootGoPath, "symbol": "RefundsAPI", "start_line": "3", "end_line": "12"},
+		{"path": rootGoPath, "symbol": "NewRefundsAPI", "start_line": "14", "end_line": "23"},
+		{"path": rootGoPath, "symbol": "main", "start_line": "25", "end_line": "34"},
+	})
+}
+
+// goSeeds puts the Go composition root's symbols in the memory client, matching goFragments.
+var goSeeds = []seed{
+	{rootGoPath, "RefundsAPI", 3, 12},
+	{rootGoPath, "NewRefundsAPI", 14, 23},
+	{rootGoPath, "main", 25, 34},
+}
+
+func TestCompositionRootResourceMetadata(t *testing.T) {
+	res := resource.MetadataResponse{}
+	(&compositionRootResource{}).Metadata(context.Background(), resource.MetadataRequest{ProviderTypeName: "arch"}, &res)
+	if want := (resource.MetadataResponse{TypeName: "arch_composition_root"}); res != want {
+		t.Errorf("Metadata() is %v; want %v", res, want)
+	}
+}
+
+func TestCompositionRootResourceSchema(t *testing.T) {
+	r := getResourceSchema()
+	for _, computed := range []string{"id", "fragments"} {
+		if a, ok := r.Schema.Attributes[computed]; !ok || !a.IsComputed() {
+			t.Errorf("expected %s to be computed", computed)
+		}
+	}
+	if a, ok := r.Schema.Attributes["name"].(schema.StringAttribute); !ok || !a.IsRequired() || len(a.PlanModifiers) == 0 {
+		t.Errorf("expected name to be required and to require replacement")
+	}
+	// Changing the wiring regenerates the composition root in place.
+	useCases, ok := r.Schema.Attributes["use_cases"].(schema.ListNestedAttribute)
+	if !ok || !useCases.IsOptional() || len(useCases.PlanModifiers) != 0 {
+		t.Fatalf("expected use_cases to be an optional list updated in place, got %#v", r.Schema.Attributes["use_cases"])
+	}
+	if a, ok := useCases.NestedObject.Attributes["name"]; !ok || !a.IsRequired() {
+		t.Errorf("expected use_cases.name to be required")
+	}
+	if a, ok := useCases.NestedObject.Attributes["bindings"].(schema.MapAttribute); !ok || !a.IsOptional() {
+		t.Errorf("expected use_cases.bindings to be an optional map")
+	}
+	if _, ok := r.Schema.Attributes["adapters"]; ok {
+		t.Errorf("expected no top-level adapters attribute; bindings name the adapters")
+	}
+}
+
+func TestCompositionRootResourceCreate(t *testing.T) {
+	testCases := []struct {
+		name  string
+		fit   compositionRootResource
+		have  resource.CreateRequest
+		want  resource.CreateResponse
+		check check
+	}{
+		{
+			"Go composition root writes cmd/<name>/main.go",
+			newFit("go", nil),
+			getCreateRequest(t, rootName, defaultWirings),
+			getCreateResponse(t, rootGoID, rootName, defaultWirings, goFragments(t)),
+			func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				assertWorkflow(t, ws, true)
+				want := ir.CompositionRoot{Name: rootName, UseCases: []ir.UseCaseWiring{
+					{Name: "ListRefunds"},
+					{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL", "ledger": "LedgerWriterSQL"}},
+				}}
+				if diff := cmp.Diff(want, code.CompositionRoots[defaultTarget+"/"+rootGoPath]); diff != "" {
+					t.Errorf("written composition root mismatch (-want +got):\n%s", diff)
+				}
+			},
+		},
+		{
+			"Typescript composition root writes app/<Name>.ts",
+			newFit("typescript", nil),
+			getCreateRequest(t, rootName, defaultWirings),
+			getCreateResponse(t, rootTSID, rootName, defaultWirings, getFragmentsValue(t, []map[string]string{
+				{"path": rootTSPath, "symbol": "RefundsAPI", "start_line": "3", "end_line": "12"},
+				{"path": rootTSPath, "symbol": "createRefundsAPI", "start_line": "14", "end_line": "23"},
+			})),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
+		},
+		{
+			"No use cases writes an empty composition root",
+			newFit("go", nil),
+			getCreateRequest(t, rootName, nil),
+			getCreateResponse(t, rootGoID, rootName, nil, goFragments(t)),
+			func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				assertWorkflow(t, ws, true)
+				if got := code.CompositionRoots[defaultTarget+"/"+rootGoPath]; len(got.UseCases) != 0 {
+					t.Errorf("expected no use cases, got %v", got.UseCases)
+				}
+			},
+		},
+		{
+			"Invalid name fails validation before staging",
+			newFit("go", nil),
+			getCreateRequest(t, "refundsAPI", defaultWirings),
+			withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
+				`composition root name "refundsAPI" must be an exported identifier`),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				if len(ws.Opened) != 0 {
+					t.Errorf("expected no staging workspace, got %v", ws.Opened)
+				}
+			},
+		},
+		{
+			"A use case wired twice fails validation",
+			newFit("go", nil),
+			getCreateRequest(t, rootName, []wiring{{"IssueRefund", nil}, {"IssueRefund", nil}}),
+			withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
+				"composition root RefundsAPI wires use case IssueRefund more than once"),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				if len(ws.Opened) != 0 {
+					t.Errorf("expected no staging workspace, got %v", ws.Opened)
+				}
+			},
+		},
+		{
+			"Failed verification commits nothing",
+			newFit("go", errors.New("not enough arguments in call to application.NewIssueRefund")),
+			getCreateRequest(t, rootName, defaultWirings),
+			withCreateError(getCreateResponseContainer(), "TDD Verification Failed",
+				"not enough arguments in call to application.NewIssueRefund"),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, false) },
+		},
+		{
+			"Missing target_path is a configuration error",
+			compositionRootResource{language: "go", codeClient: &cc.MemoryCodeClient{}, workspaceClient: &wc.MemoryWorkspaceClient{}},
+			getCreateRequest(t, rootName, defaultWirings),
+			withCreateError(getCreateResponseContainer(), "Configuration Error", "target_path is not set"),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				if len(ws.Opened) != 0 {
+					t.Errorf("expected no staging workspace, got %v", ws.Opened)
+				}
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := getCreateResponseContainer()
+			tc.fit.Create(context.Background(), tc.have, &r)
+			if diff := cmp.Diff(tc.want, r); diff != "" {
+				t.Errorf("Create() mismatch (-want +got):\n%s", diff)
+			}
+			code, ws := memoryClients(t, tc.fit)
+			tc.check(t, code, ws)
+		})
+	}
+}
+
+func TestCompositionRootResourceRead(t *testing.T) {
+	testCases := []struct {
+		name  string
+		fit   compositionRootResource
+		have  resource.ReadRequest
+		want  resource.ReadResponse
+		check check
+	}{
+		{
+			"Unchanged fragments keep their state",
+			newFit("go", nil, goSeeds...),
+			getReadRequest(t, defaultWirings, goFragments(t)),
+			getReadResponse(t, defaultWirings, goFragments(t)),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				if len(ws.Opened) != 0 {
+					t.Errorf("expected Read not to open a staging workspace, got %v", ws.Opened)
+				}
+			},
+		},
+		{
+			"Moved fragments refresh their line numbers",
+			newFit("go", nil, seed{rootGoPath, "RefundsAPI", 5, 14}, seed{rootGoPath, "NewRefundsAPI", 16, 25}, seed{rootGoPath, "main", 27, 36}),
+			getReadRequest(t, defaultWirings, goFragments(t)),
+			getReadResponse(t, defaultWirings, getFragmentsValue(t, []map[string]string{
+				{"path": rootGoPath, "symbol": "RefundsAPI", "start_line": "5", "end_line": "14"},
+				{"path": rootGoPath, "symbol": "NewRefundsAPI", "start_line": "16", "end_line": "25"},
+				{"path": rootGoPath, "symbol": "main", "start_line": "27", "end_line": "36"},
+			})),
+			func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
+		},
+		{
+			"A missing symbol removes the resource from state",
+			newFit("go", nil, goSeeds[:2]...),
+			getReadRequest(t, defaultWirings, goFragments(t)),
+			getRemovedReadResponse(),
+			func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := getReadResponseContainer(tc.have)
+			tc.fit.Read(context.Background(), tc.have, &r)
+			if diff := cmp.Diff(tc.want, r); diff != "" {
+				t.Errorf("Read() mismatch (-want +got):\n%s", diff)
+			}
+			code, ws := memoryClients(t, tc.fit)
+			tc.check(t, code, ws)
+		})
+	}
+}
+
+func TestCompositionRootResourceUpdate(t *testing.T) {
+	rebound := []wiring{{"IssueRefund", map[string]string{"payments": "PaymentReaderHTTP"}}}
+	fit := newFit("go", nil, goSeeds...)
+	have := resource.UpdateRequest{
+		State: tfsdk.State{Raw: getObjectValue(t, rootGoID, rootName, defaultWirings, goFragments(t), false), Schema: getResourceSchema().Schema},
+		Plan:  tfsdk.Plan{Raw: getObjectValue(t, rootGoID, rootName, rebound, getFragmentsValue(t, nil), true), Schema: getResourceSchema().Schema},
+	}
+	want := resource.UpdateResponse{
+		State: tfsdk.State{Raw: getObjectValue(t, rootGoID, rootName, rebound, goFragments(t), false), Schema: getResourceSchema().Schema},
+	}
+
+	r := resource.UpdateResponse{State: tfsdk.State{Schema: getResourceSchema().Schema}}
+	fit.Update(context.Background(), have, &r)
+	if diff := cmp.Diff(want, r); diff != "" {
+		t.Errorf("Update() mismatch (-want +got):\n%s", diff)
+	}
+	code, ws := memoryClients(t, fit)
+	assertWorkflow(t, ws, true)
+	wantIR := ir.CompositionRoot{Name: rootName, UseCases: []ir.UseCaseWiring{{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderHTTP"}}}}
+	if diff := cmp.Diff(wantIR, code.CompositionRoots[defaultTarget+"/"+rootGoPath]); diff != "" {
+		t.Errorf("written composition root mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestCompositionRootResourceDelete(t *testing.T) {
+	testCases := []struct {
+		name  string
+		fit   compositionRootResource
+		want  resource.DeleteResponse
+		check check
+	}{
+		{
+			"Delete removes every symbol and commits",
+			newFit("go", nil, goSeeds...),
+			resource.DeleteResponse{},
+			func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				assertWorkflow(t, ws, true)
+				if _, ok := code.Order[defaultTarget+"/"+rootGoPath]; ok {
+					t.Errorf("expected the file to be left empty, got %v", code.Order[defaultTarget+"/"+rootGoPath])
+				}
+			},
+		},
+		{
+			"Failed verification commits nothing",
+			newFit("go", errors.New("still referenced"), goSeeds...),
+			withDeleteError(resource.DeleteResponse{}, "TDD Verification Failed", "still referenced"),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, false) },
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			have := resource.DeleteRequest{
+				State: tfsdk.State{Raw: getObjectValue(t, rootGoID, rootName, defaultWirings, goFragments(t), false), Schema: getResourceSchema().Schema},
+			}
+			r := resource.DeleteResponse{}
+			tc.fit.Delete(context.Background(), have, &r)
+			if diff := cmp.Diff(tc.want, r); diff != "" {
+				t.Errorf("Delete() mismatch (-want +got):\n%s", diff)
+			}
+			code, ws := memoryClients(t, tc.fit)
+			tc.check(t, code, ws)
+		})
+	}
+}
+
+// *** Test Helper Functions *** //
+
+// seed is a fragment already present in the memory code client, relative to defaultTarget.
+type seed struct {
+	path   string
+	symbol string
+	start  int
+	end    int
+}
+
+func newFit(language string, verifyErr error, seeds ...seed) compositionRootResource {
+	code := &cc.MemoryCodeClient{Fragments: map[string]cc.LineRange{}, Order: map[string][]string{}}
+	for _, s := range seeds {
+		p := defaultTarget + "/" + s.path
+		code.Fragments[cc.Key(p, s.symbol)] = cc.LineRange{Start: s.start, End: s.end}
+		code.Order[p] = append(code.Order[p], s.symbol)
+	}
+	return compositionRootResource{
+		targetPath:      defaultTarget,
+		language:        language,
+		codeClient:      code,
+		workspaceClient: &wc.MemoryWorkspaceClient{VerifyErr: verifyErr},
+	}
+}
+
+func memoryClients(t *testing.T, r compositionRootResource) (*cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {
+	t.Helper()
+	code, ok := r.codeClient.(*cc.MemoryCodeClient)
+	if !ok {
+		t.Fatalf("expected a memory code client, got %T", r.codeClient)
+	}
+	ws, ok := r.workspaceClient.(*wc.MemoryWorkspaceClient)
+	if !ok {
+		t.Fatalf("expected a memory workspace client, got %T", r.workspaceClient)
+	}
+	return code, ws
+}
+
+// assertWorkflow checks the staging workflow ran once, and whether it was committed.
+func assertWorkflow(t *testing.T, ws *wc.MemoryWorkspaceClient, committed bool) {
+	t.Helper()
+	if len(ws.Opened) != 1 || len(ws.Verified) != 1 || len(ws.Cleaned) != 1 || ws.Released != 1 {
+		t.Errorf("expected one open/verify/cleanup/release, got %+v", ws)
+	}
+	if committed && len(ws.Committed) != 1 {
+		t.Errorf("expected one commit, got %v", ws.Committed)
+	}
+	if !committed && len(ws.Committed) != 0 {
+		t.Errorf("expected nothing committed, got %v", ws.Committed)
+	}
+}
+
+// getUseCasesValue builds the use_cases list; nil wirings are a null list.
+func getUseCasesValue(wirings []wiring) tftypes.Value {
+	listType := tftypes.List{ElementType: getWiringType()}
+	if wirings == nil {
+		return tftypes.NewValue(listType, nil)
+	}
+	elems := make([]tftypes.Value, 0, len(wirings))
+	for _, w := range wirings {
+		bindingsType := tftypes.Map{ElementType: tftypes.String}
+		bindings := tftypes.NewValue(bindingsType, nil)
+		if w.bindings != nil {
+			values := make(map[string]tftypes.Value, len(w.bindings))
+			for dep, adapter := range w.bindings {
+				values[dep] = tftypes.NewValue(tftypes.String, adapter)
+			}
+			bindings = tftypes.NewValue(bindingsType, values)
+		}
+		elems = append(elems, tftypes.NewValue(getWiringType(), map[string]tftypes.Value{
+			"name":     tftypes.NewValue(tftypes.String, w.name),
+			"bindings": bindings,
+		}))
+	}
+	return tftypes.NewValue(listType, elems)
+}
+
+// getObjectValue builds a resource object. In a plan, an empty id is unknown.
+func getObjectValue(t *testing.T, id string, name string, wirings []wiring, fragments tftypes.Value, plan bool) tftypes.Value {
+	t.Helper()
+	idValue := tftypes.NewValue(tftypes.String, id)
+	if plan && id == "" {
+		idValue = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	}
+	return tftypes.NewValue(getAttributeTypes(), map[string]tftypes.Value{
+		"id":        idValue,
+		"name":      tftypes.NewValue(tftypes.String, name),
+		"use_cases": getUseCasesValue(wirings),
+		"fragments": fragments,
+	})
+}
+
+// getFragmentsValue builds the fragments list; nil means unknown (a plan for a computed attribute).
+func getFragmentsValue(t *testing.T, fragments []map[string]string) tftypes.Value {
+	t.Helper()
+	listType := tftypes.List{ElementType: getFragmentType()}
+	if fragments == nil {
+		return tftypes.NewValue(listType, tftypes.UnknownValue)
+	}
+	elems := make([]tftypes.Value, 0, len(fragments))
+	for _, f := range fragments {
+		start, err := strconv.ParseInt(f["start_line"], 10, 64)
+		if err != nil {
+			t.Fatalf("bad start_line %q: %v", f["start_line"], err)
+		}
+		end, err := strconv.ParseInt(f["end_line"], 10, 64)
+		if err != nil {
+			t.Fatalf("bad end_line %q: %v", f["end_line"], err)
+		}
+		elems = append(elems, tftypes.NewValue(getFragmentType(), map[string]tftypes.Value{
+			"path":       tftypes.NewValue(tftypes.String, f["path"]),
+			"symbol":     tftypes.NewValue(tftypes.String, f["symbol"]),
+			"start_line": tftypes.NewValue(tftypes.Number, start),
+			"end_line":   tftypes.NewValue(tftypes.Number, end),
+		}))
+	}
+	return tftypes.NewValue(listType, elems)
+}
+
+func getCreateRequest(t *testing.T, name string, wirings []wiring) resource.CreateRequest {
+	return resource.CreateRequest{
+		Plan: tfsdk.Plan{Raw: getObjectValue(t, defaultID, name, wirings, getFragmentsValue(t, nil), true), Schema: getResourceSchema().Schema},
+	}
+}
+func getCreateResponseContainer() resource.CreateResponse {
+	return resource.CreateResponse{State: tfsdk.State{Schema: getResourceSchema().Schema}}
+}
+func getCreateResponse(t *testing.T, id string, name string, wirings []wiring, fragments tftypes.Value) resource.CreateResponse {
+	return resource.CreateResponse{
+		State: tfsdk.State{Raw: getObjectValue(t, id, name, wirings, fragments, false), Schema: getResourceSchema().Schema},
+	}
+}
+func withCreateError(r resource.CreateResponse, summary string, detail string) resource.CreateResponse {
+	r.Diagnostics = diag.Diagnostics{diag.NewErrorDiagnostic(summary, detail)}
+	return r
+}
+
+func getReadRequest(t *testing.T, wirings []wiring, fragments tftypes.Value) resource.ReadRequest {
+	return resource.ReadRequest{
+		State: tfsdk.State{Raw: getObjectValue(t, rootGoID, rootName, wirings, fragments, false), Schema: getResourceSchema().Schema},
+	}
+}
+
+// getReadResponseContainer starts from the prior state, as the framework does.
+func getReadResponseContainer(req resource.ReadRequest) resource.ReadResponse {
+	return resource.ReadResponse{State: tfsdk.State{Raw: req.State.Raw.Copy(), Schema: req.State.Schema}}
+}
+func getReadResponse(t *testing.T, wirings []wiring, fragments tftypes.Value) resource.ReadResponse {
+	return resource.ReadResponse{
+		State: tfsdk.State{Raw: getObjectValue(t, rootGoID, rootName, wirings, fragments, false), Schema: getResourceSchema().Schema},
+	}
+}
+func getRemovedReadResponse() resource.ReadResponse {
+	return resource.ReadResponse{
+		State: tfsdk.State{Raw: tftypes.NewValue(getAttributeTypes(), nil), Schema: getResourceSchema().Schema},
+	}
+}
+
+func withDeleteError(r resource.DeleteResponse, summary string, detail string) resource.DeleteResponse {
+	r.Diagnostics = diag.Diagnostics{diag.NewErrorDiagnostic(summary, detail)}
+	return r
+}
+
+func getFragmentType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"path":       tftypes.String,
+		"symbol":     tftypes.String,
+		"start_line": tftypes.Number,
+		"end_line":   tftypes.Number,
+	}}
+}
+
+func getWiringType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"name":     tftypes.String,
+		"bindings": tftypes.Map{ElementType: tftypes.String},
+	}}
+}
+
+func getAttributeTypes() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"id":        tftypes.String,
+		"name":      tftypes.String,
+		"use_cases": tftypes.List{ElementType: getWiringType()},
+		"fragments": tftypes.List{ElementType: getFragmentType()},
+	}}
+}
+
+func getResourceSchema() *resource.SchemaResponse {
+	var testResource compositionRootResource
+	r := &resource.SchemaResponse{}
+	testResource.Schema(context.Background(), resource.SchemaRequest{}, r)
+	return r
+}

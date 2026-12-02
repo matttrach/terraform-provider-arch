@@ -7,7 +7,7 @@
 The provider does **not** call an LLM. The same HCL always produces the same code, and nothing reaches your repository until its test suite passes in an isolated sandbox.
 
 > [!WARNING]
-> This project is **early-stage and experimental** (pre-`0.1.0`). The core pipeline works end to end for entities and use cases. Several resources accept configuration but don't generate code yet. See [Project Status](#project-status) for details.
+> This project is **early-stage and experimental** (pre-`0.1.0`). The core pipeline works end to end for every resource, but the generated code is still skeletal (for example, ports have no methods yet). See [Project Status](#project-status) for details.
 
 ---
 
@@ -99,7 +99,7 @@ flowchart LR
 | **Port**             | `arch_port`             | `domain/`       | Narrow interfaces written for one consumer each (Interface Segregation).                                  |
 | **Use Case**         | `arch_use_case`         | `application/`  | Application logic. Binds a locked behavior spec to its port dependencies and generates its tests.        |
 | **Adapter**          | `arch_adapter`          | `adapters/`     | Concrete implementations of ports, such as HTTP/RPC handlers and SQL repositories.                        |
-| **Composition Root** | `arch_composition_root` | `cmd/`          | Wires adapters to ports and wraps use cases in decorators for auth, telemetry, audit, and so on.          |
+| **Composition Root** | `arch_composition_root` | `cmd/` (`app/`) | Wires adapters into use cases. *(Planned)* wraps use cases in decorators for auth, telemetry, audit, and so on. |
 
 ### Behavior specifications (BDD)
 
@@ -270,6 +270,54 @@ func TestIssueRefund(t *testing.T) {
 
 Both files are added to the real checkout only after `go test -race ./...` passes in the shadow workspace. With `language = "typescript"` the same configuration writes `application/IssueRefund.ts` and `application/IssueRefund.spec.ts`, verified with `npm test`. The acceptance tests apply this configuration to copies of [`test/fixtures/go_target`](test/fixtures/go_target) and [`test/fixtures/ts_target`](test/fixtures/ts_target).
 
+Adding an adapter and a composition root wires the use case into a runnable program ([`composition_root_basic`](examples/use-cases/composition_root_basic)):
+
+```hcl
+resource "arch_adapter" "payment_reader_sql" {
+  name   = "PaymentReaderSQL"
+  domain = arch_port.payment_reader.domain
+  port   = arch_port.payment_reader.name
+  type   = "sql"
+}
+
+resource "arch_composition_root" "refunds_api" {
+  name = "RefundsAPI"
+  use_cases = [
+    {
+      name     = arch_use_case.issue_refund.name
+      bindings = { payments = arch_adapter.payment_reader_sql.name }
+    }
+  ]
+}
+```
+
+…generates `cmd/refundsapi/main.go`. Each binding maps a use case dependency to an adapter, and the arguments are passed in dependency-name order. A wrong or missing binding fails `go test` in the shadow workspace, so nothing is written:
+
+```go
+package main
+
+import (
+	"example.com/mytarget/adapters"
+	"example.com/mytarget/application"
+)
+
+// RefundsAPI holds the wired use cases.
+type RefundsAPI struct {
+	IssueRefund *application.IssueRefund
+}
+
+// NewRefundsAPI wires concrete adapters into the use cases.
+func NewRefundsAPI() *RefundsAPI {
+	return &RefundsAPI{
+		IssueRefund: application.NewIssueRefund(&adapters.PaymentReaderSQL{}),
+	}
+}
+
+func main() { _ = NewRefundsAPI() }
+```
+
+With `language = "typescript"` it writes `app/RefundsAPI.ts`, which exports a `RefundsAPI` interface and a `createRefundsAPI()` factory returning `{ issueRefund: new IssueRefund(new PaymentReaderSQL()) }`.
+
 ---
 
 ## Quick Start
@@ -351,9 +399,9 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 | [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | `domain/<domain>/<Name>.go` empty interface (`.ts` for TypeScript); *(planned)* methods, contract tests, fakes |
 | [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
 | [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`                    | `adapters/<Name>.go` struct asserting it implements the port (`.ts` class that `implements` it for TypeScript); *(planned)* HTTP/RPC/SQL behavior |
-| [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases`, `adapters`                     | *(planned)* dependency wiring + decorators                             |
+| [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases` (`name`, `bindings`)            | `cmd/<name>/main.go` wiring adapters into use case constructors (`app/<Name>.ts` for TypeScript); *(planned)* decorators |
 
-`arch_entity`, `arch_port`, `arch_use_case` and `arch_adapter` export an `id` and a `fragments` list. Each fragment records the file, symbol and line range of a piece of generated code. `Read` uses the fragments to detect drift, and `Delete` uses them to remove exactly that code.
+Every resource exports an `id` and a `fragments` list. Each fragment records the file, symbol and line range of a piece of generated code. `Read` uses the fragments to detect drift, and `Delete` uses them to remove exactly that code.
 
 ---
 
@@ -369,7 +417,8 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ `arch_port` generates an empty port interface in its domain, which use cases reference
 - ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`. TypeScript port imports are type-only imports from `../domain/<domain>/<Port>`.
 - ✅ `arch_adapter` generates an adapter in `adapters/` that the compiler checks against its port: a Go struct with a `var _ Port = (*Adapter)(nil)` assertion, or a TypeScript class that `implements` the port
-- ✅ Generated TypeScript is type-checked before `npm test` runs. The check uses the target's `tsconfig.json` if it has one and strict defaults if not, and it reports errors only in `domain/`, `application/` and `adapters/`.
+- ✅ `arch_composition_root` generates the wiring: `cmd/<name>/main.go` builds each use case with `application.New<UseCase>(&adapters.<Adapter>{}, ...)`, and for TypeScript `app/<Name>.ts` exports a `create<Name>()` factory. Each binding maps a use case dependency to an adapter, and the compiler rejects wrong or missing bindings.
+- ✅ Generated TypeScript is type-checked before `npm test` runs. The check uses the target's `tsconfig.json` if it has one and strict defaults if not, and it reports errors only in `domain/`, `application/`, `adapters/` and `app/`.
 - ✅ Per-path concurrency locking
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
@@ -379,7 +428,7 @@ The project is being built in six milestones, following the [technical blueprint
 
 ### Known limitations
 
-- `arch_composition_root` stores configuration in state but doesn't generate code yet.
+- `arch_composition_root` doesn't generate decorators yet, and the Go `main` only builds the use cases.
 - Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet, so adapters are empty too, and `type` only affects the Go adapter's doc comment.
 - `spec_lock_id` is currently a hash of `domain:use_case` only. It doesn't yet cover the whole spec.
 - The SOLID dependency-inversion check and the CEL security-policy evaluator exist but aren't called during apply.

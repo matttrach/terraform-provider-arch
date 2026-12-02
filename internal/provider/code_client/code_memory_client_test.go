@@ -144,6 +144,41 @@ func TestConstructorSymbol(t *testing.T) {
 	}
 }
 
+func TestCompositionRootSymbols(t *testing.T) {
+	testCases := []struct {
+		language string
+		want     []string
+	}{
+		{"go", []string{"RefundsAPI", "NewRefundsAPI", "main"}},
+		{"typescript", []string{"RefundsAPI", "createRefundsAPI"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.language, func(t *testing.T) {
+			if diff := cmp.Diff(tc.want, c.CompositionRootSymbols(tc.language, "RefundsAPI")); diff != "" {
+				t.Errorf("CompositionRootSymbols(%q) mismatch (-want +got):\n%s", tc.language, diff)
+			}
+		})
+	}
+}
+
+func TestMemoryCodeClient_WriteCompositionRootRecordsItsSymbols(t *testing.T) {
+	client := &c.MemoryCodeClient{}
+	path := "cmd/refundsapi/main.go"
+	root := ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{{Name: "IssueRefund"}}}
+	for i := 0; i < 2; i++ {
+		if err := client.WriteCompositionRoot(path, "go", root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if diff := cmp.Diff([]string{"RefundsAPI", "NewRefundsAPI", "main"}, client.Order[path]); diff != "" {
+		t.Errorf("Order mismatch (-want +got):\n%s", diff)
+	}
+	root.UseCases[0].Name = "Other" // later caller mutations must not leak into the record
+	if got := client.CompositionRoots[path].UseCases[0].Name; got != "IssueRefund" {
+		t.Errorf("expected the recorded use case IssueRefund, got %q", got)
+	}
+}
+
 func TestMemoryCodeClient_WriteUseCaseRecordsTheConstructor(t *testing.T) {
 	t.Run("go", func(t *testing.T) {
 		client := &c.MemoryCodeClient{}

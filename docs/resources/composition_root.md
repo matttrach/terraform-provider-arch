@@ -3,21 +3,24 @@
 page_title: "arch_composition_root Resource - arch"
 subcategory: ""
 description: |-
-  Wires concrete adapters to ports and wraps use cases in Open/Closed decorators (auth, roles, telemetry, audit, transactions).
+  Generates the composition root that wires concrete adapters into use cases. In Go it is cmd/<name>/main.go: a <Name> struct holding the wired use cases, a New<Name> constructor that calls each use case's New<UseCase> constructor with its adapters, and main. In TypeScript it is app/<Name>.ts: a <Name> interface and a create<Name> factory. A missing or mistyped binding fails verification, because the generated code does not compile.
 ---
 
 # arch_composition_root (Resource)
 
-Wires concrete adapters to ports and wraps use cases in Open/Closed decorators (auth, roles, telemetry, audit, transactions).
+Generates the composition root that wires concrete adapters into use cases. In Go it is `cmd/<name>/main.go`: a `<Name>` struct holding the wired use cases, a `New<Name>` constructor that calls each use case's `New<UseCase>` constructor with its adapters, and `main`. In TypeScript it is `app/<Name>.ts`: a `<Name>` interface and a `create<Name>` factory. A missing or mistyped binding fails verification, because the generated code does not compile.
 
 ## Example Usage
 
 ```terraform
-# Stored in state only: dependency wiring generation is planned.
 resource "arch_composition_root" "refunds_api" {
-  name      = "RefundsAPI"
-  use_cases = ["IssueRefund"]
-  adapters  = ["PaymentReaderSQL"]
+  name = "RefundsAPI"
+  use_cases = [
+    {
+      name     = arch_use_case.issue_refund.name
+      bindings = { payments = arch_adapter.payment_reader_sql.name }
+    }
+  ]
 }
 ```
 
@@ -26,9 +29,35 @@ resource "arch_composition_root" "refunds_api" {
 
 ### Required
 
-- `name` (String) The name of the composition root.
+- `name` (String) The name of the composition root, an exported identifier such as `RefundsAPI`.
 
 ### Optional
 
-- `adapters` (List of String) The adapters to bind.
-- `use_cases` (List of String) The use cases to wire up.
+- `use_cases` (Attributes List) The use cases to wire, in the order they appear in the generated code. (see [below for nested schema](#nestedatt--use_cases))
+
+### Read-Only
+
+- `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
+- `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
+
+<a id="nestedatt--use_cases"></a>
+### Nested Schema for `use_cases`
+
+Required:
+
+- `name` (String) The name of the use case, usually `arch_use_case.<x>.name`.
+
+Optional:
+
+- `bindings` (Map of String) The adapter injected into each of the use case's dependencies, keyed by dependency name, usually `arch_adapter.<x>.name`.
+
+
+<a id="nestedatt--fragments"></a>
+### Nested Schema for `fragments`
+
+Read-Only:
+
+- `end_line` (Number) The last line of the fragment (1-based, inclusive).
+- `path` (String) The file, relative to the target root.
+- `start_line` (Number) The first line of the fragment (1-based, inclusive).
+- `symbol` (String) The top-level symbol that identifies the fragment.

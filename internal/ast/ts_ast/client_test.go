@@ -325,8 +325,61 @@ func TestGenerateAdapter(t *testing.T) {
 	})
 }
 
+func TestGenerateCompositionRoot(t *testing.T) {
+	root := ir.CompositionRoot{
+		Name: "RefundsAPI",
+		UseCases: []ir.UseCaseWiring{
+			{Name: "ListRefunds", Bindings: map[string]string{"payments": "PaymentReaderSQL"}},
+			{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL", "ledger": "LedgerWriterSQL"}},
+		},
+	}
+
+	t.Run("Wires adapters into use cases", func(t *testing.T) {
+		path := writeTS(t, "export const other = 1;\n")
+		if err := ts_ast.GenerateCompositionRoot(path, root); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		src := readFile(t, path)
+		for _, want := range []string{
+			`import { PaymentReaderSQL } from "../adapters/PaymentReaderSQL.ts";`,
+			`import { LedgerWriterSQL } from "../adapters/LedgerWriterSQL.ts";`,
+			`import { ListRefunds } from "../application/ListRefunds.ts";`,
+			`import { IssueRefund } from "../application/IssueRefund.ts";`,
+			"export interface RefundsAPI {\n    listRefunds: ListRefunds;\n    issueRefund: IssueRefund;\n}",
+			"export function createRefundsAPI(): RefundsAPI {\n    return {\n" +
+				"        listRefunds: new ListRefunds(new PaymentReaderSQL()),\n" +
+				"        issueRefund: new IssueRefund(new LedgerWriterSQL(), new PaymentReaderSQL()),\n" +
+				"    };\n}",
+		} {
+			if n := strings.Count(src, want); n != 1 {
+				t.Errorf("expected %q exactly once, got %d:\n%s", want, n, src)
+			}
+		}
+		for _, symbol := range []string{"other", "RefundsAPI", "createRefundsAPI"} {
+			if _, _, found, err := ts_ast.LocateSymbol(path, symbol); err != nil || !found {
+				t.Errorf("expected %s, got found=%v err=%v:\n%s", symbol, found, err, src)
+			}
+		}
+	})
+
+	t.Run("Removing both symbols prunes the imports", func(t *testing.T) {
+		path := writeTS(t, "")
+		if err := ts_ast.GenerateCompositionRoot(path, root); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		for _, symbol := range []string{"RefundsAPI", "createRefundsAPI"} {
+			if removed, _, err := ts_ast.RemoveSymbol(path, symbol); err != nil || !removed {
+				t.Fatalf("expected %s removed, got removed=%v err=%v", symbol, removed, err)
+			}
+		}
+		if src := readFile(t, path); strings.TrimSpace(src) != "" {
+			t.Errorf("expected an empty file:\n%s", src)
+		}
+	})
+}
+
 // archLayers are the directories generated code lives in.
-var archLayers = []string{"domain", "application", "adapters"}
+var archLayers = []string{"domain", "application", "adapters", "app"}
 
 func writeTarget(t *testing.T, root string, files map[string]string) {
 	t.Helper()
@@ -349,7 +402,8 @@ func TestTypeCheck(t *testing.T) {
 		domain := filepath.Join(root, "domain", "refunds")
 		application := filepath.Join(root, "application")
 		adapters := filepath.Join(root, "adapters")
-		for _, dir := range []string{domain, application, adapters} {
+		app := filepath.Join(root, "app")
+		for _, dir := range []string{domain, application, adapters, app} {
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				t.Fatal(err)
 			}
@@ -372,6 +426,12 @@ func TestTypeCheck(t *testing.T) {
 			func() error {
 				return ts_ast.GenerateAdapter(filepath.Join(adapters, "PaymentReaderSQL.ts"),
 					ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"})
+			},
+			func() error {
+				return ts_ast.GenerateCompositionRoot(filepath.Join(app, "RefundsAPI.ts"), ir.CompositionRoot{
+					Name:     "RefundsAPI",
+					UseCases: []ir.UseCaseWiring{{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL"}}},
+				})
 			},
 		}
 		for i, step := range steps {
@@ -421,6 +481,33 @@ func TestTypeCheck(t *testing.T) {
 		}
 		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "adapters/PaymentReaderSQL.ts") || !strings.Contains(diagnostics[0], "TS2420") {
 			t.Errorf("expected one TS2420 diagnostic for adapters/PaymentReaderSQL.ts, got:\n%s", strings.Join(diagnostics, "\n"))
+		}
+	})
+
+	t.Run("Reports a composition root missing a binding", func(t *testing.T) {
+		root := t.TempDir()
+		writeTarget(t, root, map[string]string{
+			"domain/refunds/PaymentReader.ts": "export interface PaymentReader {}\n",
+		})
+		for _, dir := range []string{"application", "app"} {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		uc := &ir.UseCase{Name: "IssueRefund", Domain: "refunds", Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader"}}}
+		if err := ts_ast.GenerateUseCase(filepath.Join(root, "application", "IssueRefund.ts"), uc); err != nil {
+			t.Fatalf("generate use case: %v", err)
+		}
+		if err := ts_ast.GenerateCompositionRoot(filepath.Join(root, "app", "RefundsAPI.ts"),
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{{Name: "IssueRefund"}}}); err != nil {
+			t.Fatalf("generate composition root: %v", err)
+		}
+		diagnostics, err := ts_ast.TypeCheck(root, archLayers)
+		if err != nil {
+			t.Fatalf("type check: %v", err)
+		}
+		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "app/RefundsAPI.ts") || !strings.Contains(diagnostics[0], "TS2554") {
+			t.Errorf("expected one TS2554 diagnostic for app/RefundsAPI.ts, got:\n%s", strings.Join(diagnostics, "\n"))
 		}
 	})
 

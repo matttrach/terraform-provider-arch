@@ -43,3 +43,46 @@ func TestValidateUseCase(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateCompositionRoot(t *testing.T) {
+	issueRefund := ir.UseCaseWiring{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL"}}
+	testCases := []struct {
+		name    string
+		root    ir.CompositionRoot
+		wantErr string
+	}{
+		{"valid", ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}}, ""},
+		{"valid without use cases", ir.CompositionRoot{Name: "RefundsAPI"}, ""},
+		{"valid without bindings", ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{{Name: "ListRefunds"}}}, ""},
+		{"unexported name", ir.CompositionRoot{Name: "refundsAPI"}, `composition root name "refundsAPI" must be an exported identifier`},
+		{"hyphenated name", ir.CompositionRoot{Name: "Refunds-API"}, `composition root name "Refunds-API" must be an exported identifier`},
+		{
+			"use case without a name",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{{Name: ""}}},
+			`composition root RefundsAPI has use case "" which is not an exported identifier`,
+		},
+		{
+			"duplicate use case",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund, issueRefund}},
+			"composition root RefundsAPI wires use case IssueRefund more than once",
+		},
+		{
+			"binding without an adapter",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{{Name: "IssueRefund", Bindings: map[string]string{"payments": ""}}}},
+			`composition root RefundsAPI binds dependency payments of IssueRefund to adapter "" which is not an exported identifier`,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validator.ValidateCompositionRoot(&tc.root)
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Errorf("unexpected error: %v", err)
+			case tc.wantErr != "" && err == nil:
+				t.Errorf("expected error %q, got nil", tc.wantErr)
+			case tc.wantErr != "" && err.Error() != tc.wantErr:
+				t.Errorf("got error %q, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
