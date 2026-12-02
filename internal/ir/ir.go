@@ -37,11 +37,16 @@ type Adapter struct {
 	Type   string // e.g., "http", "rpc", "sql"
 }
 
-// CompositionRoot wires UseCases to Adapters.
+// CompositionRoot wires adapters into use cases.
 type CompositionRoot struct {
 	Name     string
-	UseCases []string
-	Adapters []string
+	UseCases []UseCaseWiring // in configuration order
+}
+
+// UseCaseWiring names a use case and the adapter injected into each of its dependencies.
+type UseCaseWiring struct {
+	Name     string
+	Bindings map[string]string // dependency name -> adapter name
 }
 
 // Scenario represents a BDD given/when/then test case.

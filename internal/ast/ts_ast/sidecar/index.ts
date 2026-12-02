@@ -21,6 +21,8 @@ const defaultCompilerOptions: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022,
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
+  // Generated value imports carry a .ts extension so Node's type stripping can run them.
+  allowImportingTsExtensions: true,
 };
 
 // testGlobals declares the describe/it globals generated specs call, for targets without a tsconfig.json.
@@ -153,6 +155,24 @@ function ensureTypeImport(sourceFile: SourceFile, name: string, moduleSpecifier:
   } else if (!importDecl.getNamedImports().some((n) => n.getName() === name)) {
     importDecl.addNamedImport(name);
   }
+}
+
+// ensureValueImport adds `import { name } from "moduleSpecifier"`, or adds name to an existing
+// value import from that module, unless it is already imported.
+function ensureValueImport(sourceFile: SourceFile, name: string, moduleSpecifier: string) {
+  const importDecl = sourceFile.getImportDeclaration(
+    (d) => d.getModuleSpecifierValue() === moduleSpecifier && !d.isTypeOnly(),
+  );
+  if (!importDecl) {
+    sourceFile.addImportDeclaration({ namedImports: [name], moduleSpecifier });
+  } else if (!importDecl.getNamedImports().some((n) => n.getName() === name)) {
+    importDecl.addNamedImport(name);
+  }
+}
+
+// lowerFirst turns a type name into the matching property name: IssueRefund -> issueRefund.
+function lowerFirst(name: string): string {
+  return name.charAt(0).toLowerCase() + name.slice(1);
 }
 
 // formatDiagnostic renders a diagnostic like tsc: "<file>:<line>:<col> - error TS<code>: <message>".
@@ -291,6 +311,50 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
         name: Name,
         isExported: true,
         implements: [Port],
+      });
+    }
+
+    sourceFile.saveSync();
+    return { success: true };
+  },
+
+  // GenerateCompositionRoot wires adapters into use cases: an exported <Name> interface with one
+  // property per use case, and an exported create<Name>() that constructs each use case with its
+  // bound adapters. Constructor arguments are ordered by dependency name, matching the use case
+  // constructor parameters. The composition root lives in app/, beside application/ and adapters/.
+  // These are value imports, which Node's type stripping only resolves with a .ts extension.
+  GenerateCompositionRoot: (params: { filePath: string; root: any }) => {
+    const sourceFile = ensureFile(params.filePath);
+    const { Name } = params.root;
+    const useCases: { Name: string; Bindings: Record<string, string> | null }[] = params.root.UseCases || [];
+
+    const entries: string[] = [];
+    for (const uc of useCases) {
+      const bindings = uc.Bindings || {};
+      const args = Object.keys(bindings)
+        .sort()
+        .map((depName) => bindings[depName]);
+      for (const adapter of args) {
+        ensureValueImport(sourceFile, adapter, `../adapters/${adapter}.ts`);
+      }
+      ensureValueImport(sourceFile, uc.Name, `../application/${uc.Name}.ts`);
+      entries.push(`    ${lowerFirst(uc.Name)}: new ${uc.Name}(${args.map((a) => `new ${a}()`).join(", ")}),`);
+    }
+
+    if (!sourceFile.getInterface(Name)) {
+      sourceFile.addInterface({
+        name: Name,
+        isExported: true,
+        properties: useCases.map((uc) => ({ name: lowerFirst(uc.Name), type: uc.Name })),
+      });
+    }
+    const factory = `create${Name}`;
+    if (!sourceFile.getFunction(factory)) {
+      sourceFile.addFunction({
+        name: factory,
+        isExported: true,
+        returnType: Name,
+        statements: entries.length === 0 ? "return {};" : `return {\n${entries.join("\n")}\n};`,
       });
     }
 

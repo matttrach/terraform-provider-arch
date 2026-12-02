@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	c "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 )
@@ -124,6 +125,83 @@ func TestTestSymbol(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConstructorSymbol(t *testing.T) {
+	testCases := []struct {
+		language string
+		want     string
+	}{
+		{"go", "NewRefundPayment"},
+		{"typescript", ""}, // the constructor is part of the class
+	}
+	for _, tc := range testCases {
+		t.Run(tc.language, func(t *testing.T) {
+			if got := c.ConstructorSymbol(tc.language, "RefundPayment"); got != tc.want {
+				t.Errorf("ConstructorSymbol(%q) = %q; want %q", tc.language, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCompositionRootSymbols(t *testing.T) {
+	testCases := []struct {
+		language string
+		want     []string
+	}{
+		{"go", []string{"RefundsAPI", "NewRefundsAPI", "main"}},
+		{"typescript", []string{"RefundsAPI", "createRefundsAPI"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.language, func(t *testing.T) {
+			if diff := cmp.Diff(tc.want, c.CompositionRootSymbols(tc.language, "RefundsAPI")); diff != "" {
+				t.Errorf("CompositionRootSymbols(%q) mismatch (-want +got):\n%s", tc.language, diff)
+			}
+		})
+	}
+}
+
+func TestMemoryCodeClient_WriteCompositionRootRecordsItsSymbols(t *testing.T) {
+	client := &c.MemoryCodeClient{}
+	path := "cmd/refundsapi/main.go"
+	root := ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{{Name: "IssueRefund"}}}
+	for i := 0; i < 2; i++ {
+		if err := client.WriteCompositionRoot(path, "go", root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if diff := cmp.Diff([]string{"RefundsAPI", "NewRefundsAPI", "main"}, client.Order[path]); diff != "" {
+		t.Errorf("Order mismatch (-want +got):\n%s", diff)
+	}
+	root.UseCases[0].Name = "Other" // later caller mutations must not leak into the record
+	if got := client.CompositionRoots[path].UseCases[0].Name; got != "IssueRefund" {
+		t.Errorf("expected the recorded use case IssueRefund, got %q", got)
+	}
+}
+
+func TestMemoryCodeClient_WriteUseCaseRecordsTheConstructor(t *testing.T) {
+	t.Run("go", func(t *testing.T) {
+		client := &c.MemoryCodeClient{}
+		path := "application/RefundPayment.go"
+		for i := 0; i < 2; i++ {
+			if err := client.WriteUseCase(path, "go", &ir.UseCase{Name: "RefundPayment"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if diff := cmp.Diff([]string{"RefundPayment", "NewRefundPayment"}, client.Order[path]); diff != "" {
+			t.Errorf("Order mismatch (-want +got):\n%s", diff)
+		}
+	})
+	t.Run("typescript", func(t *testing.T) {
+		client := &c.MemoryCodeClient{}
+		path := "application/RefundPayment.ts"
+		if err := client.WriteUseCase(path, "typescript", &ir.UseCase{Name: "RefundPayment"}); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"RefundPayment"}, client.Order[path]); diff != "" {
+			t.Errorf("Order mismatch (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestMemoryCodeClient_WriteUseCaseTestUsesTheTestSymbol(t *testing.T) {

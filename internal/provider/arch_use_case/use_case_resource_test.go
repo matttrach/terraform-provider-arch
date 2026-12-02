@@ -26,6 +26,7 @@ const (
 	ucGoPath      = "application/RefundPayment.go"
 	ucGoTestPath  = "application/RefundPayment_test.go"
 	ucGoID        = "application/RefundPayment.go#RefundPayment"
+	ucGoCtor      = "NewRefundPayment"
 	ucTestSymbol  = "TestRefundPayment"
 )
 
@@ -111,11 +112,12 @@ func TestUseCaseResourceCreate(t *testing.T) {
 			check check
 		}{
 			{
-				"Go use case with scenarios writes the use case and its test",
+				"Go use case with scenarios writes the use case, its constructor and its test",
 				newFit("go", nil),
 				getCreateRequest(t, plan, happyPath, paymentDeps),
 				getCreateResponse(t, state, happyPath, paymentDeps, getFragmentsValue(t, []map[string]string{
 					{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+					{"path": ucGoPath, "symbol": ucGoCtor, "start_line": "14", "end_line": "23"},
 					{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
 				})),
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -132,6 +134,7 @@ func TestUseCaseResourceCreate(t *testing.T) {
 				getCreateRequest(t, plan, nil, nil),
 				getCreateResponse(t, state, nil, nil, getFragmentsValue(t, []map[string]string{
 					{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+					{"path": ucGoPath, "symbol": ucGoCtor, "start_line": "14", "end_line": "23"},
 				})),
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					assertWorkflow(t, ws, true)
@@ -209,6 +212,7 @@ func TestUseCaseResourceRead(t *testing.T) {
 		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain}
 		fragments := getFragmentsValue(t, []map[string]string{
 			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+			{"path": ucGoPath, "symbol": ucGoCtor, "start_line": "14", "end_line": "23"},
 			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
 		})
 		testCases := []struct {
@@ -220,10 +224,11 @@ func TestUseCaseResourceRead(t *testing.T) {
 		}{
 			{
 				"Moved fragments refresh their line numbers",
-				newFit("go", nil, seed{ucGoPath, ucName, 5, 14}, seed{ucGoTestPath, ucTestSymbol, 7, 16}),
-				getReadRequest(t, state, happyPath, nil, fragments),
-				getReadResponse(t, state, happyPath, nil, getFragmentsValue(t, []map[string]string{
+				newFit("go", nil, seed{ucGoPath, ucName, 5, 14}, seed{ucGoPath, ucGoCtor, 16, 25}, seed{ucGoTestPath, ucTestSymbol, 7, 16}),
+				getReadRequest(t, state, happyPath, paymentDeps, fragments),
+				getReadResponse(t, state, happyPath, paymentDeps, getFragmentsValue(t, []map[string]string{
 					{"path": ucGoPath, "symbol": ucName, "start_line": "5", "end_line": "14"},
+					{"path": ucGoPath, "symbol": ucGoCtor, "start_line": "16", "end_line": "25"},
 					{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "7", "end_line": "16"},
 				})),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -234,14 +239,21 @@ func TestUseCaseResourceRead(t *testing.T) {
 			},
 			{
 				"Missing test fragment removes the resource from state",
-				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}),
+				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}, seed{ucGoPath, ucGoCtor, 14, 23}),
+				getReadRequest(t, state, happyPath, nil, fragments),
+				getRemovedReadResponse(),
+				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
+			},
+			{
+				"Missing constructor fragment removes the resource from state",
+				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
 				getReadRequest(t, state, happyPath, nil, fragments),
 				getRemovedReadResponse(),
 				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
 			},
 			{
 				"Missing primary fragment removes the resource from state",
-				newFit("go", nil, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				newFit("go", nil, seed{ucGoPath, ucGoCtor, 14, 23}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
 				getReadRequest(t, state, happyPath, nil, fragments),
 				getRemovedReadResponse(),
 				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
@@ -266,8 +278,10 @@ func TestUseCaseResourceUpdate(t *testing.T) {
 		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain}
 		bothFragments := getFragmentsValue(t, []map[string]string{
 			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+			{"path": ucGoPath, "symbol": ucGoCtor, "start_line": "14", "end_line": "23"},
 			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
 		})
+		seeds := []seed{{ucGoPath, ucName, 3, 12}, {ucGoPath, ucGoCtor, 14, 23}, {ucGoTestPath, ucTestSymbol, 3, 12}}
 		testCases := []struct {
 			name  string
 			fit   useCaseResource
@@ -277,7 +291,7 @@ func TestUseCaseResourceUpdate(t *testing.T) {
 		}{
 			{
 				"Changed scenarios rewrite the test",
-				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				newFit("go", nil, seeds...),
 				getUpdateRequest(t,
 					updateSide{state, nil, nil, bothFragments},
 					updateSide{state, happyPath, nil, getFragmentsValue(t, nil)}),
@@ -286,12 +300,13 @@ func TestUseCaseResourceUpdate(t *testing.T) {
 			},
 			{
 				"Removing all scenarios removes the test",
-				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				newFit("go", nil, seeds...),
 				getUpdateRequest(t,
 					updateSide{state, happyPath, nil, bothFragments},
 					updateSide{state, nil, nil, getFragmentsValue(t, nil)}),
 				getUpdateResponse(t, state, nil, nil, getFragmentsValue(t, []map[string]string{
 					{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+					{"path": ucGoPath, "symbol": ucGoCtor, "start_line": "14", "end_line": "23"},
 				})),
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					assertWorkflow(t, ws, true)
@@ -320,8 +335,10 @@ func TestUseCaseResourceDelete(t *testing.T) {
 		state := map[string]string{"id": ucGoID, "name": ucName, "spec_lock_id": "abc123", "domain": ucDomain}
 		fragments := getFragmentsValue(t, []map[string]string{
 			{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+			{"path": ucGoPath, "symbol": ucGoCtor, "start_line": "14", "end_line": "23"},
 			{"path": ucGoTestPath, "symbol": ucTestSymbol, "start_line": "3", "end_line": "12"},
 		})
+		seeds := []seed{{ucGoPath, ucName, 3, 12}, {ucGoPath, ucGoCtor, 14, 23}, {ucGoTestPath, ucTestSymbol, 3, 12}}
 		testCases := []struct {
 			name  string
 			fit   useCaseResource
@@ -331,7 +348,7 @@ func TestUseCaseResourceDelete(t *testing.T) {
 		}{
 			{
 				"Delete removes every fragment and commits",
-				newFit("go", nil, seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				newFit("go", nil, seeds...),
 				getDeleteRequest(t, state, happyPath, paymentDeps, fragments),
 				getDeleteResponse(),
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -343,7 +360,7 @@ func TestUseCaseResourceDelete(t *testing.T) {
 			},
 			{
 				"Failed verification commits nothing",
-				newFit("go", errors.New("still referenced"), seed{ucGoPath, ucName, 3, 12}, seed{ucGoTestPath, ucTestSymbol, 3, 12}),
+				newFit("go", errors.New("still referenced"), seeds...),
 				getDeleteRequest(t, state, happyPath, nil, fragments),
 				withDeleteError(getDeleteResponse(), "TDD Verification Failed", "still referenced"),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, false) },

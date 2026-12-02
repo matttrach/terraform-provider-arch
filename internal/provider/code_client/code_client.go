@@ -24,17 +24,40 @@ func TestSymbol(language string, useCase string) string {
 	return "Test" + useCase
 }
 
+// ConstructorSymbol names the use case's constructor when it is a separate symbol:
+// `New<Name>` in Go. It is "" in TypeScript, where the constructor is part of the class.
+func ConstructorSymbol(language string, useCase string) string {
+	if language == "typescript" {
+		return ""
+	}
+	return "New" + useCase
+}
+
+// CompositionRootSymbols names every symbol a composition root owns: the `<Name>` struct, its
+// `New<Name>` constructor and `main` in Go; the `<Name>` interface and its `create<Name>`
+// factory in TypeScript.
+func CompositionRootSymbols(language string, name string) []string {
+	if language == "typescript" {
+		return []string{name, "create" + name}
+	}
+	return []string{name, "New" + name, "main"}
+}
+
 type CodeClient interface {
 	// WriteEntity upserts the entity's declarations in the file at path, creating it if needed.
 	WriteEntity(path string, language string, entity ir.Entity) error
 	// WritePort upserts the port's interface in the file at path, creating it if needed.
 	WritePort(path string, language string, port ir.Port) error
-	// WriteUseCase upserts the use case's declarations in the file at path, creating it if needed.
+	// WriteUseCase upserts the use case's declarations (and its ConstructorSymbol, if any)
+	// in the file at path, creating it if needed.
 	WriteUseCase(path string, language string, uc *ir.UseCase) error
 	// WriteUseCaseTest upserts the use case's scenario tests in the file at path, creating it if needed.
 	WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error
 	// WriteAdapter upserts the adapter's declarations in the file at path, creating it if needed.
 	WriteAdapter(path string, language string, adapter ir.Adapter) error
+	// WriteCompositionRoot upserts every one of the root's CompositionRootSymbols in the file
+	// at path, creating it if needed.
+	WriteCompositionRoot(path string, language string, root ir.CompositionRoot) error
 	// Locate returns the 1-based, inclusive line span of symbol in the file at path,
 	// or ErrSymbolNotFound when the file or symbol is missing.
 	Locate(path string, symbol string) (start int, end int, err error)

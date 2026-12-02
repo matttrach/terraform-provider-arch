@@ -67,7 +67,8 @@ func (r *useCaseResource) Metadata(ctx context.Context, req resource.MetadataReq
 
 func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests.",
+		MarkdownDescription: "Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. " +
+			"In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
@@ -340,10 +341,14 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 }
 
 // refs are the fragments the use case owns; the first is the primary one named by `id`.
-// The test function is owned only when the use case has scenarios.
+// A Go use case also owns its New<Name> constructor. The test function is owned only
+// when the use case has scenarios.
 func (r *useCaseResource) refs(name string, withTest bool) []fragment.Ref {
 	ucFile, testFile := r.useCasePaths(name)
 	refs := []fragment.Ref{{Path: ucFile, Symbol: name}}
+	if ctor := code_client.ConstructorSymbol(r.language, name); ctor != "" {
+		refs = append(refs, fragment.Ref{Path: ucFile, Symbol: ctor})
+	}
 	if withTest {
 		refs = append(refs, fragment.Ref{Path: testFile, Symbol: r.testSymbol(name)})
 	}

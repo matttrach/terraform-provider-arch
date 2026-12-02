@@ -33,3 +33,32 @@ func ValidateUseCase(uc *ir.UseCase) error {
 	}
 	return nil
 }
+
+// ValidateCompositionRoot ensures every name the composition root generates or references
+// is an exported identifier, and that each use case is wired once (it becomes one field).
+func ValidateCompositionRoot(root *ir.CompositionRoot) error {
+	if !isExportedIdentifier(root.Name) {
+		return fmt.Errorf("composition root name %q must be an exported identifier", root.Name)
+	}
+	seen := make(map[string]bool)
+	for _, uc := range root.UseCases {
+		if !isExportedIdentifier(uc.Name) {
+			return fmt.Errorf("composition root %s has use case %q which is not an exported identifier", root.Name, uc.Name)
+		}
+		if seen[uc.Name] {
+			return fmt.Errorf("composition root %s wires use case %s more than once", root.Name, uc.Name)
+		}
+		seen[uc.Name] = true
+		for dep, adapter := range uc.Bindings {
+			if !isExportedIdentifier(adapter) {
+				return fmt.Errorf("composition root %s binds dependency %s of %s to adapter %q which is not an exported identifier",
+					root.Name, dep, uc.Name, adapter)
+			}
+		}
+	}
+	return nil
+}
+
+func isExportedIdentifier(name string) bool {
+	return token.IsIdentifier(name) && token.IsExported(name)
+}

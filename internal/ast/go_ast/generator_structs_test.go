@@ -100,6 +100,60 @@ func TestEditor_GenerateUseCase(t *testing.T) {
 		if !strings.Contains(got, "type IssueRefund struct{}") {
 			t.Errorf("expected empty struct IssueRefund, got:\n%s", got)
 		}
+		wantCtor := "func NewIssueRefund() *IssueRefund { return &IssueRefund{} }"
+		if !strings.Contains(got, wantCtor) {
+			t.Errorf("expected constructor %q, got:\n%s", wantCtor, got)
+		}
+	})
+
+	t.Run("adds a constructor taking the dependencies in field order", func(t *testing.T) {
+		uc := &ir.UseCase{
+			Name:   "IssueRefund",
+			Domain: "refunds",
+			Dependencies: map[string]ir.Dependency{
+				"payments": {Port: "PaymentReader"},
+				"ledger":   {Port: "LedgerWriter"},
+			},
+		}
+		want := "// NewIssueRefund builds IssueRefund from its dependencies. " +
+			"func NewIssueRefund(ledger refunds.LedgerWriter, payments refunds.PaymentReader) *IssueRefund " +
+			"{ return &IssueRefund{ ledger: ledger, payments: payments, } }"
+		for i := 0; i < 10; i++ {
+			if got := generateUseCase(t, uc, "example.com/m"); !strings.Contains(got, want) {
+				t.Fatalf("expected constructor %q, got:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("the constructor is a separate symbol", func(t *testing.T) {
+		editor, err := go_ast.ParseSource([]byte("package application\n"))
+		if err != nil {
+			t.Fatalf("failed to parse: %v", err)
+		}
+		editor.GenerateUseCase(&ir.UseCase{
+			Name:         "IssueRefund",
+			Domain:       "refunds",
+			Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader"}},
+		}, "example.com/m")
+		out, err := editor.Bytes()
+		if err != nil {
+			t.Fatalf("failed to restore: %v", err)
+		}
+
+		lines := strings.Split(string(out), "\n")
+		span := func(symbol string) string {
+			start, end, found, err := go_ast.LocateSymbol(out, symbol)
+			if err != nil || !found {
+				t.Fatalf("expected %s to be locatable, got found=%v err=%v", symbol, found, err)
+			}
+			return strings.Join(lines[start-1:end], "\n")
+		}
+		if s := span("IssueRefund"); strings.Contains(s, "func NewIssueRefund") {
+			t.Errorf("expected the struct span to exclude the constructor, got:\n%s", s)
+		}
+		if s := span("NewIssueRefund"); !strings.HasPrefix(s, "// NewIssueRefund") || strings.Contains(s, "type IssueRefund") {
+			t.Errorf("expected the constructor span to hold only the constructor and its doc, got:\n%s", s)
+		}
 	})
 }
 
@@ -133,4 +187,102 @@ func TestEditor_GenerateAdapter(t *testing.T) {
 	if span := strings.Join(lines[start-1:end], "\n"); !strings.Contains(span, "(*PaymentReaderSQL)(nil)") {
 		t.Errorf("expected the located span to include the assertion, got:\n%s", span)
 	}
+}
+
+func generateCompositionRoot(t *testing.T, root ir.CompositionRoot) []byte {
+	t.Helper()
+	editor, err := go_ast.ParseSource([]byte("package main\n"))
+	if err != nil {
+		t.Fatalf("failed to parse: %v", err)
+	}
+	editor.GenerateCompositionRoot(root, "github.com/acme/shop")
+	out, err := editor.Bytes()
+	if err != nil {
+		t.Fatalf("failed to restore: %v", err)
+	}
+	return out
+}
+
+func TestEditor_GenerateCompositionRoot(t *testing.T) {
+	t.Run("wires adapters into use case constructors", func(t *testing.T) {
+		root := ir.CompositionRoot{
+			Name: "RefundsAPI",
+			UseCases: []ir.UseCaseWiring{
+				{Name: "ListRefunds"},
+				{Name: "IssueRefund", Bindings: map[string]string{
+					"payments": "PaymentReaderSQL",
+					"ledger":   "LedgerWriterSQL",
+				}},
+			},
+		}
+		// Map iteration order is randomized; repeat to catch non-determinism.
+		for i := 0; i < 10; i++ {
+			got := normalize(generateCompositionRoot(t, root))
+			for _, want := range []string{
+				`"github.com/acme/shop/adapters"`,
+				`"github.com/acme/shop/application"`,
+				"// RefundsAPI holds the wired use cases. " +
+					"type RefundsAPI struct { ListRefunds *application.ListRefunds IssueRefund *application.IssueRefund }",
+				"// NewRefundsAPI wires concrete adapters into the use cases. " +
+					"func NewRefundsAPI() *RefundsAPI { return &RefundsAPI{ " +
+					"ListRefunds: application.NewListRefunds(), " +
+					"IssueRefund: application.NewIssueRefund(&adapters.LedgerWriterSQL{}, &adapters.PaymentReaderSQL{}), } }",
+				"func main() { _ = NewRefundsAPI() }",
+			} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("expected %q, got:\n%s", want, got)
+				}
+			}
+		}
+	})
+
+	t.Run("imports only the packages it uses", func(t *testing.T) {
+		got := normalize(generateCompositionRoot(t, ir.CompositionRoot{
+			Name:     "RefundsAPI",
+			UseCases: []ir.UseCaseWiring{{Name: "ListRefunds"}},
+		}))
+		if strings.Contains(got, "/adapters") {
+			t.Errorf("expected no adapters import without bindings, got:\n%s", got)
+		}
+		if !strings.Contains(got, `"github.com/acme/shop/application"`) {
+			t.Errorf("expected the application import, got:\n%s", got)
+		}
+
+		got = normalize(generateCompositionRoot(t, ir.CompositionRoot{Name: "RefundsAPI"}))
+		if strings.Contains(got, "import") {
+			t.Errorf("expected no imports without use cases, got:\n%s", got)
+		}
+		for _, want := range []string{
+			"type RefundsAPI struct{}",
+			"func NewRefundsAPI() *RefundsAPI { return &RefundsAPI{} }",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("expected %q, got:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("each declaration is a separate symbol", func(t *testing.T) {
+		out := generateCompositionRoot(t, ir.CompositionRoot{
+			Name:     "RefundsAPI",
+			UseCases: []ir.UseCaseWiring{{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL"}}},
+		})
+		lines := strings.Split(string(out), "\n")
+		span := func(symbol string) string {
+			start, end, found, err := go_ast.LocateSymbol(out, symbol)
+			if err != nil || !found {
+				t.Fatalf("expected %s to be locatable, got found=%v err=%v", symbol, found, err)
+			}
+			return strings.Join(lines[start-1:end], "\n")
+		}
+		if s := span("RefundsAPI"); !strings.Contains(s, "type RefundsAPI struct") || strings.Contains(s, "func ") {
+			t.Errorf("expected the struct span to hold only the struct, got:\n%s", s)
+		}
+		if s := span("NewRefundsAPI"); !strings.HasPrefix(s, "// NewRefundsAPI") || strings.Contains(s, "func main") {
+			t.Errorf("expected the constructor span to hold only the constructor and its doc, got:\n%s", s)
+		}
+		if s := span("main"); !strings.HasPrefix(s, "func main()") {
+			t.Errorf("expected the main span to hold only main, got:\n%s", s)
+		}
+	})
 }

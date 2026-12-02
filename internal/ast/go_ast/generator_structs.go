@@ -57,10 +57,12 @@ func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) {
 	e.File.Decls = append(e.File.Decls, assertion)
 }
 
-// GenerateUseCase synthesizes a use case struct holding port dependencies.
+// GenerateUseCase synthesizes a use case struct holding port dependencies, and its
+// New<Name> constructor (a separate symbol) so code outside the application package
+// can inject the unexported dependency fields.
 // Ports are referenced from the <modulePath>/domain/<uc.Domain> package, which
-// is imported only when the use case has dependencies. Fields are ordered by
-// dependency name so regeneration is deterministic.
+// is imported only when the use case has dependencies. Fields and constructor
+// parameters are ordered by dependency name so regeneration is deterministic.
 func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
 	depNames := make([]string, 0, len(uc.Dependencies))
 	for depName := range uc.Dependencies {
@@ -72,14 +74,137 @@ func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
 		e.EnsureImport(modulePath+"/domain/"+uc.Domain, uc.Domain)
 	}
 
+	portType := func(depName string) dst.Expr {
+		return &dst.SelectorExpr{X: &dst.Ident{Name: uc.Domain}, Sel: &dst.Ident{Name: uc.Dependencies[depName].Port}}
+	}
+
 	var fields []*dst.Field
 	for _, depName := range depNames {
 		fields = append(fields, &dst.Field{
 			Names: []*dst.Ident{{Name: depName}},
-			Type:  &dst.SelectorExpr{X: &dst.Ident{Name: uc.Domain}, Sel: &dst.Ident{Name: uc.Dependencies[depName].Port}},
+			Type:  portType(depName),
 		})
 	}
 	e.AddStruct(uc.Name, fields)
+
+	var params []*dst.Field
+	var elts []dst.Expr
+	for i, depName := range depNames {
+		params = append(params, &dst.Field{
+			Names: []*dst.Ident{{Name: depName}},
+			Type:  portType(depName),
+		})
+		kv := &dst.KeyValueExpr{Key: &dst.Ident{Name: depName}, Value: &dst.Ident{Name: depName}}
+		// One field per line, with a trailing comma after the last one.
+		kv.Decs.Before = dst.NewLine
+		if i == len(depNames)-1 {
+			kv.Decs.After = dst.NewLine
+		}
+		elts = append(elts, kv)
+	}
+
+	ctor := &dst.FuncDecl{
+		Name: &dst.Ident{Name: "New" + uc.Name},
+		Type: &dst.FuncType{
+			Params:  &dst.FieldList{List: params},
+			Results: &dst.FieldList{List: []*dst.Field{{Type: &dst.StarExpr{X: &dst.Ident{Name: uc.Name}}}}},
+		},
+		Body: &dst.BlockStmt{List: []dst.Stmt{
+			&dst.ReturnStmt{Results: []dst.Expr{
+				&dst.UnaryExpr{Op: token.AND, X: &dst.CompositeLit{Type: &dst.Ident{Name: uc.Name}, Elts: elts}},
+			}},
+		}},
+	}
+	ctor.Decs.Before = dst.EmptyLine
+	ctor.Decs.Start.Append("// New" + uc.Name + " builds " + uc.Name + " from its dependencies.")
+	e.File.Decls = append(e.File.Decls, ctor)
+}
+
+// GenerateCompositionRoot synthesizes the main package that wires concrete adapters into
+// use cases: a <Name> struct holding the wired use cases, a New<Name> constructor that
+// calls each use case's New<UseCase> constructor with its bound adapters, and a main
+// function. Each is a separate symbol. Use cases keep their configuration order;
+// constructor arguments are ordered by dependency name to match the New<UseCase>
+// parameters. The <modulePath>/application and <modulePath>/adapters packages are
+// imported only when used.
+func (e *Editor) GenerateCompositionRoot(root ir.CompositionRoot, modulePath string) {
+	hasBindings := false
+	for _, uc := range root.UseCases {
+		if len(uc.Bindings) > 0 {
+			hasBindings = true
+		}
+	}
+	if hasBindings {
+		e.EnsureImport(modulePath+"/adapters", "")
+	}
+	if len(root.UseCases) > 0 {
+		e.EnsureImport(modulePath+"/application", "")
+	}
+
+	var fields []*dst.Field
+	var elts []dst.Expr
+	for i, uc := range root.UseCases {
+		fields = append(fields, &dst.Field{
+			Names: []*dst.Ident{{Name: uc.Name}},
+			Type:  &dst.StarExpr{X: &dst.SelectorExpr{X: &dst.Ident{Name: "application"}, Sel: &dst.Ident{Name: uc.Name}}},
+		})
+
+		depNames := make([]string, 0, len(uc.Bindings))
+		for depName := range uc.Bindings {
+			depNames = append(depNames, depName)
+		}
+		sort.Strings(depNames)
+		var args []dst.Expr
+		for _, depName := range depNames {
+			args = append(args, &dst.UnaryExpr{
+				Op: token.AND,
+				X: &dst.CompositeLit{
+					Type: &dst.SelectorExpr{X: &dst.Ident{Name: "adapters"}, Sel: &dst.Ident{Name: uc.Bindings[depName]}},
+				},
+			})
+		}
+
+		kv := &dst.KeyValueExpr{
+			Key: &dst.Ident{Name: uc.Name},
+			Value: &dst.CallExpr{
+				Fun:  &dst.SelectorExpr{X: &dst.Ident{Name: "application"}, Sel: &dst.Ident{Name: "New" + uc.Name}},
+				Args: args,
+			},
+		}
+		// One field per line, with a trailing comma after the last one.
+		kv.Decs.Before = dst.NewLine
+		if i == len(root.UseCases)-1 {
+			kv.Decs.After = dst.NewLine
+		}
+		elts = append(elts, kv)
+	}
+
+	structDecl := e.AddStruct(root.Name, fields)
+	structDecl.Decs.Start.Append("// " + root.Name + " holds the wired use cases.")
+
+	ctor := &dst.FuncDecl{
+		Name: &dst.Ident{Name: "New" + root.Name},
+		Type: &dst.FuncType{
+			Params:  &dst.FieldList{},
+			Results: &dst.FieldList{List: []*dst.Field{{Type: &dst.StarExpr{X: &dst.Ident{Name: root.Name}}}}},
+		},
+		Body: &dst.BlockStmt{List: []dst.Stmt{
+			&dst.ReturnStmt{Results: []dst.Expr{
+				&dst.UnaryExpr{Op: token.AND, X: &dst.CompositeLit{Type: &dst.Ident{Name: root.Name}, Elts: elts}},
+			}},
+		}},
+	}
+	ctor.Decs.Before = dst.EmptyLine
+	ctor.Decs.Start.Append("// New" + root.Name + " wires concrete adapters into the use cases.")
+	e.File.Decls = append(e.File.Decls, ctor)
+
+	e.AddFunction("main", nil, &dst.FieldList{}, nil, &dst.BlockStmt{List: []dst.Stmt{
+		&dst.AssignStmt{
+			Lhs: []dst.Expr{&dst.Ident{Name: "_"}},
+			Tok: token.ASSIGN,
+			Rhs: []dst.Expr{&dst.CallExpr{Fun: &dst.Ident{Name: "New" + root.Name}}},
+		},
+	}})
 }
 
 func toCamelCase(s string) string {

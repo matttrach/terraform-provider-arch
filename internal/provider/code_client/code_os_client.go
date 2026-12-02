@@ -23,7 +23,7 @@ func (c *OsCodeClient) WriteEntity(path string, language string, entity ir.Entit
 		return err
 	}
 	if language == "typescript" {
-		if err := upsertTS(path, entity.Name, func() error { return ts_ast.GenerateEntity(path, entity) }); err != nil {
+		if err := upsertTS(path, []string{entity.Name}, func() error { return ts_ast.GenerateEntity(path, entity) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
@@ -39,7 +39,7 @@ func (c *OsCodeClient) WritePort(path string, language string, port ir.Port) err
 		return err
 	}
 	if language == "typescript" {
-		if err := upsertTS(path, port.Name, func() error { return ts_ast.GeneratePort(path, port) }); err != nil {
+		if err := upsertTS(path, []string{port.Name}, func() error { return ts_ast.GeneratePort(path, port) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
@@ -55,7 +55,7 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 		if err := ensureDir(path); err != nil {
 			return err
 		}
-		if err := upsertTS(path, uc.Name, func() error { return ts_ast.GenerateUseCase(path, uc) }); err != nil {
+		if err := upsertTS(path, []string{uc.Name}, func() error { return ts_ast.GenerateUseCase(path, uc) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
@@ -70,6 +70,7 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 	}
 	return editGoFile(path, "application", func(e *go_ast.Editor) {
 		e.RemoveSymbol(uc.Name)
+		e.RemoveSymbol(ConstructorSymbol(language, uc.Name))
 		e.GenerateUseCase(uc, modulePath)
 	})
 }
@@ -81,7 +82,7 @@ func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.Use
 	}
 	symbol := TestSymbol(language, uc.Name)
 	if language == "typescript" {
-		if err := upsertTS(path, symbol, func() error { return ts_ast.GenerateUseCaseTest(path, uc, scenarios) }); err != nil {
+		if err := upsertTS(path, []string{symbol}, func() error { return ts_ast.GenerateUseCaseTest(path, uc, scenarios) }); err != nil {
 			return fmt.Errorf("TS AST test error: %w", err)
 		}
 		return nil
@@ -97,7 +98,7 @@ func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Ada
 		if err := ensureDir(path); err != nil {
 			return err
 		}
-		if err := upsertTS(path, adapter.Name, func() error { return ts_ast.GenerateAdapter(path, adapter) }); err != nil {
+		if err := upsertTS(path, []string{adapter.Name}, func() error { return ts_ast.GenerateAdapter(path, adapter) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
@@ -116,11 +117,40 @@ func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Ada
 	})
 }
 
-// upsertTS removes symbol before generating it, because the TS generators only add what is
-// missing and would otherwise keep stale members (for example, a scenario that was removed).
-func upsertTS(path string, symbol string, generate func() error) error {
-	if _, _, err := ts_ast.RemoveSymbol(path, symbol); err != nil {
+func (c *OsCodeClient) WriteCompositionRoot(path string, language string, root ir.CompositionRoot) error {
+	symbols := CompositionRootSymbols(language, root.Name)
+	if language == "typescript" {
+		if err := ensureDir(path); err != nil {
+			return err
+		}
+		if err := upsertTS(path, symbols, func() error { return ts_ast.GenerateCompositionRoot(path, root) }); err != nil {
+			return fmt.Errorf("TS AST error: %w", err)
+		}
+		return nil
+	}
+	// Use cases and adapters live in the target's own module, so import paths come from its go.mod.
+	modulePath, err := go_ast.ModulePath(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("resolving the target Go module: %w", err)
+	}
+	if err := ensureDir(path); err != nil {
 		return err
+	}
+	return editGoFile(path, "main", func(e *go_ast.Editor) {
+		for _, symbol := range symbols {
+			e.RemoveSymbol(symbol)
+		}
+		e.GenerateCompositionRoot(root, modulePath)
+	})
+}
+
+// upsertTS removes the symbols before generating them, because the TS generators only add what
+// is missing and would otherwise keep stale members (for example, a scenario that was removed).
+func upsertTS(path string, symbols []string, generate func() error) error {
+	for _, symbol := range symbols {
+		if _, _, err := ts_ast.RemoveSymbol(path, symbol); err != nil {
+			return err
+		}
 	}
 	return generate()
 }
