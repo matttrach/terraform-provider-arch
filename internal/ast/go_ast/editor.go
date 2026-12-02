@@ -124,11 +124,15 @@ func (e *Editor) EnsureImport(importPath string, alias string) bool {
 	return true
 }
 
-// AddStruct adds a new struct definition to the file.
-func (e *Editor) AddStruct(name string, fields []*dst.Field) {
+// AddStruct adds a new struct definition to the file and returns its declaration.
+func (e *Editor) AddStruct(name string, fields []*dst.Field) *dst.GenDecl {
+	// As in AddInterface, brace positions keep an empty struct on one line: struct{}.
+	empty := len(fields) == 0
 	structType := &dst.StructType{
 		Fields: &dst.FieldList{
-			List: fields,
+			Opening: empty,
+			List:    fields,
+			Closing: empty,
 		},
 	}
 
@@ -148,6 +152,7 @@ func (e *Editor) AddStruct(name string, fields []*dst.Field) {
 	genDecl.Decs.Before = dst.EmptyLine
 
 	e.File.Decls = append(e.File.Decls, genDecl)
+	return genDecl
 }
 
 // SaveToFile restores the AST back into formatted Go source code and writes it to the specified path.

@@ -92,6 +92,30 @@ func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.Use
 	})
 }
 
+func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Adapter) error {
+	if language == "typescript" {
+		if err := ensureDir(path); err != nil {
+			return err
+		}
+		if err := upsertTS(path, adapter.Name, func() error { return ts_ast.GenerateAdapter(path, adapter) }); err != nil {
+			return fmt.Errorf("TS AST error: %w", err)
+		}
+		return nil
+	}
+	// The port lives in the target's own module, so the import path comes from its go.mod.
+	modulePath, err := go_ast.ModulePath(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("resolving the target Go module: %w", err)
+	}
+	if err := ensureDir(path); err != nil {
+		return err
+	}
+	return editGoFile(path, "adapters", func(e *go_ast.Editor) {
+		e.RemoveSymbol(adapter.Name)
+		e.GenerateAdapter(adapter, modulePath)
+	})
+}
+
 // upsertTS removes symbol before generating it, because the TS generators only add what is
 // missing and would otherwise keep stale members (for example, a scenario that was removed).
 func upsertTS(path string, symbol string, generate func() error) error {

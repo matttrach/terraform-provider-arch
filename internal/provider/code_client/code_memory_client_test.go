@@ -69,6 +69,27 @@ func TestMemoryCodeClient_WritePortRecordsTheFragment(t *testing.T) {
 	}
 }
 
+func TestMemoryCodeClient_WriteAdapterRecordsTheFragment(t *testing.T) {
+	client := &c.MemoryCodeClient{}
+	path := "adapters/PaymentReaderSQL.go"
+	adapter := ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}
+	for i := 0; i < 2; i++ {
+		if err := client.WriteAdapter(path, "go", adapter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start, end, err := client.Locate(path, "PaymentReaderSQL")
+	if err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if start != 3 || end != 12 {
+		t.Errorf("expected PaymentReaderSQL at lines 3-12, got %d-%d", start, end)
+	}
+	if got := client.Order[path]; len(got) != 1 {
+		t.Errorf("expected a single fragment after two writes, got %v", got)
+	}
+}
+
 func TestMemoryCodeClient_WriteUseCaseRecordsTheIR(t *testing.T) {
 	client := &c.MemoryCodeClient{}
 	path := "application/RefundPayment.go"

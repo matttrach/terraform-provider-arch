@@ -284,8 +284,49 @@ func TestGenerateUseCaseTest(t *testing.T) {
 	})
 }
 
+func TestGenerateAdapter(t *testing.T) {
+	adapter := ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}
+
+	t.Run("Adds a class implementing its imported port", func(t *testing.T) {
+		path := writeTS(t, "export class Other {}\n")
+		for i := 0; i < 2; i++ {
+			if err := ts_ast.GenerateAdapter(path, adapter); err != nil {
+				t.Fatalf("generate %d: %v", i, err)
+			}
+		}
+		src := readFile(t, path)
+		for _, want := range []string{
+			`import type { PaymentReader } from "../domain/refunds/PaymentReader";`,
+			"export class PaymentReaderSQL implements PaymentReader {",
+		} {
+			if n := strings.Count(src, want); n != 1 {
+				t.Errorf("expected %q exactly once, got %d:\n%s", want, n, src)
+			}
+		}
+		for _, symbol := range []string{"Other", "PaymentReaderSQL"} {
+			if _, _, found, err := ts_ast.LocateSymbol(path, symbol); err != nil || !found {
+				t.Errorf("expected %s, got found=%v err=%v:\n%s", symbol, found, err, src)
+			}
+		}
+	})
+
+	t.Run("Removing the adapter prunes its port import", func(t *testing.T) {
+		path := writeTS(t, "")
+		if err := ts_ast.GenerateAdapter(path, adapter); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		removed, empty, err := ts_ast.RemoveSymbol(path, adapter.Name)
+		if err != nil || !removed || !empty {
+			t.Fatalf("expected removed and empty, got removed=%v empty=%v err=%v", removed, empty, err)
+		}
+		if src := readFile(t, path); strings.TrimSpace(src) != "" {
+			t.Errorf("expected an empty file:\n%s", src)
+		}
+	})
+}
+
 // archLayers are the directories generated code lives in.
-var archLayers = []string{"domain", "application"}
+var archLayers = []string{"domain", "application", "adapters"}
 
 func writeTarget(t *testing.T, root string, files map[string]string) {
 	t.Helper()
@@ -307,7 +348,8 @@ func TestTypeCheck(t *testing.T) {
 		writeTarget(t, root, map[string]string{"test/globals.ts": "import { describe } from \"node:test\";\nObject.assign(globalThis, { describe });\n"})
 		domain := filepath.Join(root, "domain", "refunds")
 		application := filepath.Join(root, "application")
-		for _, dir := range []string{domain, application} {
+		adapters := filepath.Join(root, "adapters")
+		for _, dir := range []string{domain, application, adapters} {
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				t.Fatal(err)
 			}
@@ -326,6 +368,10 @@ func TestTypeCheck(t *testing.T) {
 					{ID: "happy", When: map[string]string{"amount": "10"}, Then: map[string]string{"expect_success": "true"}},
 					{ID: "empty"},
 				})
+			},
+			func() error {
+				return ts_ast.GenerateAdapter(filepath.Join(adapters, "PaymentReaderSQL.ts"),
+					ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"})
 			},
 		}
 		for i, step := range steps {
@@ -354,6 +400,27 @@ func TestTypeCheck(t *testing.T) {
 		}
 		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "application/Bad.ts:1:14") || !strings.Contains(diagnostics[0], "TS2322") {
 			t.Errorf("expected one TS2322 diagnostic for application/Bad.ts, got:\n%s", strings.Join(diagnostics, "\n"))
+		}
+	})
+
+	t.Run("Reports an adapter that does not implement its port", func(t *testing.T) {
+		root := t.TempDir()
+		writeTarget(t, root, map[string]string{
+			"domain/refunds/PaymentReader.ts": "export interface PaymentReader {\n  read(): string;\n}\n",
+		})
+		if err := os.MkdirAll(filepath.Join(root, "adapters"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := ts_ast.GenerateAdapter(filepath.Join(root, "adapters", "PaymentReaderSQL.ts"),
+			ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		diagnostics, err := ts_ast.TypeCheck(root, archLayers)
+		if err != nil {
+			t.Fatalf("type check: %v", err)
+		}
+		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "adapters/PaymentReaderSQL.ts") || !strings.Contains(diagnostics[0], "TS2420") {
+			t.Errorf("expected one TS2420 diagnostic for adapters/PaymentReaderSQL.ts, got:\n%s", strings.Join(diagnostics, "\n"))
 		}
 	})
 

@@ -163,6 +163,15 @@ func GenerateUseCase(filepath string, uc *ir.UseCase) error {
 	}, nil)
 }
 
+// GenerateAdapter adds an exported class named after the adapter that implements its port,
+// importing the port type from ../domain/<Domain>/<Port>. Both are added only if missing.
+func GenerateAdapter(filepath string, adapter ir.Adapter) error {
+	return callSidecar("GenerateAdapter", map[string]interface{}{
+		"filePath": filepath,
+		"adapter":  adapter,
+	}, nil)
+}
+
 func GenerateUseCaseTest(filepath string, uc *ir.UseCase, scenarios []ir.Scenario) error {
 	return callSidecar("GenerateUseCaseTest", map[string]interface{}{
 		"filePath":  filepath,

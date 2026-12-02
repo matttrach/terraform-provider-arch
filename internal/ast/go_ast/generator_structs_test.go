@@ -97,8 +97,40 @@ func TestEditor_GenerateUseCase(t *testing.T) {
 		if strings.Contains(got, "import") {
 			t.Errorf("expected no import, got:\n%s", got)
 		}
-		if !strings.Contains(got, "type IssueRefund struct") {
-			t.Errorf("expected struct IssueRefund, got:\n%s", got)
+		if !strings.Contains(got, "type IssueRefund struct{}") {
+			t.Errorf("expected empty struct IssueRefund, got:\n%s", got)
 		}
 	})
+}
+
+func TestEditor_GenerateAdapter(t *testing.T) {
+	editor, err := go_ast.ParseSource([]byte("package adapters\n"))
+	if err != nil {
+		t.Fatalf("failed to parse: %v", err)
+	}
+	editor.GenerateAdapter(ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}, "github.com/acme/shop")
+	out, err := editor.Bytes()
+	if err != nil {
+		t.Fatalf("failed to restore: %v", err)
+	}
+
+	got := normalize(out)
+	for _, want := range []string{
+		`refunds "github.com/acme/shop/domain/refunds"`,
+		"// PaymentReaderSQL is the sql adapter for refunds.PaymentReader. type PaymentReaderSQL struct{}",
+		"var _ refunds.PaymentReader = (*PaymentReaderSQL)(nil)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected %q, got:\n%s", want, got)
+		}
+	}
+
+	start, end, found, err := go_ast.LocateSymbol(out, "PaymentReaderSQL")
+	if err != nil || !found {
+		t.Fatalf("expected PaymentReaderSQL to be locatable, got found=%v err=%v", found, err)
+	}
+	lines := strings.Split(string(out), "\n")
+	if span := strings.Join(lines[start-1:end], "\n"); !strings.Contains(span, "(*PaymentReaderSQL)(nil)") {
+		t.Errorf("expected the located span to include the assertion, got:\n%s", span)
+	}
 }

@@ -120,6 +120,58 @@ func TestOsCodeClient_WriteUseCaseImportsTargetModule(t *testing.T) {
 	})
 }
 
+func TestOsCodeClient_WriteAdapterUpserts(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/acme/shop\n\ngo 1.26.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "adapters", "PaymentReaderSQL.go")
+	client := &c.OsCodeClient{}
+	adapter := ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}
+
+	for i := 0; i < 2; i++ {
+		if err := client.WriteAdapter(path, "go", adapter); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+
+	src := readFile(t, path)
+	if !strings.HasPrefix(src, "package adapters\n") {
+		t.Errorf("expected the adapters package clause:\n%s", src)
+	}
+	for _, want := range []string{
+		`"github.com/acme/shop/domain/refunds"`,
+		"type PaymentReaderSQL struct{}",
+		"var _ refunds.PaymentReader = (*PaymentReaderSQL)(nil)",
+	} {
+		if n := strings.Count(src, want); n != 1 {
+			t.Errorf("expected %q exactly once after two writes, got %d:\n%s", want, n, src)
+		}
+	}
+	if _, _, err := client.Locate(path, "PaymentReaderSQL"); err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if err := client.Remove(path, "PaymentReaderSQL"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s to be deleted, got err=%v", path, err)
+	}
+}
+
+func TestOsCodeClient_WriteAdapterWithoutGoMod(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "adapters", "PaymentReaderSQL.go")
+	client := &c.OsCodeClient{}
+	adapter := ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}
+
+	if err := client.WriteAdapter(path, "go", adapter); err == nil {
+		t.Fatal("expected an error when the target has no go.mod")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected no file to be written, got err=%v", err)
+	}
+}
+
 func TestOsCodeClient_WriteUseCaseWithoutGoMod(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "application", "IssueRefund.go")
 	client := &c.OsCodeClient{}
@@ -274,6 +326,37 @@ func TestOsCodeClient_TypeScriptWritePortUpserts(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("expected %s to be deleted, got err=%v", path, err)
+	}
+}
+
+func TestOsCodeClient_TypeScriptWriteAdapterUpserts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "adapters", "PaymentReaderSQL.ts")
+	client := &c.OsCodeClient{}
+	adapter := ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}
+
+	if err := client.WriteAdapter(path, "typescript", adapter); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	adapter.Port = "PaymentLookup"
+	if err := client.WriteAdapter(path, "typescript", adapter); err != nil {
+		t.Fatalf("second write: %v", err)
+	}
+
+	src := readFile(t, path)
+	if n := strings.Count(src, "export class PaymentReaderSQL implements PaymentLookup"); n != 1 {
+		t.Errorf("expected exactly one PaymentReaderSQL class implementing the new port, got %d:\n%s", n, src)
+	}
+	if strings.Contains(src, "PaymentReader\"") {
+		t.Errorf("expected the stale PaymentReader import to be gone:\n%s", src)
+	}
+	if !strings.Contains(src, `import type { PaymentLookup } from "../domain/refunds/PaymentLookup";`) {
+		t.Errorf("expected the PaymentLookup import:\n%s", src)
+	}
+	if err := client.Remove(path, "PaymentReaderSQL"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s to be deleted once its imports were pruned, got err=%v", path, err)
 	}
 }
 

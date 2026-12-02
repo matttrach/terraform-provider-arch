@@ -29,12 +29,32 @@ func (e *Editor) GeneratePort(port ir.Port) {
 	e.AddInterface(port.Name, []*dst.Field{})
 }
 
-// GenerateAdapter synthesizes an adapter struct implementing a Port.
-func (e *Editor) GenerateAdapter(adapter ir.Adapter) {
-	fields := []*dst.Field{
-		// Common fields like db connection or http client could go here based on adapter.Type
+// GenerateAdapter synthesizes an empty adapter struct and a compile-time assertion that it
+// implements its port, which is imported from the <modulePath>/domain/<adapter.Domain> package.
+func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) {
+	e.EnsureImport(modulePath+"/domain/"+adapter.Domain, adapter.Domain)
+
+	structDecl := e.AddStruct(adapter.Name, nil)
+	structDecl.Decs.Start.Append("// " + adapter.Name + " is the " + adapter.Type + " adapter for " +
+		adapter.Domain + "." + adapter.Port + ".")
+
+	assertion := &dst.GenDecl{
+		Tok: token.VAR,
+		Specs: []dst.Spec{
+			&dst.ValueSpec{
+				Names: []*dst.Ident{{Name: "_"}},
+				Type:  &dst.SelectorExpr{X: &dst.Ident{Name: adapter.Domain}, Sel: &dst.Ident{Name: adapter.Port}},
+				Values: []dst.Expr{
+					&dst.CallExpr{
+						Fun:  &dst.ParenExpr{X: &dst.StarExpr{X: &dst.Ident{Name: adapter.Name}}},
+						Args: []dst.Expr{&dst.Ident{Name: "nil"}},
+					},
+				},
+			},
+		},
 	}
-	e.AddStruct(adapter.Name, fields)
+	assertion.Decs.Before = dst.EmptyLine
+	e.File.Decls = append(e.File.Decls, assertion)
 }
 
 // GenerateUseCase synthesizes a use case struct holding port dependencies.

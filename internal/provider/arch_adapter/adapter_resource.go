@@ -4,11 +4,20 @@ package arch_adapter
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
 )
 
 var (
@@ -20,12 +29,20 @@ func NewAdapterResource() resource.Resource {
 	return &adapterResource{}
 }
 
-type adapterResource struct{}
+type adapterResource struct {
+	targetPath      string
+	language        string
+	codeClient      code_client.CodeClient
+	workspaceClient workspace_client.WorkspaceClient
+}
 
 type adapterResourceModel struct {
-	Name types.String `tfsdk:"name"`
-	Port types.String `tfsdk:"port"`
-	Type types.String `tfsdk:"type"`
+	ID        types.String `tfsdk:"id"`
+	Name      types.String `tfsdk:"name"`
+	Domain    types.String `tfsdk:"domain"`
+	Port      types.String `tfsdk:"port"`
+	Type      types.String `tfsdk:"type"`
+	Fragments types.List   `tfsdk:"fragments"`
 }
 
 func (r *adapterResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -34,11 +51,23 @@ func (r *adapterResource) Metadata(ctx context.Context, req resource.MetadataReq
 
 func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Synthesizes HTTP/RPC handlers, parameterized SQL repositories, idempotency stores, or typed TypeScript API clients.",
+		MarkdownDescription: "Generates an adapter in `adapters/` that implements a port: a struct with a compile-time " +
+			"interface assertion (Go) or a class that `implements` the port (TypeScript).",
 		Attributes: map[string]schema.Attribute{
+			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
 				MarkdownDescription: "The name of the adapter.",
 				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"domain": schema.StringAttribute{
+				MarkdownDescription: "The domain the port belongs to.",
+				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"port": schema.StringAttribute{
 				MarkdownDescription: "The port this adapter implements.",
@@ -48,6 +77,7 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 				MarkdownDescription: "The type of adapter (e.g., http, sql, grpc).",
 				Required:            true,
 			},
+			"fragments": fragment.ListAttribute(),
 		},
 	}
 }
@@ -56,44 +86,198 @@ func (r *adapterResource) Configure(ctx context.Context, req resource.ConfigureR
 	if req.ProviderData == nil {
 		return
 	}
+	pd, ok := req.ProviderData.(*provider_data.ProviderData)
+	if !ok {
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *provider_data.ProviderData")
+		return
+	}
+	r.targetPath = pd.TargetPath
+	r.language = pd.Language
 }
 
 func (r *adapterResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	r.defaultClients()
+
 	var data adapterResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	adapterIR := ir.Adapter{
-		Name: data.Name.ValueString(),
-		Port: data.Port.ValueString(),
-		Type: data.Type.ValueString(),
+	r.generate(ctx, &data, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
 	}
-	// TODO: Pass adapterIR to the AST generator
-
-	_ = adapterIR
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
+// Read re-locates the adapter in the target (no staging). If it is gone, the
+// resource is removed from state so Terraform recreates it.
 func (r *adapterResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	r.defaultClients()
+
 	var data adapterResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if r.targetPath == "" {
+		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	refs := r.refs(r.adapterIR(data))
+	fragments, found, diags := fragment.Locate(ctx, r.codeClient, r.targetPath, refs)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !found {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	data.ID = types.StringValue(refs[0].ID())
+	data.Fragments = fragments
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
+// Update regenerates the adapter, for example after its port or type changes.
 func (r *adapterResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	r.defaultClients()
+
 	var data adapterResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	r.generate(ctx, &data, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
+// Delete removes the adapter's fragments in a staging copy, verifies it, and
+// mirrors it back. Files left empty are deleted by the code client.
 func (r *adapterResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	r.defaultClients()
+
+	var data adapterResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if r.targetPath == "" {
+		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	staging, release, err := r.workspaceClient.Open(r.targetPath)
+	if err != nil {
+		resp.Diagnostics.AddError("Staging Error", err.Error())
+		return
+	}
+	defer release()
+	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
+
+	if err := fragment.Remove(r.codeClient, staging, r.refs(r.adapterIR(data))); err != nil {
+		resp.Diagnostics.AddError("Code Removal Error", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
+		resp.Diagnostics.AddError("TDD Verification Failed", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Commit(staging, r.targetPath); err != nil {
+		resp.Diagnostics.AddError("Staging Commit Error", err.Error())
+		return
+	}
+}
+
+// defaultClients lazily falls back to the OS clients; unit tests inject memory clients instead.
+func (r *adapterResource) defaultClients() {
+	if r.codeClient == nil {
+		r.codeClient = &code_client.OsCodeClient{}
+	}
+	if r.workspaceClient == nil {
+		r.workspaceClient = &workspace_client.OsWorkspaceClient{}
+	}
+}
+
+// generate upserts the adapter into a staging copy of the target, verifies the
+// staging copy, records the fragments, and commits it back.
+func (r *adapterResource) generate(ctx context.Context, data *adapterResourceModel, diags *diag.Diagnostics) {
+	adapterIR := r.adapterIR(*data)
+
+	if r.targetPath == "" {
+		diags.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+
+	staging, release, err := r.workspaceClient.Open(r.targetPath)
+	if err != nil {
+		diags.AddError("Staging Error", err.Error())
+		return
+	}
+	defer release()
+	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
+
+	adapterFile := filepath.Join(staging, r.adapterPath(adapterIR))
+	if err := r.codeClient.WriteAdapter(adapterFile, r.language, adapterIR); err != nil {
+		diags.AddError("Code Generation Error", err.Error())
+		return
+	}
+
+	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
+		diags.AddError("TDD Verification Failed", err.Error())
+		return
+	}
+
+	refs := r.refs(adapterIR)
+	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
+	diags.Append(d...)
+	if diags.HasError() {
+		return
+	}
+	if !found {
+		diags.AddError("Code Generation Error", fmt.Sprintf("generated fragment %s not found", refs[0].ID()))
+		return
+	}
+
+	if err := r.workspaceClient.Commit(staging, r.targetPath); err != nil {
+		diags.AddError("Staging Commit Error", err.Error())
+		return
+	}
+
+	data.ID = types.StringValue(refs[0].ID())
+	data.Fragments = fragments
+}
+
+func (r *adapterResource) adapterIR(data adapterResourceModel) ir.Adapter {
+	return ir.Adapter{
+		Name:   data.Name.ValueString(),
+		Port:   data.Port.ValueString(),
+		Domain: data.Domain.ValueString(),
+		Type:   data.Type.ValueString(),
+	}
+}
+
+// refs are the fragments the adapter owns; the first is the primary one named by `id`.
+func (r *adapterResource) refs(adapter ir.Adapter) []fragment.Ref {
+	return []fragment.Ref{{Path: r.adapterPath(adapter), Symbol: adapter.Name}}
+}
+
+// adapterPath is the adapter's file, relative to the target root.
+func (r *adapterResource) adapterPath(adapter ir.Adapter) string {
+	ext := "go"
+	if r.language == "typescript" {
+		ext = "ts"
+	}
+	return filepath.Join("adapters", fmt.Sprintf("%s.%s", adapter.Name, ext))
 }

@@ -65,6 +65,98 @@ func TestLocateSymbol(t *testing.T) {
 	}
 }
 
+const assertionSrc = `package adapters
+
+import (
+	"io"
+
+	refunds "example.com/shop/domain/refunds"
+)
+
+// PaymentReaderSQL is the sql adapter for refunds.PaymentReader.
+type PaymentReaderSQL struct{}
+
+var _ refunds.PaymentReader = (*PaymentReaderSQL)(nil)
+
+type Other struct{}
+
+var (
+	_     io.Reader = Other{}
+	limit           = 5
+)
+`
+
+func TestLocateSymbol_InterfaceAssertions(t *testing.T) {
+	testCases := []struct {
+		name      string
+		symbol    string
+		wantStart int
+		wantEnd   int
+	}{
+		{"assertion declaration", "PaymentReaderSQL", 9, 12},
+		{"assertion spec in a group", "Other", 14, 17},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			start, end, found, err := go_ast.LocateSymbol([]byte(assertionSrc), tc.symbol)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !found || start != tc.wantStart || end != tc.wantEnd {
+				t.Errorf("LocateSymbol(%q) = (%d, %d, %v), want (%d, %d, true)",
+					tc.symbol, start, end, found, tc.wantStart, tc.wantEnd)
+			}
+		})
+	}
+}
+
+func TestEditor_RemoveSymbol_InterfaceAssertions(t *testing.T) {
+	testCases := []struct {
+		name   string
+		symbol string
+		gone   []string
+		kept   []string
+	}{
+		{
+			name:   "removes the assertion declaration and prunes its import",
+			symbol: "PaymentReaderSQL",
+			gone:   []string{"type PaymentReaderSQL", "refunds", "(*PaymentReaderSQL)(nil)"},
+			kept:   []string{"type Other", `"io"`, "Other{}", "limit"},
+		},
+		{
+			name:   "removes only the assertion spec from a group",
+			symbol: "Other",
+			gone:   []string{"type Other", `"io"`, "Other{}"},
+			kept:   []string{"type PaymentReaderSQL", "refunds", "limit"},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			editor, err := go_ast.ParseSource([]byte(assertionSrc))
+			if err != nil {
+				t.Fatalf("failed to parse: %v", err)
+			}
+			if !editor.RemoveSymbol(tc.symbol) {
+				t.Fatal("expected RemoveSymbol to report a removal")
+			}
+			out, err := editor.Bytes()
+			if err != nil {
+				t.Fatalf("failed to restore: %v", err)
+			}
+			for _, gone := range tc.gone {
+				if bytes.Contains(out, []byte(gone)) {
+					t.Errorf("expected %q to be removed, got:\n%s", gone, out)
+				}
+			}
+			for _, kept := range tc.kept {
+				if !bytes.Contains(out, []byte(kept)) {
+					t.Errorf("expected %q to be kept, got:\n%s", kept, out)
+				}
+			}
+		})
+	}
+}
+
 func TestLocateSymbol_ParseError(t *testing.T) {
 	if _, _, _, err := go_ast.LocateSymbol([]byte("not go"), "User"); err == nil {
 		t.Error("expected a parse error")
