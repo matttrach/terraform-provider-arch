@@ -4,14 +4,15 @@ package arch_behavior_spec
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/lockid"
 )
 
 // Ensure the implementation satisfies the expected interfaces.
@@ -40,6 +41,30 @@ type behaviorSpecDataSourceModel struct {
 	Contract       types.Object `tfsdk:"contract"`
 	Scenarios      types.List   `tfsdk:"scenarios"`
 	SpecLockID     types.String `tfsdk:"spec_lock_id"`
+}
+
+type securityPolicyModel struct {
+	Authentication types.String `tfsdk:"authentication"`
+	RequiredRoles  types.List   `tfsdk:"required_roles"`
+	TenantScoped   types.Bool   `tfsdk:"tenant_scoped"`
+	RateLimitRPS   types.Int64  `tfsdk:"rate_limit_rps"`
+	AuditLog       types.Bool   `tfsdk:"audit_log"`
+}
+
+type contractModel struct {
+	Inputs  types.Map `tfsdk:"inputs"`
+	Outputs types.Map `tfsdk:"outputs"`
+}
+
+type inputModel struct {
+	Type      types.String `tfsdk:"type"`
+	Required  types.Bool   `tfsdk:"required"`
+	Sensitive types.Bool   `tfsdk:"sensitive"`
+	MaxLen    types.Int64  `tfsdk:"max_len"`
+}
+
+type outputModel struct {
+	Type types.String `tfsdk:"type"`
 }
 
 func (d *behaviorSpecDataSource) Metadata(ctx context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -139,8 +164,9 @@ func (d *behaviorSpecDataSource) Schema(ctx context.Context, req datasource.Sche
 				},
 			},
 			"spec_lock_id": schema.StringAttribute{
-				MarkdownDescription: "The SHA-256 lock ID of this specification.",
-				Computed:            true,
+				MarkdownDescription: "The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract and scenarios. " +
+					"Any change to the spec changes it. Unset optional attributes hash like their defaults, and `required_roles` order doesn't matter.",
+				Computed: true,
 			},
 		},
 	}
@@ -161,14 +187,6 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-
-	// Compute a simple hash for spec_lock_id based on domain and use case for now.
-	// In a complete implementation, this should serialize the entire object.
-	hash := sha256.New()
-	hash.Write([]byte(data.Domain.ValueString() + ":" + data.UseCase.ValueString()))
-
-	specLockID := hex.EncodeToString(hash.Sum(nil))
-	data.SpecLockID = types.StringValue(specLockID)
 
 	var scenarios []scenarioModel
 	resp.Diagnostics.Append(data.Scenarios.ElementsAs(ctx, &scenarios, false)...)
@@ -203,6 +221,20 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 		irScenarios = append(irScenarios, scenario)
 	}
 
+	// spec_lock_id covers the whole spec, so any change to it changes the lock ID.
+	spec := lockid.Spec{
+		Domain:         data.Domain.ValueString(),
+		UseCase:        data.UseCase.ValueString(),
+		SecurityPolicy: securityPolicyFromModel(ctx, data.SecurityPolicy, &resp.Diagnostics),
+		Contract:       contractFromModel(ctx, data.Contract, &resp.Diagnostics),
+		Scenarios:      irScenarios,
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	specLockID := lockid.SpecLockID(spec)
+	data.SpecLockID = types.StringValue(specLockID)
+
 	// Register the parsed scenarios into the global coordinator cache for the resource to use
 	if coordinator.Global != nil {
 		coordinator.Global.SetSpec(specLockID, irScenarios)
@@ -210,4 +242,75 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// securityPolicyFromModel converts the security_policy object. Unset optional attributes keep
+// their zero value: no roles and no rate limit.
+func securityPolicyFromModel(ctx context.Context, obj types.Object, diags *diag.Diagnostics) lockid.SecurityPolicy {
+	var policy lockid.SecurityPolicy
+	if obj.IsNull() || obj.IsUnknown() {
+		return policy
+	}
+	var m securityPolicyModel
+	diags.Append(obj.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+	if diags.HasError() {
+		return policy
+	}
+	policy.Authentication = m.Authentication.ValueString()
+	policy.TenantScoped = m.TenantScoped.ValueBool()
+	policy.AuditLog = m.AuditLog.ValueBool()
+	policy.RateLimitRPS = int64Ptr(m.RateLimitRPS)
+	if !m.RequiredRoles.IsNull() && !m.RequiredRoles.IsUnknown() {
+		diags.Append(m.RequiredRoles.ElementsAs(ctx, &policy.RequiredRoles, false)...)
+	}
+	return policy
+}
+
+// contractFromModel converts the contract object. An unset sensitive is false, and an unset
+// max_len means no limit.
+func contractFromModel(ctx context.Context, obj types.Object, diags *diag.Diagnostics) lockid.Contract {
+	var contract lockid.Contract
+	if obj.IsNull() || obj.IsUnknown() {
+		return contract
+	}
+	var m contractModel
+	diags.Append(obj.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+	if diags.HasError() {
+		return contract
+	}
+	var inputs map[string]inputModel
+	if !m.Inputs.IsNull() && !m.Inputs.IsUnknown() {
+		diags.Append(m.Inputs.ElementsAs(ctx, &inputs, false)...)
+	}
+	if len(inputs) > 0 {
+		contract.Inputs = make(map[string]lockid.Input, len(inputs))
+		for name, in := range inputs {
+			contract.Inputs[name] = lockid.Input{
+				Type:      in.Type.ValueString(),
+				Required:  in.Required.ValueBool(),
+				Sensitive: in.Sensitive.ValueBool(),
+				MaxLen:    int64Ptr(in.MaxLen),
+			}
+		}
+	}
+	var outputs map[string]outputModel
+	if !m.Outputs.IsNull() && !m.Outputs.IsUnknown() {
+		diags.Append(m.Outputs.ElementsAs(ctx, &outputs, false)...)
+	}
+	if len(outputs) > 0 {
+		contract.Outputs = make(map[string]lockid.Output, len(outputs))
+		for name, out := range outputs {
+			contract.Outputs[name] = lockid.Output{Type: out.Type.ValueString()}
+		}
+	}
+	return contract
+}
+
+// int64Ptr returns nil for an unset value.
+func int64Ptr(v types.Int64) *int64 {
+	if v.IsNull() || v.IsUnknown() {
+		return nil
+	}
+	n := v.ValueInt64()
+	return &n
 }

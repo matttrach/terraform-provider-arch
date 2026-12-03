@@ -4,12 +4,13 @@ package arch_edge_scenarios
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/lockid"
 )
 
 // Ensure the implementation satisfies the expected interfaces.
@@ -28,6 +29,13 @@ type edgeScenariosDataSourceModel struct {
 	SpecLockID types.String `tfsdk:"spec_lock_id"`
 	Scenarios  types.List   `tfsdk:"scenarios"`
 	EdgeLockID types.String `tfsdk:"edge_lock_id"`
+}
+
+type scenarioModel struct {
+	ID    types.String `tfsdk:"id"`
+	Given types.Map    `tfsdk:"given"`
+	When  types.Map    `tfsdk:"when"`
+	Then  types.Map    `tfsdk:"then"`
 }
 
 func (d *edgeScenariosDataSource) Metadata(ctx context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -66,7 +74,7 @@ func (d *edgeScenariosDataSource) Schema(ctx context.Context, req datasource.Sch
 				},
 			},
 			"edge_lock_id": schema.StringAttribute{
-				MarkdownDescription: "The SHA-256 lock ID of this edge scenarios extension.",
+				MarkdownDescription: "The SHA-256 lock ID of this edge scenarios extension. It covers `spec_lock_id` and every scenario, so changing either changes it.",
 				Computed:            true,
 			},
 		},
@@ -87,10 +95,35 @@ func (d *edgeScenariosDataSource) Read(ctx context.Context, req datasource.ReadR
 		return
 	}
 
-	hash := sha256.New()
-	hash.Write([]byte(data.SpecLockID.ValueString() + ":edge"))
-
-	data.EdgeLockID = types.StringValue(hex.EncodeToString(hash.Sum(nil)))
+	scenarios := scenariosFromModel(ctx, data.Scenarios, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	// edge_lock_id covers the extended spec and every edge scenario.
+	data.EdgeLockID = types.StringValue(lockid.EdgeLockID(data.SpecLockID.ValueString(), scenarios))
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// scenariosFromModel converts the scenarios list, keeping its order.
+func scenariosFromModel(ctx context.Context, list types.List, diags *diag.Diagnostics) []ir.Scenario {
+	var models []scenarioModel
+	if list.IsNull() || list.IsUnknown() {
+		return nil
+	}
+	diags.Append(list.ElementsAs(ctx, &models, false)...)
+	scenarios := make([]ir.Scenario, 0, len(models))
+	for _, m := range models {
+		s := ir.Scenario{ID: m.ID.ValueString()}
+		for _, field := range []struct {
+			value types.Map
+			dst   *map[string]string
+		}{{m.Given, &s.Given}, {m.When, &s.When}, {m.Then, &s.Then}} {
+			if !field.value.IsNull() && !field.value.IsUnknown() {
+				diags.Append(field.value.ElementsAs(ctx, field.dst, false)...)
+			}
+		}
+		scenarios = append(scenarios, s)
+	}
+	return scenarios
 }

@@ -116,6 +116,8 @@ A **lock ID** is a SHA-256 fingerprint of a specification. A use case references
 2. lets Terraform notice when the spec changes and regenerate the implementation and tests, and
 3. creates an audit trail in Terraform state from code back to its specification.
 
+`spec_lock_id` covers the whole spec: the domain, use case, security policy, contract and scenarios. Changing any of them changes the lock ID, so the use case plans an update and regenerates its code and tests. Specs that mean the same thing share a lock ID: an unset optional attribute hashes like its default, and the order of `required_roles` doesn't matter. Scenario order does matter, because it sets the order of the generated tests. `edge_lock_id` covers the `spec_lock_id` it extends plus every edge scenario.
+
 ### Shadow staging (the fail-closed gate)
 
 The provider never edits your repository directly. Every apply works on a **throwaway copy** of the target repository. Changes are copied back only if the full test suite passes there. If anything fails, the copy is deleted and your checkout is left exactly as it was.
@@ -424,13 +426,13 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
 - ✅ TypeScript target sidecar using ts-morph embedded via esbuild, including locating and removing generated code
 - ✅ Fragment tracking: `Read` detects drift, and `Delete` removes the generated code, prunes imports that only that code used, and deletes files left empty
+- ✅ Lock IDs cover the whole spec: `spec_lock_id` hashes the contract, security policy and scenarios, and `edge_lock_id` hashes its edge scenarios (see [Lock IDs](#lock-ids))
 - ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
 
 ### Known limitations
 
 - `arch_composition_root` doesn't generate decorators yet, and the Go `main` only builds the use cases.
 - Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet, so adapters are empty too, and `type` only affects the Go adapter's doc comment.
-- `spec_lock_id` is currently a hash of `domain:use_case` only. It doesn't yet cover the whole spec.
 - The SOLID dependency-inversion check and the CEL security-policy evaluator exist but aren't called during apply.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
 
