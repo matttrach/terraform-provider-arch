@@ -5,6 +5,8 @@ data "arch_behavior_spec" "issue_refund" {
     authentication = "jwt_bearer"
     tenant_scoped  = true
     audit_log      = true
+    # CEL rules the policy must satisfy; a false rule fails the read.
+    rules = ["!tenant_scoped || audit_log"]
   }
   contract = {
     inputs = {

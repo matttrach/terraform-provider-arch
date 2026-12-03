@@ -4,22 +4,29 @@ package arch_behavior_spec
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/lockid"
+	"github.com/matttrach/terraform-provider-arch/internal/validator"
 )
 
 // Ensure the implementation satisfies the expected interfaces.
 var (
-	_ datasource.DataSource              = &behaviorSpecDataSource{}
-	_ datasource.DataSourceWithConfigure = &behaviorSpecDataSource{}
+	_ datasource.DataSource                   = &behaviorSpecDataSource{}
+	_ datasource.DataSourceWithConfigure      = &behaviorSpecDataSource{}
+	_ datasource.DataSourceWithValidateConfig = &behaviorSpecDataSource{}
 )
+
+// rulesPath is the path of the security policy rules.
+var rulesPath = path.Root("security_policy").AtName("rules")
 
 func NewBehaviorSpecDataSource() datasource.DataSource {
 	return &behaviorSpecDataSource{}
@@ -49,6 +56,7 @@ type securityPolicyModel struct {
 	TenantScoped   types.Bool   `tfsdk:"tenant_scoped"`
 	RateLimitRPS   types.Int64  `tfsdk:"rate_limit_rps"`
 	AuditLog       types.Bool   `tfsdk:"audit_log"`
+	Rules          types.List   `tfsdk:"rules"`
 }
 
 type contractModel struct {
@@ -102,6 +110,15 @@ func (d *behaviorSpecDataSource) Schema(ctx context.Context, req datasource.Sche
 					},
 					"audit_log": schema.BoolAttribute{
 						Required: true,
+					},
+					"rules": schema.ListAttribute{
+						MarkdownDescription: "CEL expressions the policy must satisfy, such as `!tenant_scoped || audit_log`. " +
+							"Each rule can use `authentication` (string), `required_roles` (list of strings), `tenant_scoped` (bool), " +
+							"`rate_limit_rps` (int, 0 when unset) and `audit_log` (bool), and must return a bool. " +
+							"Rules are type-checked when the configuration is validated, and a rule that is false fails the read. " +
+							"Their order doesn't matter.",
+						ElementType: types.StringType,
+						Optional:    true,
 					},
 				},
 			},
@@ -165,7 +182,7 @@ func (d *behaviorSpecDataSource) Schema(ctx context.Context, req datasource.Sche
 			},
 			"spec_lock_id": schema.StringAttribute{
 				MarkdownDescription: "The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract and scenarios. " +
-					"Any change to the spec changes it. Unset optional attributes hash like their defaults, and `required_roles` order doesn't matter.",
+					"Any change to the spec changes it. Unset optional attributes hash like their defaults, and the order of `required_roles` and `rules` doesn't matter.",
 				Computed: true,
 			},
 		},
@@ -176,6 +193,30 @@ func (d *behaviorSpecDataSource) Configure(ctx context.Context, req datasource.C
 	// Prevent panic if the provider has not been configured.
 	if req.ProviderData == nil {
 		return
+	}
+}
+
+// ValidateConfig type-checks each known security policy rule, so a bad rule is reported before the read.
+func (d *behaviorSpecDataSource) ValidateConfig(ctx context.Context, req datasource.ValidateConfigRequest, resp *datasource.ValidateConfigResponse) {
+	var rules types.List
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, rulesPath, &rules)...)
+	if resp.Diagnostics.HasError() || rules.IsNull() || rules.IsUnknown() {
+		return
+	}
+	v, err := validator.New()
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to create the CEL validator", err.Error())
+		return
+	}
+	for i, elem := range rules.Elements() {
+		rule, ok := elem.(types.String)
+		if !ok || rule.IsUnknown() {
+			continue
+		}
+		// A null rule is type-checked as an empty one.
+		if err := v.CompileSecurityPolicyRule(rule.ValueString()); err != nil {
+			resp.Diagnostics.AddAttributeError(rulesPath.AtListIndex(i), "Invalid security policy rule", err.Error())
+		}
 	}
 }
 
@@ -232,6 +273,10 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	checkSecurityPolicyRules(spec.SecurityPolicy, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	specLockID := lockid.SpecLockID(spec)
 	data.SpecLockID = types.StringValue(specLockID)
 
@@ -263,7 +308,42 @@ func securityPolicyFromModel(ctx context.Context, obj types.Object, diags *diag.
 	if !m.RequiredRoles.IsNull() && !m.RequiredRoles.IsUnknown() {
 		diags.Append(m.RequiredRoles.ElementsAs(ctx, &policy.RequiredRoles, false)...)
 	}
+	if !m.Rules.IsNull() && !m.Rules.IsUnknown() {
+		diags.Append(m.Rules.ElementsAs(ctx, &policy.Rules, false)...)
+	}
 	return policy
+}
+
+// checkSecurityPolicyRules adds an error for each rule that does not hold for the policy, or
+// cannot be evaluated against it.
+func checkSecurityPolicyRules(policy lockid.SecurityPolicy, diags *diag.Diagnostics) {
+	if len(policy.Rules) == 0 {
+		return
+	}
+	v, err := validator.New()
+	if err != nil {
+		diags.AddError("Failed to create the CEL validator", err.Error())
+		return
+	}
+	values := validator.SecurityPolicy{
+		Authentication: policy.Authentication,
+		RequiredRoles:  policy.RequiredRoles,
+		TenantScoped:   policy.TenantScoped,
+		AuditLog:       policy.AuditLog,
+	}
+	if policy.RateLimitRPS != nil {
+		values.RateLimitRPS = *policy.RateLimitRPS
+	}
+	for i, rule := range policy.Rules {
+		ok, err := v.CheckSecurityPolicy(rule, values)
+		switch {
+		case err != nil:
+			diags.AddAttributeError(rulesPath.AtListIndex(i), "Invalid security policy rule", err.Error())
+		case !ok:
+			diags.AddAttributeError(rulesPath.AtListIndex(i), "Security policy rule not satisfied",
+				fmt.Sprintf("Rule %q evaluates to false for this security policy.", rule))
+		}
+	}
 }
 
 // contractFromModel converts the contract object. An unset sensitive is false, and an unset

@@ -57,6 +57,19 @@ func TestSpecLockID(t *testing.T) {
 		}
 	})
 
+	t.Run("Pins the canonical form of sorted security policy rules", func(t *testing.T) {
+		want := sum(`{"domain":"refunds","use_case":"IssueRefund",` +
+			`"security_policy":{"authentication":"jwt","required_roles":["refund_agent"],"tenant_scoped":true,"rate_limit_rps":null,"audit_log":true,` +
+			`"rules":["audit_log","tenant_scoped"]},` +
+			`"contract":{"inputs":{"payment_id":{"type":"uuid","required":true,"sensitive":false,"max_len":36}},"outputs":{"status":{"type":"string"}}},` +
+			`"scenarios":[{"id":"happy","given":{"payment":"settled"},"when":{"action":"refund"},"then":{"status":"refunded"}}]}`)
+		spec := baseSpec()
+		spec.SecurityPolicy.Rules = []string{"tenant_scoped", "audit_log"}
+		if got := SpecLockID(spec); got != want {
+			t.Errorf("Spec() = %s; want %s", got, want)
+		}
+	})
+
 	t.Run("Every part of the spec changes the lock ID", func(t *testing.T) {
 		base := SpecLockID(baseSpec())
 		testCases := []struct {
@@ -72,6 +85,7 @@ func TestSpecLockID(t *testing.T) {
 			{"a rate limit", func(s *Spec) { s.SecurityPolicy.RateLimitRPS = int64Ptr(10) }},
 			{"a rate limit of zero", func(s *Spec) { s.SecurityPolicy.RateLimitRPS = int64Ptr(0) }},
 			{"audit logging", func(s *Spec) { s.SecurityPolicy.AuditLog = false }},
+			{"a security policy rule", func(s *Spec) { s.SecurityPolicy.Rules = []string{"audit_log"} }},
 			{"an input type", func(s *Spec) {
 				s.Contract.Inputs["payment_id"] = Input{Type: "string", Required: true, MaxLen: int64Ptr(36)}
 			}},
@@ -120,6 +134,16 @@ func TestSpecLockID(t *testing.T) {
 				func(s *Spec) { s.SecurityPolicy.RequiredRoles = []string{"refund_agent", "admin"} },
 			},
 			{
+				"unset and empty rules",
+				func(s *Spec) { s.SecurityPolicy.Rules = nil },
+				func(s *Spec) { s.SecurityPolicy.Rules = []string{} },
+			},
+			{
+				"rule order",
+				func(s *Spec) { s.SecurityPolicy.Rules = []string{"audit_log", "tenant_scoped"} },
+				func(s *Spec) { s.SecurityPolicy.Rules = []string{"tenant_scoped", "audit_log"} },
+			},
+			{
 				"unset and empty given",
 				func(s *Spec) { s.Scenarios[0].Given = nil },
 				func(s *Spec) { s.Scenarios[0].Given = map[string]string{} },
@@ -150,9 +174,13 @@ func TestSpecLockID(t *testing.T) {
 	t.Run("Does not modify its input", func(t *testing.T) {
 		spec := baseSpec()
 		spec.SecurityPolicy.RequiredRoles = []string{"b", "a"}
+		spec.SecurityPolicy.Rules = []string{"tenant_scoped", "audit_log"}
 		SpecLockID(spec)
 		if spec.SecurityPolicy.RequiredRoles[0] != "b" {
 			t.Errorf("expected Spec to leave the roles unsorted, got %v", spec.SecurityPolicy.RequiredRoles)
+		}
+		if spec.SecurityPolicy.Rules[0] != "tenant_scoped" {
+			t.Errorf("expected Spec to leave the rules unsorted, got %v", spec.SecurityPolicy.Rules)
 		}
 	})
 }

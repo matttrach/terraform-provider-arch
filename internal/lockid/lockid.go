@@ -4,7 +4,8 @@
 //
 // A lock ID is the SHA-256 of a canonical JSON form of everything the specification declares, so
 // changing any part of it changes the lock ID. Specs that mean the same thing share a lock ID: an
-// unset list or map hashes like an empty one, and required roles are sorted because they are a set.
+// unset list or map hashes like an empty one, and required roles and security policy rules are
+// sorted because they are sets.
 // Scenario order is kept, because it decides the order of the generated tests.
 package lockid
 
@@ -26,6 +27,8 @@ type SecurityPolicy struct {
 	// RateLimitRPS is nil when no rate limit is set.
 	RateLimitRPS *int64
 	AuditLog     bool
+	// Rules are CEL expressions the policy must satisfy.
+	Rules []string
 }
 
 // Input is one input of a behavior spec contract.
@@ -73,6 +76,8 @@ type canonicalPolicy struct {
 	TenantScoped   bool     `json:"tenant_scoped"`
 	RateLimitRPS   *int64   `json:"rate_limit_rps"`
 	AuditLog       bool     `json:"audit_log"`
+	// Rules is omitted when empty, so specs without rules keep the lock IDs they had before rules existed.
+	Rules []string `json:"rules,omitempty"`
 }
 
 type canonicalContract struct {
@@ -110,6 +115,9 @@ func SpecLockID(s Spec) string {
 		roles = []string{}
 	}
 	slices.Sort(roles)
+	// Every rule must hold, so their order means nothing.
+	rules := slices.Clone(s.SecurityPolicy.Rules)
+	slices.Sort(rules)
 
 	// The conversions stop compiling if Input or Output gains a field the canonical form lacks.
 	inputs := make(map[string]canonicalInput, len(s.Contract.Inputs))
@@ -130,6 +138,7 @@ func SpecLockID(s Spec) string {
 			TenantScoped:   s.SecurityPolicy.TenantScoped,
 			RateLimitRPS:   s.SecurityPolicy.RateLimitRPS,
 			AuditLog:       s.SecurityPolicy.AuditLog,
+			Rules:          rules,
 		},
 		Contract:  canonicalContract{Inputs: inputs, Outputs: outputs},
 		Scenarios: canonicalScenarios(s.Scenarios),

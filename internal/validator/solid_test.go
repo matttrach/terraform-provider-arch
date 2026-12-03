@@ -44,6 +44,50 @@ func TestValidateUseCase(t *testing.T) {
 	}
 }
 
+func TestValidateDependencyRule(t *testing.T) {
+	testCases := []struct {
+		name    string
+		file    string
+		imports []string
+		wantErr string
+	}{
+		{"domain importing domain and outside packages", "domain/refunds/Refund.go", []string{"domain/shared", "fmt", "github.com/google/uuid"}, ""},
+		{"application importing domain", "application/IssueRefund.go", []string{"domain/refunds", "application/ports"}, ""},
+		{"adapters importing domain and application", "adapters/PaymentReaderSQL.go", []string{"domain/refunds", "application", "adapters/shared"}, ""},
+		{"the Go composition root importing every layer", "cmd/refundsapi/main.go", []string{"domain/refunds", "application", "adapters"}, ""},
+		{"the TypeScript composition root importing every layer", "app/RefundsAPI.ts", []string{"domain/refunds/Refund.ts", "application/IssueRefund.ts", "adapters/PaymentReaderSQL.ts"}, ""},
+		{"a file outside the layers", "scripts/seed.go", []string{"adapters", "cmd/refundsapi"}, ""},
+		{"a layer name prefix", "domain/refunds/Refund.go", []string{"applications/x", "adaptersx", "cmdline", "apps/y"}, ""},
+		{"domain importing application", "domain/refunds/Refund.go", []string{"application"}, "domain/refunds/Refund.go imports application: domain must not depend on application"},
+		{"domain importing adapters", "domain/refunds/Refund.ts", []string{"adapters/PaymentReaderSQL.ts"}, "domain/refunds/Refund.ts imports adapters/PaymentReaderSQL.ts: domain must not depend on adapters"},
+		{"domain importing the Go composition root", "domain/refunds/Refund.go", []string{"cmd/refundsapi"}, "domain/refunds/Refund.go imports cmd/refundsapi: domain must not depend on cmd"},
+		{"domain importing the TypeScript composition root", "domain/refunds/Refund.ts", []string{"app/RefundsAPI.ts"}, "domain/refunds/Refund.ts imports app/RefundsAPI.ts: domain must not depend on app"},
+		{"application importing adapters", "application/IssueRefund.go", []string{"adapters"}, "application/IssueRefund.go imports adapters: application must not depend on adapters"},
+		{"application importing the composition root", "application/IssueRefund.ts", []string{"app/RefundsAPI.ts"}, "application/IssueRefund.ts imports app/RefundsAPI.ts: application must not depend on app"},
+		{"adapters importing the composition root", "adapters/PaymentReaderSQL.go", []string{"cmd/refundsapi"}, "adapters/PaymentReaderSQL.go imports cmd/refundsapi: adapters must not depend on cmd"},
+		{
+			"every violation is reported",
+			"domain/refunds/Refund.go",
+			[]string{"application", "fmt", "adapters"},
+			"domain/refunds/Refund.go imports application: domain must not depend on application\n" +
+				"domain/refunds/Refund.go imports adapters: domain must not depend on adapters",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validator.ValidateDependencyRule(tc.file, tc.imports)
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Errorf("unexpected error: %v", err)
+			case tc.wantErr != "" && err == nil:
+				t.Errorf("expected error %q, got nil", tc.wantErr)
+			case tc.wantErr != "" && err.Error() != tc.wantErr:
+				t.Errorf("got error %q, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestValidateCompositionRoot(t *testing.T) {
 	issueRefund := ir.UseCaseWiring{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL"}}
 	testCases := []struct {
