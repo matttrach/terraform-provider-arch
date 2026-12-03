@@ -32,6 +32,18 @@ resource "arch_port" "payment_reader" {
   domain = "refunds"
 }
 
+data "arch_edge_scenarios" "issue_refund" {
+  spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
+  scenarios = [
+    {
+      id    = "edge_unknown_payment"
+      given = { payment = "absent" }
+      when  = { payment_id = "pay_missing", amount = "100" }
+      then  = { expect_error = "not_found" }
+    }
+  ]
+}
+
 # Writes application/IssueRefund.go and one test per scenario to
 # application/IssueRefund_test.go (.ts and .spec.ts for TypeScript).
 # In Go, the ports are imported from <module>/domain/<domain>, with <module>
@@ -39,13 +51,17 @@ resource "arch_port" "payment_reader" {
 # The contract and invariants add an IssueRefundInput type with an
 # AmountPositive predicate and Validate, and TestIssueRefundInput, which checks
 # the predicate against each scenario.
+# The edge scenarios are optional. When set, edge_lock_id must match them, and
+# their tests are added after the core scenario tests.
 resource "arch_use_case" "issue_refund" {
-  name         = "IssueRefund"
-  domain       = data.arch_behavior_spec.issue_refund.domain
-  spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
-  scenarios    = data.arch_behavior_spec.issue_refund.scenarios
-  contract     = data.arch_behavior_spec.issue_refund.contract
-  invariants   = data.arch_behavior_spec.issue_refund.invariants
+  name           = "IssueRefund"
+  domain         = data.arch_behavior_spec.issue_refund.domain
+  spec_lock_id   = data.arch_behavior_spec.issue_refund.spec_lock_id
+  scenarios      = data.arch_behavior_spec.issue_refund.scenarios
+  edge_lock_id   = data.arch_edge_scenarios.issue_refund.edge_lock_id
+  edge_scenarios = data.arch_edge_scenarios.issue_refund.scenarios
+  contract       = data.arch_behavior_spec.issue_refund.contract
+  invariants     = data.arch_behavior_spec.issue_refund.invariants
   dependencies = {
     payments = { port = "PaymentReader", method = "GetByID" }
   }

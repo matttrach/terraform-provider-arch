@@ -225,3 +225,16 @@ func TestMemoryCodeClient_WriteUseCaseTestUsesTheTestSymbol(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryCodeClient_WriteUseCaseTestRecordsTheScenarios(t *testing.T) {
+	client := &c.MemoryCodeClient{}
+	path := "application/RefundPayment_test.go"
+	scenarios := []ir.Scenario{{ID: "happy", When: map[string]string{"action": "refund"}}}
+	if err := client.WriteUseCaseTest(path, "go", &ir.UseCase{Name: "RefundPayment"}, scenarios); err != nil {
+		t.Fatal(err)
+	}
+	scenarios[0].ID = "other" // later caller mutations must not leak into the record
+	if diff := cmp.Diff([]ir.Scenario{{ID: "happy", When: map[string]string{"action": "refund"}}}, client.TestScenarios[path]); diff != "" {
+		t.Errorf("TestScenarios mismatch (-want +got):\n%s", diff)
+	}
+}

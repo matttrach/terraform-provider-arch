@@ -431,15 +431,17 @@ func withCreateDiagnostics(r resource.CreateResponse, d ...diag.Diagnostic) reso
 func getConfigValue(t *testing.T, in useCaseInput, scenarios []scenario, overrides map[string]tftypes.Value) tftypes.Value {
 	t.Helper()
 	values := map[string]tftypes.Value{
-		"id":           tftypes.NewValue(tftypes.String, nil),
-		"name":         tftypes.NewValue(tftypes.String, ucName),
-		"spec_lock_id": tftypes.NewValue(tftypes.String, "abc123"),
-		"domain":       tftypes.NewValue(tftypes.String, ucDomain),
-		"scenarios":    getScenariosValue(scenarios),
-		"contract":     getContractValue(in.inputs),
-		"invariants":   getStringMapValue(in.invariants),
-		"dependencies": getDependenciesValue(nil),
-		"fragments":    tftypes.NewValue(tftypes.List{ElementType: getFragmentType()}, nil),
+		"id":             tftypes.NewValue(tftypes.String, nil),
+		"name":           tftypes.NewValue(tftypes.String, ucName),
+		"spec_lock_id":   tftypes.NewValue(tftypes.String, "abc123"),
+		"domain":         tftypes.NewValue(tftypes.String, ucDomain),
+		"scenarios":      getScenariosValue(scenarios),
+		"edge_scenarios": getScenariosValue(nil),
+		"edge_lock_id":   tftypes.NewValue(tftypes.String, nil),
+		"contract":       getContractValue(in.inputs),
+		"invariants":     getStringMapValue(in.invariants),
+		"dependencies":   getDependenciesValue(nil),
+		"fragments":      tftypes.NewValue(tftypes.List{ElementType: getFragmentType()}, nil),
 	}
 	for k, v := range overrides {
 		values[k] = v

@@ -73,6 +73,7 @@ test/
 | `TestCompositionRootTypescript` (`composition_root/typescript`) | `composition_root_basic` | typescript | `ts_target` |
 | `TestUseCaseDependencyRule` (`use_case/dependency_rule`) | `use_case_basic` | go, typescript | `go_target`, `ts_target` |
 | `TestUseCaseInvariants` (`use_case/invariants`) | `use_case_invariants` | go, typescript | `go_target`, `ts_target` |
+| `TestUseCaseEdge` (`use_case/edge`) | `use_case_edge` | go, typescript | `go_target`, `ts_target` |
 | `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
@@ -80,6 +81,7 @@ The adapter tests also check that the adapter declares it implements its port.
 The composition root tests also check that the generated file passes the adapter to the use case constructor. The target suite compiles it, so a wrong binding fails the test.
 The dependency rule test adds a hand-written domain file that imports `adapters/`, and checks that the apply fails and leaves the target untouched.
 The invariants test checks that the use case file declares the `<Name>Input` type with its predicates and validate method, and that the test file holds the input test. The target suite runs that test, so a generated predicate that disagrees with CEL on any scenario fails the test.
+The edge test checks that the use case test holds a case for each core scenario and each edge scenario, bound to the spec by `edge_lock_id`. The target suite runs them all.
 The behavior spec rules test checks that passing CEL rules give a stable `spec_lock_id`, and that a false or invalid rule fails the plan.
 
 ### Adding a test

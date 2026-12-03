@@ -92,28 +92,34 @@ func invariantsAttribute() schema.MapAttribute {
 	}
 }
 
-// ValidateConfig compiles the invariants and evaluates them on the scenarios when all three
-// attributes are known, so errors are reported at plan time.
+// ValidateConfig checks the scenarios when the scenario attributes are known, then compiles the
+// invariants and evaluates them on the scenarios when the contract and invariants are known too,
+// so errors are reported at plan time. Whether edge_scenarios and edge_lock_id are set together
+// is checked even when their values are unknown.
 func (r *useCaseResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var contract types.Object
 	var invariants types.Map
-	var scenarios types.List
+	cfg := scenarioConfigFromConfig(ctx, req.Config.GetAttribute, &resp.Diagnostics)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, contractPath, &contract)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, invariantsPath, &invariants)...)
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, scenariosPath, &scenarios)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if !fullyKnown(ctx, contract) || !fullyKnown(ctx, invariants) || !fullyKnown(ctx, scenarios) {
+	if !cfg.known(ctx) {
+		cfg.checkPair(&resp.Diagnostics)
 		return
 	}
-	compileInvariants(ctx, contract, invariants, scenariosFromModel(ctx, scenarios, &resp.Diagnostics), &resp.Diagnostics)
+	scenarios := cfg.scenarios(ctx, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() || !fullyKnown(ctx, contract) || !fullyKnown(ctx, invariants) {
+		return
+	}
+	compileInvariants(ctx, contract, invariants, scenarios, &resp.Diagnostics)
 }
 
 // compileInvariants validates the contract inputs and invariants, compiles each invariant, and
 // evaluates it on each scenario's when values. It returns nothing when there are no inputs and
 // no invariants.
-func compileInvariants(ctx context.Context, contract types.Object, invariants types.Map, scenarios []ir.Scenario, diags *diag.Diagnostics) ([]ir.Input, []ir.Invariant, []ir.InvariantCase) {
+func compileInvariants(ctx context.Context, contract types.Object, invariants types.Map, scenarios scenarioList, diags *diag.Diagnostics) ([]ir.Input, []ir.Invariant, []ir.InvariantCase) {
 	inputTypes := contractInputTypes(ctx, contract, diags)
 	exprs := make(map[string]string)
 	if !invariants.IsNull() && !invariants.IsUnknown() {
@@ -156,11 +162,11 @@ func compileInvariants(ctx context.Context, contract types.Object, invariants ty
 		return inputs, nil, nil
 	}
 
-	cases := make([]ir.InvariantCase, 0, len(scenarios))
-	for i, s := range scenarios {
+	cases := make([]ir.InvariantCase, 0, len(scenarios.all))
+	for i, s := range scenarios.all {
 		values, err := env.Values(s.When)
 		if err != nil {
-			diags.AddAttributeError(scenariosPath.AtListIndex(i).AtName("when"), "Invalid scenario value",
+			diags.AddAttributeError(scenarios.path(i).AtName("when"), "Invalid scenario value",
 				fmt.Sprintf("Scenario %q: %s. Invariants are evaluated on each scenario's when values, so each must match its input type.", s.ID, err))
 			continue
 		}

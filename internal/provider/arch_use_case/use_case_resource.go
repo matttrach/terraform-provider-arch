@@ -53,15 +53,17 @@ type scenarioModel struct {
 }
 
 type useCaseResourceModel struct {
-	ID           types.String               `tfsdk:"id"`
-	Name         types.String               `tfsdk:"name"`
-	Domain       types.String               `tfsdk:"domain"`
-	SpecLockID   types.String               `tfsdk:"spec_lock_id"`
-	Scenarios    types.List                 `tfsdk:"scenarios"`
-	Contract     types.Object               `tfsdk:"contract"`
-	Invariants   types.Map                  `tfsdk:"invariants"`
-	Dependencies map[string]dependencyModel `tfsdk:"dependencies"`
-	Fragments    types.List                 `tfsdk:"fragments"`
+	ID            types.String               `tfsdk:"id"`
+	Name          types.String               `tfsdk:"name"`
+	Domain        types.String               `tfsdk:"domain"`
+	SpecLockID    types.String               `tfsdk:"spec_lock_id"`
+	Scenarios     types.List                 `tfsdk:"scenarios"`
+	EdgeScenarios types.List                 `tfsdk:"edge_scenarios"`
+	EdgeLockID    types.String               `tfsdk:"edge_lock_id"`
+	Contract      types.Object               `tfsdk:"contract"`
+	Invariants    types.Map                  `tfsdk:"invariants"`
+	Dependencies  map[string]dependencyModel `tfsdk:"dependencies"`
+	Fragments     types.List                 `tfsdk:"fragments"`
 }
 
 func (r *useCaseResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -70,7 +72,8 @@ func (r *useCaseResource) Metadata(ctx context.Context, req resource.MetadataReq
 
 func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. " +
+		MarkdownDescription: "Generates a use case from a behavior spec and synthesizes a test with one case per scenario: the " +
+			"core `scenarios`, then the `edge_scenarios`, which are bound to `spec_lock_id` by `edge_lock_id`. " +
 			"In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. " +
 			"When `contract` has inputs or `invariants` is set, it generates a `<Name>Input` type with one field per input, one " +
 			"predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each " +
@@ -93,30 +96,14 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Required:            true,
 			},
 			"scenarios": schema.ListNestedAttribute{
-				MarkdownDescription: "Core given/when/then scenarios passed from the behavior spec.",
+				MarkdownDescription: "Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`.",
 				Optional:            true,
-				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"id": schema.StringAttribute{
-							Required: true,
-						},
-						"given": schema.MapAttribute{
-							ElementType: types.StringType,
-							Optional:    true,
-						},
-						"when": schema.MapAttribute{
-							ElementType: types.StringType,
-							Required:    true,
-						},
-						"then": schema.MapAttribute{
-							ElementType: types.StringType,
-							Required:    true,
-						},
-					},
-				},
+				NestedObject:        scenarioObject(),
 			},
-			"contract":   contractAttribute(),
-			"invariants": invariantsAttribute(),
+			"edge_scenarios": edgeScenariosAttribute(),
+			"edge_lock_id":   edgeLockIDAttribute(),
+			"contract":       contractAttribute(),
+			"invariants":     invariantsAttribute(),
 			"dependencies": schema.MapNestedAttribute{
 				MarkdownDescription: "Port dependencies for this use case.",
 				Optional:            true,
@@ -295,7 +282,7 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 		return
 	}
 
-	scenarios := scenariosFromModel(ctx, data.Scenarios, diags)
+	scenarios := scenarioConfigFromModel(data).scenarios(ctx, diags)
 	if diags.HasError() {
 		return
 	}
@@ -317,8 +304,8 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 		diags.AddError("Code Generation Error", err.Error())
 		return
 	}
-	if len(scenarios) > 0 {
-		if err := r.codeClient.WriteUseCaseTest(filepath.Join(staging, testFile), r.language, ucIR, scenarios); err != nil {
+	if len(scenarios.all) > 0 {
+		if err := r.codeClient.WriteUseCaseTest(filepath.Join(staging, testFile), r.language, ucIR, scenarios.all); err != nil {
 			diags.AddError("Test Generation Error", err.Error())
 			return
 		}
@@ -337,7 +324,7 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 	}
 
 	refs := r.refs(ucIR.Name, owned{
-		test:      len(scenarios) > 0,
+		test:      len(scenarios.all) > 0,
 		input:     code_client.HasInput(ucIR),
 		inputTest: code_client.HasInputTest(ucIR),
 	})
@@ -362,7 +349,7 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 
 // owned says which optional fragments a use case owns.
 type owned struct {
-	test      bool // the scenario test: the use case has scenarios
+	test      bool // the scenario test: the use case has core or edge scenarios
 	input     bool // <Name>Input: the use case has inputs or invariants
 	inputTest bool // the <Name>Input test: the use case has invariants and scenarios
 }
@@ -370,7 +357,7 @@ type owned struct {
 // ownedFromModel derives the optional fragments a use case owns from its state.
 func ownedFromModel(ctx context.Context, data *useCaseResourceModel) owned {
 	withInvariants := !data.Invariants.IsNull() && !data.Invariants.IsUnknown() && len(data.Invariants.Elements()) > 0
-	withScenarios := hasScenarios(data.Scenarios)
+	withScenarios := hasScenarios(data.Scenarios) || hasScenarios(data.EdgeScenarios)
 	return owned{
 		test:      withScenarios,
 		input:     withInvariants || hasInputs(ctx, data.Contract),

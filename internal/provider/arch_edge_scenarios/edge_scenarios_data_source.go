@@ -8,9 +8,11 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/lockid"
+	"github.com/matttrach/terraform-provider-arch/internal/validator"
 )
 
 // Ensure the implementation satisfies the expected interfaces.
@@ -44,7 +46,10 @@ func (d *edgeScenariosDataSource) Metadata(ctx context.Context, req datasource.M
 
 func (d *edgeScenariosDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Appends non-contradictory defensive BDD scenarios extending spec_lock_id. Produces edge_lock_id.",
+		MarkdownDescription: "Defensive BDD scenarios that extend the behavior spec with lock ID `spec_lock_id`. Produces `edge_lock_id`. " +
+			"Each scenario id must be unique, and no two scenarios may have the same `given` and `when`. Pass `scenarios` and " +
+			"`edge_lock_id` to `arch_use_case` as `edge_scenarios` and `edge_lock_id`, with the same `spec_lock_id`; it checks them " +
+			"against the core scenarios too.",
 		Attributes: map[string]schema.Attribute{
 			"spec_lock_id": schema.StringAttribute{
 				MarkdownDescription: "The SHA-256 lock ID of the behavior specification being extended.",
@@ -97,6 +102,11 @@ func (d *edgeScenariosDataSource) Read(ctx context.Context, req datasource.ReadR
 
 	scenarios := scenariosFromModel(ctx, data.Scenarios, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	// arch_use_case checks the edge scenarios against the core ones; here they are checked against each other.
+	if err := validator.ValidateScenarios(scenarios); err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("scenarios"), "Invalid Scenarios", err.Error())
 		return
 	}
 	// edge_lock_id covers the extended spec and every edge scenario.

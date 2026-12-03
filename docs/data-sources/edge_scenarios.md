@@ -3,12 +3,12 @@
 page_title: "arch_edge_scenarios Data Source - arch"
 subcategory: ""
 description: |-
-  Appends non-contradictory defensive BDD scenarios extending spec_lock_id. Produces edge_lock_id.
+  Defensive BDD scenarios that extend the behavior spec with lock ID spec_lock_id. Produces edge_lock_id. Each scenario id must be unique, and no two scenarios may have the same given and when. Pass scenarios and edge_lock_id to arch_use_case as edge_scenarios and edge_lock_id, with the same spec_lock_id; it checks them against the core scenarios too.
 ---
 
 # arch_edge_scenarios (Data Source)
 
-Appends non-contradictory defensive BDD scenarios extending spec_lock_id. Produces edge_lock_id.
+Defensive BDD scenarios that extend the behavior spec with lock ID `spec_lock_id`. Produces `edge_lock_id`. Each scenario id must be unique, and no two scenarios may have the same `given` and `when`. Pass `scenarios` and `edge_lock_id` to `arch_use_case` as `edge_scenarios` and `edge_lock_id`, with the same `spec_lock_id`; it checks them against the core scenarios too.
 
 ## Example Usage
 

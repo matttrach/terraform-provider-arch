@@ -9,6 +9,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
@@ -131,6 +133,41 @@ func TestEdgeScenariosDataSourceRead(t *testing.T) {
 				}
 				if len(c.Specs) != 0 {
 					t.Errorf("expected Read not to register specs, got %v", c.Specs)
+				}
+			})
+		}
+	})
+	t.Run("Read rejects inconsistent scenarios", func(t *testing.T) {
+		resolved := scenario{id: "resolved", given: unsettled[0].given, when: unsettled[0].when, then: map[string]string{"status": "refunded"}}
+		testCases := []struct {
+			name      string
+			scenarios []scenario
+			want      string
+		}{
+			{
+				"Duplicate id",
+				[]scenario{unsettled[0], {id: "unsettled", when: map[string]string{"action": "void"}, then: map[string]string{}}},
+				`scenario id "unsettled" is used by more than one scenario`,
+			},
+			{
+				"Contradiction",
+				[]scenario{unsettled[0], resolved},
+				`scenario "resolved" contradicts scenario "unsettled": they have the same given and when but a different then`,
+			},
+			{
+				"Duplicate scenario",
+				[]scenario{unsettled[0], {id: "again", given: unsettled[0].given, when: unsettled[0].when, then: unsettled[0].then}},
+				`scenario "again" duplicates scenario "unsettled": they have the same given, when and then`,
+			},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				req := getReadRequest(t, map[string]string{"spec_lock_id": refundLockID}, tc.scenarios)
+				r := getReadResponseContainer(req)
+				(&edgeScenariosDataSource{}).Read(context.Background(), req, &r)
+				want := diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("scenarios"), "Invalid Scenarios", tc.want)}
+				if diff := cmp.Diff(want, r.Diagnostics); diff != "" {
+					t.Errorf("Read() diagnostics mismatch (-want +got):\n%s", diff)
 				}
 			})
 		}
