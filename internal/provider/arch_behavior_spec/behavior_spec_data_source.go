@@ -5,11 +5,14 @@ package arch_behavior_spec
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
@@ -27,6 +30,9 @@ var (
 
 // rulesPath is the path of the security policy rules.
 var rulesPath = path.Root("security_policy").AtName("rules")
+
+// invariantsPath is the path of the domain invariants.
+var invariantsPath = path.Root("invariants")
 
 func NewBehaviorSpecDataSource() datasource.DataSource {
 	return &behaviorSpecDataSource{}
@@ -47,6 +53,7 @@ type behaviorSpecDataSourceModel struct {
 	SecurityPolicy types.Object `tfsdk:"security_policy"`
 	Contract       types.Object `tfsdk:"contract"`
 	Scenarios      types.List   `tfsdk:"scenarios"`
+	Invariants     types.Map    `tfsdk:"invariants"`
 	SpecLockID     types.String `tfsdk:"spec_lock_id"`
 }
 
@@ -180,8 +187,20 @@ func (d *behaviorSpecDataSource) Schema(ctx context.Context, req datasource.Sche
 					},
 				},
 			},
+			"invariants": schema.MapAttribute{
+				MarkdownDescription: "Domain invariants: a map from a snake_case name, such as `amount_positive`, to a CEL expression over the " +
+					"contract inputs that must return a bool, such as `amount > 0`. Inputs of type `string` and `uuid` are CEL strings, " +
+					"`int` is an int, `number` is a double and `bool` is a bool; inputs of other types can't be used. " +
+					"Invariants support literals, inputs, `!`, `&&`, `||`, `?:`, `==`, `!=`, `<`, `<=`, `>`, `>=` (on ints and doubles), " +
+					"`+`, `-`, `*`, unary `-`, `size()`, `startsWith()`, `endsWith()`, `contains()` and `in` over a non-empty list literal. " +
+					"Invariants are type-checked when the configuration is validated, and evaluated on each scenario's `when` values " +
+					"(an input a scenario doesn't set gets its zero value): a value that doesn't match its input type, or an invariant that " +
+					"fails to evaluate, fails the read. An invariant that is false doesn't. `arch_use_case` compiles invariants into code.",
+				ElementType: types.StringType,
+				Optional:    true,
+			},
 			"spec_lock_id": schema.StringAttribute{
-				MarkdownDescription: "The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract and scenarios. " +
+				MarkdownDescription: "The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract, scenarios and invariants. " +
 					"Any change to the spec changes it. Unset optional attributes hash like their defaults, and the order of `required_roles` and `rules` doesn't matter.",
 				Computed: true,
 			},
@@ -196,16 +215,22 @@ func (d *behaviorSpecDataSource) Configure(ctx context.Context, req datasource.C
 	}
 }
 
-// ValidateConfig type-checks each known security policy rule, so a bad rule is reported before the read.
+// ValidateConfig type-checks each known security policy rule and invariant, so a bad one is
+// reported before the read.
 func (d *behaviorSpecDataSource) ValidateConfig(ctx context.Context, req datasource.ValidateConfigRequest, resp *datasource.ValidateConfigResponse) {
+	validateRules(ctx, req.Config, &resp.Diagnostics)
+	validateInvariants(ctx, req.Config, &resp.Diagnostics)
+}
+
+func validateRules(ctx context.Context, config tfsdk.Config, diags *diag.Diagnostics) {
 	var rules types.List
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, rulesPath, &rules)...)
-	if resp.Diagnostics.HasError() || rules.IsNull() || rules.IsUnknown() {
+	diags.Append(config.GetAttribute(ctx, rulesPath, &rules)...)
+	if diags.HasError() || rules.IsNull() || rules.IsUnknown() {
 		return
 	}
 	v, err := validator.New()
 	if err != nil {
-		resp.Diagnostics.AddError("Failed to create the CEL validator", err.Error())
+		diags.AddError("Failed to create the CEL validator", err.Error())
 		return
 	}
 	for i, elem := range rules.Elements() {
@@ -215,9 +240,72 @@ func (d *behaviorSpecDataSource) ValidateConfig(ctx context.Context, req datasou
 		}
 		// A null rule is type-checked as an empty one.
 		if err := v.CompileSecurityPolicyRule(rule.ValueString()); err != nil {
-			resp.Diagnostics.AddAttributeError(rulesPath.AtListIndex(i), "Invalid security policy rule", err.Error())
+			diags.AddAttributeError(rulesPath.AtListIndex(i), "Invalid security policy rule", err.Error())
 		}
 	}
+}
+
+// validateInvariants checks each invariant name, and type-checks each known invariant when the
+// contract input types are known.
+func validateInvariants(ctx context.Context, config tfsdk.Config, diags *diag.Diagnostics) {
+	var invariants types.Map
+	diags.Append(config.GetAttribute(ctx, invariantsPath, &invariants)...)
+	if diags.HasError() || invariants.IsNull() || invariants.IsUnknown() {
+		return
+	}
+	var contract types.Object
+	diags.Append(config.GetAttribute(ctx, path.Root("contract"), &contract)...)
+	if diags.HasError() {
+		return
+	}
+	var env *validator.InvariantEnv
+	if inputs, known := contractInputTypes(ctx, contract, diags); known {
+		var err error
+		if env, err = validator.NewInvariantEnv(inputs); err != nil {
+			diags.AddError("Failed to create the CEL validator", err.Error())
+			return
+		}
+	}
+	elems := invariants.Elements()
+	for _, name := range slices.Sorted(maps.Keys(elems)) {
+		if err := validator.ValidateInvariantName(name); err != nil {
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant name", err.Error())
+			continue
+		}
+		expr, ok := elems[name].(types.String)
+		if !ok || expr.IsUnknown() || env == nil {
+			continue
+		}
+		// A null invariant is type-checked as an empty one.
+		if _, err := env.Compile(expr.ValueString()); err != nil {
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant", err.Error())
+		}
+	}
+}
+
+// contractInputTypes returns the type of each contract input, and false when any of them is unknown.
+func contractInputTypes(ctx context.Context, contract types.Object, diags *diag.Diagnostics) (map[string]string, bool) {
+	if contract.IsNull() || contract.IsUnknown() {
+		return nil, false
+	}
+	var m contractModel
+	diags.Append(contract.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+	if diags.HasError() || m.Inputs.IsUnknown() {
+		return nil, false
+	}
+	inputTypes := make(map[string]string)
+	for name, elem := range m.Inputs.Elements() {
+		obj, ok := elem.(types.Object)
+		if !ok || obj.IsUnknown() {
+			return nil, false
+		}
+		typ, ok := obj.Attributes()["type"].(types.String)
+		if !ok || typ.IsUnknown() {
+			return nil, false
+		}
+		inputTypes[name] = typ.ValueString()
+	}
+	return inputTypes, true
 }
 
 func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
@@ -269,11 +357,13 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 		SecurityPolicy: securityPolicyFromModel(ctx, data.SecurityPolicy, &resp.Diagnostics),
 		Contract:       contractFromModel(ctx, data.Contract, &resp.Diagnostics),
 		Scenarios:      irScenarios,
+		Invariants:     stringMapFromModel(ctx, data.Invariants, &resp.Diagnostics),
 	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	checkSecurityPolicyRules(spec.SecurityPolicy, &resp.Diagnostics)
+	checkInvariants(spec, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -344,6 +434,61 @@ func checkSecurityPolicyRules(policy lockid.SecurityPolicy, diags *diag.Diagnost
 				fmt.Sprintf("Rule %q evaluates to false for this security policy.", rule))
 		}
 	}
+}
+
+// checkInvariants compiles each invariant and evaluates it on each scenario's when values. It adds
+// an error for an invalid invariant, a when value that doesn't match its input type, and an
+// invariant that fails to evaluate, but not for an invariant that is false: scenarios may
+// describe inputs the use case rejects.
+func checkInvariants(spec lockid.Spec, diags *diag.Diagnostics) {
+	if len(spec.Invariants) == 0 {
+		return
+	}
+	inputTypes := make(map[string]string, len(spec.Contract.Inputs))
+	for name, in := range spec.Contract.Inputs {
+		inputTypes[name] = in.Type
+	}
+	env, err := validator.NewInvariantEnv(inputTypes)
+	if err != nil {
+		diags.AddError("Failed to create the CEL validator", err.Error())
+		return
+	}
+	var compiled []string
+	for _, name := range slices.Sorted(maps.Keys(spec.Invariants)) {
+		if err := validator.ValidateInvariantName(name); err != nil {
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant name", err.Error())
+			continue
+		}
+		if _, err := env.Compile(spec.Invariants[name]); err != nil {
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant", err.Error())
+			continue
+		}
+		compiled = append(compiled, name)
+	}
+	for i, s := range spec.Scenarios {
+		values, err := env.Values(s.When)
+		if err != nil {
+			diags.AddAttributeError(path.Root("scenarios").AtListIndex(i).AtName("when"), "Invalid scenario value",
+				fmt.Sprintf("Scenario %q: %s. Invariants are evaluated on each scenario's when values, so each must match its input type.", s.ID, err))
+			continue
+		}
+		for _, name := range compiled {
+			if _, err := env.Eval(spec.Invariants[name], values); err != nil {
+				diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invariant failed to evaluate",
+					fmt.Sprintf("Scenario %q: %s", s.ID, err))
+			}
+		}
+	}
+}
+
+// stringMapFromModel converts a map of strings, returning nil for an unset map.
+func stringMapFromModel(ctx context.Context, m types.Map, diags *diag.Diagnostics) map[string]string {
+	if m.IsNull() || m.IsUnknown() {
+		return nil
+	}
+	var out map[string]string
+	diags.Append(m.ElementsAs(ctx, &out, false)...)
+	return out
 }
 
 // contractFromModel converts the contract object. An unset sensitive is false, and an unset

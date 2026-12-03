@@ -3,12 +3,12 @@
 page_title: "arch_use_case Resource - arch"
 subcategory: ""
 description: |-
-  Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. In Go it also generates a New<Name> constructor that takes the dependencies, so the composition root can inject them.
+  Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. In Go it also generates a New<Name> constructor that takes the dependencies, so the composition root can inject them. When contract has inputs or invariants is set, it generates a <Name>Input type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario.
 ---
 
 # arch_use_case (Resource)
 
-Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them.
+Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. When `contract` has inputs or `invariants` is set, it generates a `<Name>Input` type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario.
 
 ## Example Usage
 
@@ -24,15 +24,19 @@ data "arch_behavior_spec" "issue_refund" {
   contract = {
     inputs = {
       payment_id = { type = "uuid", required = true }
+      amount     = { type = "int", required = true }
     }
     outputs = {
       status = { type = "string" }
     }
   }
+  invariants = {
+    amount_positive = "amount > 0"
+  }
   scenarios = [
     {
       id   = "core_valid_refund"
-      when = { payment_id = "pay_01" }
+      when = { payment_id = "pay_01", amount = "100" }
       then = { expect_success = "true" }
     }
   ]
@@ -47,11 +51,16 @@ resource "arch_port" "payment_reader" {
 # application/IssueRefund_test.go (.ts and .spec.ts for TypeScript).
 # In Go, the ports are imported from <module>/domain/<domain>, with <module>
 # read from the target's go.mod.
+# The contract and invariants add an IssueRefundInput type with an
+# AmountPositive predicate and Validate, and TestIssueRefundInput, which checks
+# the predicate against each scenario.
 resource "arch_use_case" "issue_refund" {
   name         = "IssueRefund"
   domain       = data.arch_behavior_spec.issue_refund.domain
   spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
   scenarios    = data.arch_behavior_spec.issue_refund.scenarios
+  contract     = data.arch_behavior_spec.issue_refund.contract
+  invariants   = data.arch_behavior_spec.issue_refund.invariants
   dependencies = {
     payments = { port = "PaymentReader", method = "GetByID" }
   }
@@ -70,13 +79,46 @@ resource "arch_use_case" "issue_refund" {
 
 ### Optional
 
+- `contract` (Attributes) The input and output contracts passed from the behavior spec. Each input becomes a field of the generated `<Name>Input` type; inputs must be snake_case and of type `string`, `uuid`, `int`, `number` or `bool`. Outputs are not used yet. (see [below for nested schema](#nestedatt--contract))
 - `dependencies` (Attributes Map) Port dependencies for this use case. (see [below for nested schema](#nestedatt--dependencies))
+- `invariants` (Map of String) The domain invariants passed from the behavior spec: a map from a snake_case name to a CEL expression over the contract inputs that returns a bool. Each one becomes a predicate method of `<Name>Input`, and `Validate()` (Go) or `validate()` (TypeScript) fails when any of them is false. The provider evaluates each invariant on each scenario's `when` values and generates a test that checks the generated code gets the same results.
 - `scenarios` (Attributes List) Core given/when/then scenarios passed from the behavior spec. (see [below for nested schema](#nestedatt--scenarios))
 
 ### Read-Only
 
 - `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
 - `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
+
+<a id="nestedatt--contract"></a>
+### Nested Schema for `contract`
+
+Required:
+
+- `inputs` (Attributes Map) (see [below for nested schema](#nestedatt--contract--inputs))
+- `outputs` (Attributes Map) (see [below for nested schema](#nestedatt--contract--outputs))
+
+<a id="nestedatt--contract--inputs"></a>
+### Nested Schema for `contract.inputs`
+
+Required:
+
+- `required` (Boolean)
+- `type` (String)
+
+Optional:
+
+- `max_len` (Number)
+- `sensitive` (Boolean)
+
+
+<a id="nestedatt--contract--outputs"></a>
+### Nested Schema for `contract.outputs`
+
+Required:
+
+- `type` (String)
+
+
 
 <a id="nestedatt--dependencies"></a>
 ### Nested Schema for `dependencies`

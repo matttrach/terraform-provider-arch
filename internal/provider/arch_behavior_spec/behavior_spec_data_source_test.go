@@ -119,6 +119,9 @@ func TestBehaviorSpecDataSourceSchema(t *testing.T) {
 				if a, ok := policy.Attributes["rules"].(schema.ListAttribute); !ok || !a.IsOptional() || !a.ElementType.Equal(types.StringType) {
 					t.Errorf("expected security_policy.rules to be an optional list of strings")
 				}
+				if a, ok := r.Schema.Attributes["invariants"].(schema.MapAttribute); !ok || !a.IsOptional() || !a.ElementType.Equal(types.StringType) {
+					t.Errorf("expected invariants to be an optional map of strings")
+				}
 			})
 		}
 	})
@@ -274,6 +277,213 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("Invariants are hashed and evaluated, but a false invariant does not fail the read", func(t *testing.T) {
+		c := useCoordinator(t)
+		invariants := map[string]string{"amount_positive": "amount > 0", "id_set": `payment_id != ""`}
+		// zero leaves payment_id unset and sets amount to 0, so neither invariant holds.
+		scenarios := []scenario{{id: "zero", when: map[string]string{"amount": "0", "reason": "not an input"}, then: map[string]string{"status": "rejected"}}}
+		req := datasource.ReadRequest{
+			Config: tfsdk.Config{
+				Raw: getObjectValueFull(map[string]string{"domain": "refunds", "use_case": "IssueRefund"}, scenarios,
+					getSecurityPolicyValueWith(getRulesValue()), getInvariantContractValue(), getStringMapValue(invariants)),
+				Schema: getDataSourceSchema().Schema,
+			},
+		}
+		scenariosIR := []ir.Scenario{{
+			ID:    "zero",
+			Given: map[string]string{},
+			When:  map[string]string{"amount": "0", "reason": "not an input"},
+			Then:  map[string]string{"status": "rejected"},
+		}}
+		rateLimit := int64(5)
+		want := lockid.SpecLockID(lockid.Spec{
+			Domain:  "refunds",
+			UseCase: "IssueRefund",
+			SecurityPolicy: lockid.SecurityPolicy{
+				Authentication: "jwt",
+				RequiredRoles:  []string{"refund_agent"},
+				TenantScoped:   true,
+				RateLimitRPS:   &rateLimit,
+				AuditLog:       true,
+			},
+			Contract:   invariantContract,
+			Scenarios:  scenariosIR,
+			Invariants: invariants,
+		})
+		r := getReadResponseContainer(req)
+		ds := behaviorSpecDataSource{}
+		ds.Read(context.Background(), req, &r)
+		if r.Diagnostics.HasError() {
+			t.Fatalf("Read() diagnostics: %v", r.Diagnostics)
+		}
+		var got string
+		r.Diagnostics.Append(r.State.GetAttribute(context.Background(), path.Root("spec_lock_id"), &got)...)
+		if got != want {
+			t.Errorf("spec_lock_id = %s; want %s", got, want)
+		}
+		assertSpec(t, c, want, scenariosIR)
+	})
+
+	t.Run("An invariant that can't be evaluated fails the read", func(t *testing.T) {
+		testCases := []struct {
+			name       string
+			invariants map[string]string
+			when       map[string]string
+			path       path.Path
+			detail     string
+		}{
+			{
+				"a when value that is not an int",
+				map[string]string{"amount_positive": "amount > 0"},
+				map[string]string{"amount": "abc"},
+				path.Root("scenarios").AtListIndex(0).AtName("when"),
+				`Scenario "overflows": input amount: "abc" is not an int`,
+			},
+			{
+				"an invariant that fails to evaluate",
+				map[string]string{"amount_positive": "amount > 0", "huge": "amount * 9223372036854775807 > 0"},
+				map[string]string{"amount": "2"},
+				path.Root("invariants").AtMapKey("huge"),
+				`Scenario "overflows": `,
+			},
+			{
+				"an invalid invariant",
+				map[string]string{"uses_tags": "size(tags) > 0"},
+				map[string]string{"amount": "2"},
+				path.Root("invariants").AtMapKey("uses_tags"),
+				"undeclared reference to 'tags'",
+			},
+			{
+				"an invariant name that is not snake_case",
+				map[string]string{"AmountPositive": "amount > 0"},
+				map[string]string{"amount": "2"},
+				path.Root("invariants").AtMapKey("AmountPositive"),
+				"must be snake_case",
+			},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				c := useCoordinator(t)
+				scenarios := []scenario{{id: "overflows", when: tc.when, then: map[string]string{"status": "rejected"}}}
+				req := datasource.ReadRequest{
+					Config: tfsdk.Config{
+						Raw: getObjectValueFull(map[string]string{"domain": "refunds", "use_case": "IssueRefund"}, scenarios,
+							getSecurityPolicyValue(), getInvariantContractValue(), getStringMapValue(tc.invariants)),
+						Schema: getDataSourceSchema().Schema,
+					},
+				}
+				r := getReadResponseContainer(req)
+				ds := behaviorSpecDataSource{}
+				ds.Read(context.Background(), req, &r)
+				if r.Diagnostics.ErrorsCount() != 1 {
+					t.Fatalf("expected one error, got %v", r.Diagnostics)
+				}
+				d := r.Diagnostics.Errors()[0]
+				if withPath, ok := d.(diag.DiagnosticWithPath); !ok || !withPath.Path().Equal(tc.path) {
+					t.Errorf("expected the error at %s, got %v", tc.path, d)
+				}
+				if !strings.Contains(d.Detail(), tc.detail) {
+					t.Errorf("expected the detail to contain %q, got %q", tc.detail, d.Detail())
+				}
+				if len(c.Specs) != 0 {
+					t.Errorf("expected no spec registered, got %v", c.Specs)
+				}
+			})
+		}
+	})
+}
+
+func TestBehaviorSpecDataSourceValidateConfigInvariants(t *testing.T) {
+	invariantsPath := path.Root("invariants")
+	stringMap := tftypes.Map{ElementType: tftypes.String}
+	testCases := []struct {
+		name       string
+		contract   tftypes.Value
+		invariants tftypes.Value
+		// want maps the name of each invalid invariant to part of its error detail.
+		want map[string]string
+	}{
+		{
+			"valid invariants",
+			getInvariantContractValue(),
+			getStringMapValue(map[string]string{"amount_positive": "amount > 0", "id_set": `payment_id != ""`}),
+			nil,
+		},
+		{"no invariants", getInvariantContractValue(), tftypes.NewValue(stringMap, nil), nil},
+		{"unknown invariants", getInvariantContractValue(), tftypes.NewValue(stringMap, tftypes.UnknownValue), nil},
+		{
+			"an unknown invariant",
+			getInvariantContractValue(),
+			tftypes.NewValue(stringMap, map[string]tftypes.Value{"amount_positive": tftypes.NewValue(tftypes.String, tftypes.UnknownValue)}),
+			nil,
+		},
+		{
+			"invalid invariants",
+			getInvariantContractValue(),
+			getStringMapValue(map[string]string{
+				"AmountPositive": "amount > 0",
+				"not_bool":       "amount",
+				"uses_tags":      "size(tags) > 0",
+				"divides":        "amount / 2 > 0",
+				"empty":          "",
+			}),
+			map[string]string{
+				"AmountPositive": "must be snake_case",
+				"not_bool":       "must return a bool, not int",
+				"uses_tags":      "undeclared reference to 'tags'",
+				"divides":        "the / operator is not supported",
+				"empty":          "empty",
+			},
+		},
+		{
+			"an unknown contract only checks names",
+			tftypes.NewValue(getContractType(), tftypes.UnknownValue),
+			getStringMapValue(map[string]string{"AmountPositive": "nonsense", "uses_unknown": "nonsense"}),
+			map[string]string{"AmountPositive": "must be snake_case"},
+		},
+		{
+			"an unknown input type only checks names",
+			getInvariantContractValueWith(tftypes.NewValue(tftypes.String, tftypes.UnknownValue)),
+			getStringMapValue(map[string]string{"amount_positive": "amount > 0"}),
+			nil,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := datasource.ValidateConfigRequest{
+				Config: tfsdk.Config{
+					Raw: getObjectValueFull(map[string]string{"domain": "refunds", "use_case": "IssueRefund"}, nil,
+						getSecurityPolicyValue(), tc.contract, tc.invariants),
+					Schema: getDataSourceSchema().Schema,
+				},
+			}
+			r := datasource.ValidateConfigResponse{}
+			ds := behaviorSpecDataSource{}
+			ds.ValidateConfig(context.Background(), req, &r)
+			if r.Diagnostics.ErrorsCount() != len(tc.want) {
+				t.Fatalf("expected %d errors, got %v", len(tc.want), r.Diagnostics)
+			}
+			for _, d := range r.Diagnostics.Errors() {
+				withPath, ok := d.(diag.DiagnosticWithPath)
+				if !ok {
+					t.Fatalf("expected an attribute error, got %v", d)
+				}
+				matched := false
+				for name, detail := range tc.want {
+					if withPath.Path().Equal(invariantsPath.AtMapKey(name)) {
+						matched = true
+						if !strings.Contains(d.Detail(), detail) {
+							t.Errorf("expected the error at invariant %s to contain %q, got %q", name, detail, d.Detail())
+						}
+					}
+				}
+				if !matched {
+					t.Errorf("unexpected error at %s: %v", withPath.Path(), d)
+				}
+			}
+		})
+	}
 }
 
 func TestBehaviorSpecDataSourceValidateConfig(t *testing.T) {
@@ -394,10 +604,16 @@ func getObjectValue(data map[string]string, scenarios []scenario) tftypes.Value 
 
 // getObjectValueWith is getObjectValue with a custom security policy and contract.
 func getObjectValueWith(data map[string]string, scenarios []scenario, policy, contract tftypes.Value) tftypes.Value {
+	return getObjectValueFull(data, scenarios, policy, contract, getStringMapValue(nil))
+}
+
+// getObjectValueFull is getObjectValueWith with custom invariants.
+func getObjectValueFull(data map[string]string, scenarios []scenario, policy, contract, invariants tftypes.Value) tftypes.Value {
 	values := map[string]tftypes.Value{
 		"security_policy": policy,
 		"contract":        contract,
 		"scenarios":       getScenariosValue(scenarios),
+		"invariants":      invariants,
 	}
 	for _, key := range []string{"domain", "use_case", "spec_lock_id"} {
 		if value, ok := data[key]; ok {
@@ -486,6 +702,41 @@ func getContractValue() tftypes.Value {
 	})
 }
 
+// getInputValue builds a required contract input of the given type.
+func getInputValue(typ tftypes.Value) tftypes.Value {
+	return tftypes.NewValue(getInputType(), map[string]tftypes.Value{
+		"type":      typ,
+		"required":  tftypes.NewValue(tftypes.Bool, true),
+		"sensitive": tftypes.NewValue(tftypes.Bool, nil),
+		"max_len":   tftypes.NewValue(tftypes.Number, nil),
+	})
+}
+
+// getInvariantContractValue is a contract whose inputs cover the types invariants can use, plus
+// one (tags) that they can't.
+func getInvariantContractValue() tftypes.Value {
+	return getInvariantContractValueWith(tftypes.NewValue(tftypes.String, "int"))
+}
+
+// getInvariantContractValueWith is getInvariantContractValue with a custom type for amount.
+func getInvariantContractValueWith(amountType tftypes.Value) tftypes.Value {
+	return tftypes.NewValue(getContractType(), map[string]tftypes.Value{
+		"inputs": tftypes.NewValue(tftypes.Map{ElementType: getInputType()}, map[string]tftypes.Value{
+			"amount":     getInputValue(amountType),
+			"payment_id": getInputValue(tftypes.NewValue(tftypes.String, "uuid")),
+			"tags":       getInputValue(tftypes.NewValue(tftypes.String, "list")),
+		}),
+		"outputs": tftypes.NewValue(tftypes.Map{ElementType: getOutputType()}, map[string]tftypes.Value{}),
+	})
+}
+
+// invariantContract is the lockid form of getInvariantContractValue.
+var invariantContract = lockid.Contract{Inputs: map[string]lockid.Input{
+	"amount":     {Type: "int", Required: true},
+	"payment_id": {Type: "uuid", Required: true},
+	"tags":       {Type: "list", Required: true},
+}}
+
 func getReadRequest(t *testing.T, data map[string]string, scenarios []scenario) datasource.ReadRequest {
 	t.Helper()
 	return datasource.ReadRequest{
@@ -553,6 +804,7 @@ func getAttributeTypes() tftypes.Object {
 		"security_policy": getSecurityPolicyType(),
 		"contract":        getContractType(),
 		"scenarios":       tftypes.List{ElementType: getScenarioType()},
+		"invariants":      tftypes.Map{ElementType: tftypes.String},
 		"spec_lock_id":    tftypes.String,
 	}}
 }
