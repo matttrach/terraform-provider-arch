@@ -3,6 +3,7 @@
 package validator
 
 import (
+	"errors"
 	"fmt"
 	"go/token"
 	"strings"
@@ -10,14 +11,40 @@ import (
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
-// ValidateDependencyInversion checks that domain elements don't depend on outer layers.
-func ValidateDependencyInversion(domainImports []string) error {
-	for _, imp := range domainImports {
-		if strings.HasPrefix(imp, "application/") || strings.HasPrefix(imp, "adapters/") || strings.HasPrefix(imp, "cmd/") {
-			return fmt.Errorf("dependency inversion violation: domain cannot import %s", imp)
+// layerDepth orders the Clean Architecture layers from the inside out. A layer may depend only on
+// layers at its own depth or deeper. cmd (Go) and app (TypeScript) are the composition root.
+var layerDepth = map[string]int{
+	"domain":      0,
+	"application": 1,
+	"adapters":    2,
+	"cmd":         3,
+	"app":         3,
+}
+
+// ValidateDependencyRule checks one file's imports against the dependency rule: domain must not
+// depend on application, adapters or the composition root; application must not depend on
+// adapters or the composition root; adapters must not depend on the composition root. file and
+// imports are slash-separated paths relative to the repository root; imports outside the layers,
+// such as the standard library, are ignored. Every violation is reported.
+func ValidateDependencyRule(file string, imports []string) error {
+	fileLayer := firstSegment(file)
+	fileDepth, ok := layerDepth[fileLayer]
+	if !ok {
+		return nil
+	}
+	var errs []error
+	for _, imp := range imports {
+		impLayer := firstSegment(imp)
+		if impDepth, ok := layerDepth[impLayer]; ok && impDepth > fileDepth {
+			errs = append(errs, fmt.Errorf("%s imports %s: %s must not depend on %s", file, imp, fileLayer, impLayer))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+func firstSegment(p string) string {
+	first, _, _ := strings.Cut(p, "/")
+	return first
 }
 
 // ValidateUseCase ensures the use case only depends on defined ports, and that its

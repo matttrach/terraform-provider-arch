@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/matttrach/terraform-provider-arch/internal/ast/ts_ast"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
@@ -529,6 +530,51 @@ func TestTypeCheck(t *testing.T) {
 		}
 		if len(diagnostics) != 0 {
 			t.Errorf("expected the non-strict tsconfig to allow implicit any, got:\n%s", strings.Join(diagnostics, "\n"))
+		}
+	})
+}
+
+func TestImports(t *testing.T) {
+	t.Run("Lists every module specifier a file depends on, in source order", func(t *testing.T) {
+		root := t.TempDir()
+		writeTarget(t, root, map[string]string{
+			"domain/refunds/Refund.ts": "import { Money } from \"./Money.js\";\n" +
+				"import type { PaymentReader } from \"../../adapters/PaymentReaderSQL.js\";\n" +
+				"import \"./polyfill.js\";\n" +
+				"// import { Ignored } from \"../../app/Commented.js\";\n" +
+				"const note = \"import { NotReal } from '../../app/InString.js'\";\n" +
+				"export { Rate } from \"../../application/Rate.js\";\n" +
+				"export * from \"node:crypto\";\n" +
+				"export async function load() {\n  return import(\"../../app/RefundsAPI.js\");\n}\n" +
+				"const legacy = require(\"../../adapters/Legacy\");\n",
+			"domain/refunds/Money.ts": "export type Money = number;\n",
+		})
+		refund := filepath.Join(root, "domain", "refunds", "Refund.ts")
+		money := filepath.Join(root, "domain", "refunds", "Money.ts")
+		got, err := ts_ast.Imports([]string{refund, money})
+		if err != nil {
+			t.Fatalf("Imports() error: %v", err)
+		}
+		want := map[string][]string{
+			refund: {
+				"./Money.js",
+				"../../adapters/PaymentReaderSQL.js",
+				"./polyfill.js",
+				"../../application/Rate.js",
+				"node:crypto",
+				"../../app/RefundsAPI.js",
+				"../../adapters/Legacy",
+			},
+			money: {},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Imports() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("Reports a file it cannot read", func(t *testing.T) {
+		if _, err := ts_ast.Imports([]string{filepath.Join(t.TempDir(), "Missing.ts")}); err == nil {
+			t.Error("expected an error for a missing file")
 		}
 	})
 }

@@ -49,8 +49,13 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 var typeScriptLayers = []string{"domain", "application", "adapters", "app"}
 
 // Verify runs tests inside the staging workspace to ensure changes are valid.
-// A TypeScript target is type-checked first, because its test runner only strips types.
+// The dependency rule is checked first, so a layer that imports outward fails even when it
+// compiles. A TypeScript target is then type-checked, because its test runner only strips types.
 func (s *StagingWorkspace) Verify(language string) error {
+	if err := checkDependencyRule(s.StagingPath, language); err != nil {
+		return fmt.Errorf("shadow staging dependency rule failed:\n%w", err)
+	}
+
 	var cmd *exec.Cmd
 	if language == "typescript" {
 		diagnostics, err := ts_ast.TypeCheck(s.StagingPath, typeScriptLayers)

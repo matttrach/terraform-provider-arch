@@ -245,3 +245,15 @@ func TypeCheck(dir string, layers []string) ([]string, error) {
 	}
 	return res.Diagnostics, nil
 }
+
+// Imports returns the module specifiers each file imports or re-exports, keyed by the paths given,
+// in source order. Type-only imports, dynamic import() and require() calls are included.
+func Imports(files []string) (map[string][]string, error) {
+	var res struct {
+		Imports map[string][]string `json:"imports"`
+	}
+	if err := callSidecar("Imports", map[string]interface{}{"files": files}, &res); err != nil {
+		return nil, err
+	}
+	return res.Imports, nil
+}

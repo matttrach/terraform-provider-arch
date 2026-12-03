@@ -6,18 +6,24 @@ import (
 	"context"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/lockid"
 )
+
+// policyRule is the security policy rule of the fixture config. The fixture policy satisfies it.
+const policyRule = `!tenant_scoped || audit_log`
 
 // specLockID is the lock ID Read must produce for the fixture config with these scenarios. It
 // mirrors every field of getSecurityPolicyValue and getContractValue, so a field that Read leaves
@@ -33,6 +39,7 @@ func specLockID(scenarios []ir.Scenario) string {
 			TenantScoped:   true,
 			RateLimitRPS:   &rateLimit,
 			AuditLog:       true,
+			Rules:          []string{policyRule},
 		},
 		Contract: lockid.Contract{
 			Inputs:  map[string]lockid.Input{"payment_id": {Type: "string", Required: true, Sensitive: true, MaxLen: &maxLen}},
@@ -107,6 +114,10 @@ func TestBehaviorSpecDataSourceSchema(t *testing.T) {
 				}
 				if a, ok := r.Schema.Attributes["spec_lock_id"].(schema.StringAttribute); !ok || !a.IsComputed() || a.IsOptional() {
 					t.Errorf("expected spec_lock_id to be computed only")
+				}
+				policy, _ := r.Schema.Attributes["security_policy"].(schema.SingleNestedAttribute)
+				if a, ok := policy.Attributes["rules"].(schema.ListAttribute); !ok || !a.IsOptional() || !a.ElementType.Equal(types.StringType) {
+					t.Errorf("expected security_policy.rules to be an optional list of strings")
 				}
 			})
 		}
@@ -187,6 +198,7 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 			"tenant_scoped":  tftypes.NewValue(tftypes.Bool, false),
 			"rate_limit_rps": tftypes.NewValue(tftypes.Number, nil),
 			"audit_log":      tftypes.NewValue(tftypes.Bool, false),
+			"rules":          tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
 		})
 		contract := tftypes.NewValue(getContractType(), map[string]tftypes.Value{
 			"inputs": tftypes.NewValue(tftypes.Map{ElementType: getInputType()}, map[string]tftypes.Value{
@@ -220,6 +232,113 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 			t.Errorf("spec_lock_id = %s; want %s", got, want)
 		}
 	})
+
+	t.Run("A security policy rule that does not hold fails the read", func(t *testing.T) {
+		testCases := []struct {
+			name   string
+			rules  []string
+			index  int
+			detail string
+		}{
+			{"a false rule", []string{policyRule, `authentication == "none"`}, 1, `Rule "authentication == \"none\"" evaluates to false for this security policy.`},
+			{"a rule that fails to evaluate", []string{`required_roles[3] == "admin"`}, 0, "index out of bounds"},
+			{"an invalid rule", []string{"rate_limit_rps"}, 0, "must return a bool, not int"},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				c := useCoordinator(t)
+				policy := getSecurityPolicyValueWith(getRulesValue(tc.rules...))
+				req := datasource.ReadRequest{
+					Config: tfsdk.Config{
+						Raw:    getObjectValueWith(map[string]string{"domain": "refunds", "use_case": "IssueRefund"}, happyPath, policy, getContractValue()),
+						Schema: getDataSourceSchema().Schema,
+					},
+				}
+				r := getReadResponseContainer(req)
+				ds := behaviorSpecDataSource{}
+				ds.Read(context.Background(), req, &r)
+				if r.Diagnostics.ErrorsCount() != 1 {
+					t.Fatalf("expected one error, got %v", r.Diagnostics)
+				}
+				d := r.Diagnostics.Errors()[0]
+				wantPath := path.Root("security_policy").AtName("rules").AtListIndex(tc.index)
+				if withPath, ok := d.(diag.DiagnosticWithPath); !ok || !withPath.Path().Equal(wantPath) {
+					t.Errorf("expected the error at %s, got %v", wantPath, d)
+				}
+				if !strings.Contains(d.Detail(), tc.detail) {
+					t.Errorf("expected the detail to contain %q, got %q", tc.detail, d.Detail())
+				}
+				if len(c.Specs) != 0 {
+					t.Errorf("expected no spec registered, got %v", c.Specs)
+				}
+			})
+		}
+	})
+}
+
+func TestBehaviorSpecDataSourceValidateConfig(t *testing.T) {
+	rulesPath := path.Root("security_policy").AtName("rules")
+	stringList := tftypes.List{ElementType: tftypes.String}
+	testCases := []struct {
+		name   string
+		policy tftypes.Value
+		// want maps the list index of each invalid rule to part of its error detail.
+		want map[int]string
+	}{
+		{"valid rules", getSecurityPolicyValueWith(getRulesValue(policyRule, `size(required_roles) > 0`)), nil},
+		{"no rules", getSecurityPolicyValueWith(tftypes.NewValue(stringList, nil)), nil},
+		{"unknown rules", getSecurityPolicyValueWith(tftypes.NewValue(stringList, tftypes.UnknownValue)), nil},
+		{
+			"an unknown rule",
+			getSecurityPolicyValueWith(tftypes.NewValue(stringList, []tftypes.Value{tftypes.NewValue(tftypes.String, tftypes.UnknownValue)})),
+			nil,
+		},
+		{"an unknown security policy", tftypes.NewValue(getSecurityPolicyType(), tftypes.UnknownValue), nil},
+		{
+			"invalid rules",
+			getSecurityPolicyValueWith(getRulesValue(policyRule, "mfa_required", "rate_limit_rps", "")),
+			map[int]string{1: "undeclared reference to 'mfa_required'", 2: "must return a bool, not int", 3: "empty"},
+		},
+		{
+			"a null rule",
+			getSecurityPolicyValueWith(tftypes.NewValue(stringList, []tftypes.Value{tftypes.NewValue(tftypes.String, nil)})),
+			map[int]string{0: "empty"},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := datasource.ValidateConfigRequest{
+				Config: tfsdk.Config{
+					Raw:    getObjectValueWith(map[string]string{"domain": "refunds", "use_case": "IssueRefund"}, nil, tc.policy, getContractValue()),
+					Schema: getDataSourceSchema().Schema,
+				},
+			}
+			r := datasource.ValidateConfigResponse{}
+			ds := behaviorSpecDataSource{}
+			ds.ValidateConfig(context.Background(), req, &r)
+			if r.Diagnostics.ErrorsCount() != len(tc.want) {
+				t.Fatalf("expected %d errors, got %v", len(tc.want), r.Diagnostics)
+			}
+			for _, d := range r.Diagnostics.Errors() {
+				withPath, ok := d.(diag.DiagnosticWithPath)
+				if !ok {
+					t.Fatalf("expected an attribute error, got %v", d)
+				}
+				matched := false
+				for index, detail := range tc.want {
+					if withPath.Path().Equal(rulesPath.AtListIndex(index)) {
+						matched = true
+						if !strings.Contains(d.Detail(), detail) {
+							t.Errorf("expected the error at rule %d to contain %q, got %q", index, detail, d.Detail())
+						}
+					}
+				}
+				if !matched {
+					t.Errorf("unexpected error at %s: %v", withPath.Path(), d)
+				}
+			}
+		})
+	}
 }
 
 // *** Test Helper Functions *** //
@@ -322,6 +441,11 @@ func getScenariosValue(scenarios []scenario) tftypes.Value {
 
 // getSecurityPolicyValue is a fixed policy that sets every attribute, so the lock ID test covers each one.
 func getSecurityPolicyValue() tftypes.Value {
+	return getSecurityPolicyValueWith(getRulesValue(policyRule))
+}
+
+// getSecurityPolicyValueWith is getSecurityPolicyValue with custom rules.
+func getSecurityPolicyValueWith(rules tftypes.Value) tftypes.Value {
 	return tftypes.NewValue(getSecurityPolicyType(), map[string]tftypes.Value{
 		"authentication": tftypes.NewValue(tftypes.String, "jwt"),
 		"required_roles": tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, []tftypes.Value{
@@ -330,7 +454,17 @@ func getSecurityPolicyValue() tftypes.Value {
 		"tenant_scoped":  tftypes.NewValue(tftypes.Bool, true),
 		"rate_limit_rps": tftypes.NewValue(tftypes.Number, int64(5)),
 		"audit_log":      tftypes.NewValue(tftypes.Bool, true),
+		"rules":          rules,
 	})
+}
+
+// getRulesValue builds a known rules list.
+func getRulesValue(rules ...string) tftypes.Value {
+	elems := make([]tftypes.Value, 0, len(rules))
+	for _, rule := range rules {
+		elems = append(elems, tftypes.NewValue(tftypes.String, rule))
+	}
+	return tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, elems)
 }
 
 // getContractValue is a fixed contract that sets every attribute, so the lock ID test covers each one.
@@ -386,6 +520,7 @@ func getSecurityPolicyType() tftypes.Object {
 		"tenant_scoped":  tftypes.Bool,
 		"rate_limit_rps": tftypes.Number,
 		"audit_log":      tftypes.Bool,
+		"rules":          tftypes.List{ElementType: tftypes.String},
 	}}
 }
 

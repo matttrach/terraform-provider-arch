@@ -20,6 +20,8 @@ data "arch_behavior_spec" "issue_refund" {
     authentication = "jwt_bearer"
     tenant_scoped  = true
     audit_log      = true
+    # CEL rules the policy must satisfy; a false rule fails the read.
+    rules = ["!tenant_scoped || audit_log"]
   }
   contract = {
     inputs = {
@@ -55,7 +57,7 @@ data "arch_behavior_spec" "issue_refund" {
 
 ### Read-Only
 
-- `spec_lock_id` (String) The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract and scenarios. Any change to the spec changes it. Unset optional attributes hash like their defaults, and `required_roles` order doesn't matter.
+- `spec_lock_id` (String) The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract and scenarios. Any change to the spec changes it. Unset optional attributes hash like their defaults, and the order of `required_roles` and `rules` doesn't matter.
 
 <a id="nestedatt--contract"></a>
 ### Nested Schema for `contract`
@@ -101,6 +103,7 @@ Optional:
 
 - `rate_limit_rps` (Number)
 - `required_roles` (List of String)
+- `rules` (List of String) CEL expressions the policy must satisfy, such as `!tenant_scoped || audit_log`. Each rule can use `authentication` (string), `required_roles` (list of strings), `tenant_scoped` (bool), `rate_limit_rps` (int, 0 when unset) and `audit_log` (bool), and must return a bool. Rules are type-checked when the configuration is validated, and a rule that is false fails the read. Their order doesn't matter.
 
 
 <a id="nestedatt--scenarios"></a>

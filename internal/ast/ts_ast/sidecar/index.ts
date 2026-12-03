@@ -432,6 +432,18 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       })
       .map((d) => formatDiagnostic(dir, d));
     return { diagnostics };
+  },
+
+  // Imports returns, for each file, the module specifiers it imports or re-exports, including
+  // type-only imports, dynamic import() and require() calls, in source order. Comments and
+  // strings are skipped because the files are scanned by the TypeScript preprocessor.
+  Imports: (params: { files: string[] }) => {
+    const imports: Record<string, string[]> = {};
+    for (const file of params.files) {
+      const info = ts.preProcessFile(fs.readFileSync(file, "utf8"), true, true);
+      imports[file] = info.importedFiles.map((f) => f.fileName);
+    }
+    return { imports };
   }
 };
 

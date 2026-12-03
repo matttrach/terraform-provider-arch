@@ -150,11 +150,11 @@ flowchart TD
 
 1. **HCL → Intermediate Representation (IR).** Each resource's configuration becomes a plain, language-neutral Go struct ([`internal/ir/ir.go`](internal/ir/ir.go)). Validation and code generation both work on this IR, so neither depends on Terraform types.
 
-2. **Architectural validation.** The IR is checked against architectural rules before any file is touched ([`internal/validator`](internal/validator)). For example, every use case dependency must name a port. The project also includes a dependency-inversion checker (the domain must not import `application/`, `adapters/`, or `cmd/`) and a [Google CEL](https://github.com/google/cel-go) evaluator for security-policy expressions. Both are built but not yet called (see [Project Status](#project-status)).
+2. **Architectural validation.** The IR is checked against architectural rules before any file is touched ([`internal/validator`](internal/validator)). For example, every use case dependency must name a port. The optional `security_policy.rules` on `arch_behavior_spec` are [Google CEL](https://github.com/google/cel-go) expressions over the policy's own fields (for example `!tenant_scoped || audit_log`). Each rule is type-checked when the configuration is validated and evaluated when the data source is read, so a rule that is invalid or false stops the plan.
 
 3. **Concurrency coordination.** Terraform runs independent graph nodes in parallel, so two resources could try to write to the same repository at once. The [`FileCoordinator`](internal/coordinator/coordinator.go) keeps an in-memory mutex for each canonical (symlink-resolved) path, so changes to a given target run one after another. It also caches parsed scenarios by `spec_lock_id`, which lets data sources hand them to resources.
 
-4. **Shadow staging.** A [`StagingWorkspace`](internal/coordinator/staging.go) copies the target repository into `$TMPDIR/arch-tx-<uuid>`. All generated code goes into this copy.
+4. **Shadow staging.** A [`StagingWorkspace`](internal/coordinator/staging.go) copies the target repository into `$TMPDIR/arch-tx-<uuid>`. All generated code goes into this copy. Before anything is compiled or tested, the staged tree is checked against the dependency rule: `domain/` must not import `application/`, `adapters/` or the composition root (`cmd/` or `app/`), `application/` must not import `adapters/` or the composition root, and `adapters/` must not import the composition root. The check reads the imports of every non-test Go or TypeScript file in those layers, including hand-written ones, and a violation fails the apply without touching the target.
 
 5. **Syntax tree synthesis.** Code is generated with [`dave/dst`](https://github.com/dave/dst) (Decorated Syntax Tree). Unlike text templates, this approach:
    - **parses existing files** and edits them in place, so earlier output and comments are kept,
@@ -427,13 +427,16 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ TypeScript target sidecar using ts-morph embedded via esbuild, including locating and removing generated code
 - ✅ Fragment tracking: `Read` detects drift, and `Delete` removes the generated code, prunes imports that only that code used, and deletes files left empty
 - ✅ Lock IDs cover the whole spec: `spec_lock_id` hashes the contract, security policy and scenarios, and `edge_lock_id` hashes its edge scenarios (see [Lock IDs](#lock-ids))
+- ✅ The dependency rule is enforced in shadow staging for Go and TypeScript: inner layers can't import outer ones
+- ✅ `security_policy.rules` on `arch_behavior_spec` are CEL expressions that are type-checked and evaluated against the policy before anything is generated
 - ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
 
 ### Known limitations
 
 - `arch_composition_root` doesn't generate decorators yet, and the Go `main` only builds the use cases.
 - Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet, so adapters are empty too, and `type` only affects the Go adapter's doc comment.
-- The SOLID dependency-inversion check and the CEL security-policy evaluator exist but aren't called during apply.
+- CEL is only used for security-policy rules. Domain invariants written in CEL aren't compiled into generated code yet.
+- The dependency rule only follows relative TypeScript imports; `tsconfig.json` path aliases aren't resolved.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
 
 ### Roadmap
@@ -467,7 +470,7 @@ Planned capabilities beyond the current milestone:
 │   ├── provider/               # Terraform resources and data sources (schema + CRUD),
 │   │                           # plus the code, workspace and fragment clients they share
 │   ├── ir/                     # Language-neutral Intermediate Representation
-│   ├── validator/              # SOLID rules and Google CEL policy evaluation
+│   ├── validator/              # Layer dependency rule and Google CEL policy rules
 │   ├── coordinator/            # Per-path locks, spec cache, shadow staging workspace
 │   └── ast/
 │       ├── go_ast/             # dave/dst-based Go syntax tree editor and code generators

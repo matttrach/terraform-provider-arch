@@ -71,10 +71,14 @@ test/
 | `TestAdapterTypescript` (`adapter/typescript`) | `adapter_basic` | typescript | `ts_target` |
 | `TestCompositionRootBasic` (`composition_root/basic`) | `composition_root_basic` | go | `go_target` |
 | `TestCompositionRootTypescript` (`composition_root/typescript`) | `composition_root_basic` | typescript | `ts_target` |
+| `TestUseCaseDependencyRule` (`use_case/dependency_rule`) | `use_case_basic` | go, typescript | `go_target`, `ts_target` |
+| `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
 The adapter tests also check that the adapter declares it implements its port.
 The composition root tests also check that the generated file passes the adapter to the use case constructor. The target suite compiles it, so a wrong binding fails the test.
+The dependency rule test adds a hand-written domain file that imports `adapters/`, and checks that the apply fails and leaves the target untouched.
+The behavior spec rules test checks that passing CEL rules give a stable `spec_lock_id`, and that a false or invalid rule fails the plan.
 
 ### Adding a test
 
