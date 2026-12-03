@@ -1,0 +1,20 @@
+{
+  "name": "terraform-provider-arch",
+  "version": "1.0.0",
+  "description": "Terraform provider for arch, with the portable Gemini agent platform in .gemini/.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \".gemini/orchestrator/lib/**/*.test.js\" \".gemini/hooks/**/*.test.js\" \".gemini/skills/**/tests/**/*.test.js\"",
+    "setup": "node .gemini/orchestrator/install-sdk.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matttrach/terraform-provider-arch.git"
+  },
+  "bugs": {
+    "url": "https://github.com/matttrach/terraform-provider-arch/issues"
+  },
+  "homepage": "https://github.com/matttrach/terraform-provider-arch#readme",
+  "license": "UNLICENSED"
+}

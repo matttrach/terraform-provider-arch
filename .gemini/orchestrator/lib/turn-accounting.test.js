@@ -1,7 +1,3 @@
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';

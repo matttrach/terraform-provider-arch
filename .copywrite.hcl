@@ -19,5 +19,8 @@ project {
     # Agent platform tooling.
     ".gemini/**",
     ".agents/**",
+
+    # Root wrapper rewritten verbatim by .gemini/orchestrator/gemini-dir-update.js.
+    "gemini-dir-update.js",
   ]
 }

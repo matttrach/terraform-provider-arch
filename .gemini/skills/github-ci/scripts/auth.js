@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Octokit } from 'octokit';

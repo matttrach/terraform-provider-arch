@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { getCurrentBranch, getOctokit, getRepoDetails } from './auth.js';
 
 /**

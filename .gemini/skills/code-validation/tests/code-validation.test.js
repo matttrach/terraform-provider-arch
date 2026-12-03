@@ -1,7 +1,3 @@
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import assert from 'node:assert';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,9 +5,11 @@ import test from 'node:test';
 
 import { parseFormatArgs, runFormat, SUPPORTED_TARGETS } from '../scripts/format.js';
 import { parseLintArgs, runLint, SUPPORTED_MODES as LINT_MODES } from '../scripts/lint.js';
+import { parseReviewArgs, runReview } from '../scripts/review.js';
 import { parseTestArgs, runTest, SUPPORTED_MODES as TEST_MODES } from '../scripts/test.js';
 import { getRepoRoot, runCommand } from '../scripts/utils.js';
 import { formatSummary, parseValidateArgs, runValidate } from '../scripts/validate.js';
+import { parseOrchestratorArgs } from '../../../orchestrator/orchestrator.js';
 
 test('code-validation skill - utils.js', async (t) => {
   await t.test('getRepoRoot resolves repository root with package.json', async () => {
@@ -550,5 +548,134 @@ test('code-validation skill - execution integration', async (t) => {
     assert.strictEqual(executed[0].cmd, 'make');
     assert.deepStrictEqual(executed[0].args, ['lint']);
     assert.strictEqual(executed[0].opts.cwd, customCwd);
+  });
+});
+
+test('code-validation skill - review.js and orchestrator CLI parsing', async (t) => {
+  await t.test('parseReviewArgs defaults and help flag', () => {
+    const opts = parseReviewArgs([]);
+    assert.strictEqual(opts.useCase, '6');
+    assert.strictEqual(opts.approvePlan, true);
+    assert.strictEqual(opts.noCommit, true);
+    assert.strictEqual(opts.autoCommit, false);
+    assert.strictEqual(opts.help, false);
+
+    const helpOpts = parseReviewArgs(['--help']);
+    assert.strictEqual(helpOpts.help, true);
+  });
+
+  await t.test('parseReviewArgs parses flags and options', () => {
+    const opts = parseReviewArgs(['--review-loop', '--auto-commit', '-t', 'Special Task']);
+    assert.strictEqual(opts.useCase, '6');
+    assert.strictEqual(opts.autoCommit, true);
+    assert.strictEqual(opts.noCommit, false);
+    assert.strictEqual(opts.objective, 'Special Task');
+
+    const prOpts = parseReviewArgs(['--pr-comments', '--no-commit']);
+    assert.strictEqual(prOpts.useCase, '5');
+    assert.strictEqual(prOpts.noCommit, true);
+
+    const invalidRangeOpts = parseReviewArgs(['-u', '9']);
+    assert.ok(invalidRangeOpts.error?.includes('requires a numeric value (1-6)'));
+
+    const invalidAlphaOpts = parseReviewArgs(['--use-case=abc']);
+    assert.ok(invalidAlphaOpts.error?.includes('requires a numeric value (1-6)'));
+
+    const unknownOpt = parseReviewArgs(['--auto-committ']);
+    assert.ok(unknownOpt.error && unknownOpt.error.includes('Unknown option: --auto-committ'));
+
+    const conflictOpts1 = parseReviewArgs(['--no-commit', '--auto-commit']);
+    assert.ok(conflictOpts1.error?.includes('Cannot specify both --no-commit and --auto-commit simultaneously'));
+
+    const conflictOpts2 = parseReviewArgs(['--auto-commit', '--no-commit']);
+    assert.ok(conflictOpts2.error?.includes('Cannot specify both --no-commit and --auto-commit simultaneously'));
+  });
+
+  await t.test('runReview invokes orchestrator with correct flags', async () => {
+    const executed = [];
+    const mockRunner = async (cmd, args) => {
+      executed.push({ cmd, args });
+      return { success: true, code: 0, stdout: 'ok', stderr: '' };
+    };
+
+    const res = await runReview({ useCase: '6', approvePlan: true, noCommit: true }, { runCmd: mockRunner });
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(executed.length, 1);
+    assert.ok(executed[0].args.includes('--non-interactive'));
+    assert.ok(executed[0].args.includes('--use-case'));
+    assert.ok(executed[0].args.includes('6'));
+    assert.ok(executed[0].args.includes('--yes'));
+    assert.ok(executed[0].args.includes('--no-commit'));
+  });
+
+  await t.test('parseOrchestratorArgs parses options correctly', () => {
+    const defaultOpts = parseOrchestratorArgs([]);
+    assert.strictEqual(defaultOpts.useCase, '', 'useCase should be empty string by default for interactive selection');
+    assert.strictEqual(defaultOpts.approvePlan, false);
+    assert.strictEqual(defaultOpts.help, false);
+
+    const helpLong = parseOrchestratorArgs(['--help']);
+    assert.strictEqual(helpLong.help, true);
+    assert.strictEqual(helpLong.error, undefined);
+
+    const helpShort = parseOrchestratorArgs(['-h']);
+    assert.strictEqual(helpShort.help, true);
+    assert.strictEqual(helpShort.error, undefined);
+
+    const taskOnlyOpts = parseOrchestratorArgs(['--use-case', '1', '--task', 'do work']);
+    assert.strictEqual(taskOnlyOpts.useCase, '1');
+    assert.strictEqual(taskOnlyOpts.objective, 'do work');
+    assert.strictEqual(taskOnlyOpts.noCommit, false, 'noCommit must be false when --no-commit is not supplied');
+    assert.strictEqual(taskOnlyOpts.nonInteractive, false);
+
+    const reviewOpts = parseOrchestratorArgs(['--review-loop', '--yes', '--no-commit']);
+    assert.strictEqual(reviewOpts.useCase, '6');
+    assert.strictEqual(reviewOpts.approvePlan, true);
+    assert.strictEqual(reviewOpts.noCommit, true);
+
+    const camelOpts = parseOrchestratorArgs(['--review-loop', '--yes', '--noCommit']);
+    assert.strictEqual(camelOpts.useCase, '6');
+    assert.strictEqual(camelOpts.approvePlan, true);
+    assert.strictEqual(camelOpts.noCommit, true);
+
+    const nonInteractiveOpts = parseOrchestratorArgs(['--non-interactive']);
+    assert.strictEqual(nonInteractiveOpts.nonInteractive, true, 'nonInteractive should be true');
+    assert.strictEqual(nonInteractiveOpts.approvePlan, true, 'approvePlan should be true');
+    assert.strictEqual(nonInteractiveOpts.noCommit, true, 'noCommit should be true');
+
+    const nonInteractiveCamel = parseOrchestratorArgs(['--noninteractive']);
+    assert.strictEqual(nonInteractiveCamel.nonInteractive, true, 'nonInteractive should be true');
+
+    const prCommentsOpts = parseOrchestratorArgs(['--pr-comments', '--non-interactive']);
+    assert.strictEqual(prCommentsOpts.useCase, '5');
+    assert.strictEqual(prCommentsOpts.nonInteractive, true, 'nonInteractive should be true');
+    assert.strictEqual(prCommentsOpts.approvePlan, true, 'approvePlan should be true');
+    assert.strictEqual(prCommentsOpts.noCommit, true, 'noCommit should be true');
+
+    const unknownOpt = parseOrchestratorArgs(['--unknown-flag-123']);
+    assert.ok(unknownOpt.error && unknownOpt.error.includes('unknown option'));
+
+    const taskShortOpt = parseOrchestratorArgs(['-t', 'Fix issue', '-u', '1']);
+    assert.strictEqual(taskShortOpt.objective, 'Fix issue');
+    assert.strictEqual(taskShortOpt.useCase, '1');
+
+    const taskEqualOpt = parseOrchestratorArgs(['-t=Fix equal issue']);
+    assert.strictEqual(taskEqualOpt.objective, '=Fix equal issue');
+
+    const reviewEqualOpt = parseReviewArgs(['-t=Fix review issue']);
+    assert.strictEqual(reviewEqualOpt.objective, 'Fix review issue');
+
+    const swallowGuardOpts = parseOrchestratorArgs([
+      '-u',
+      '1',
+      '--noninteractive',
+      '-t',
+      'some objective',
+      '--noCommit',
+    ]);
+    assert.strictEqual(swallowGuardOpts.useCase, '1');
+    assert.strictEqual(swallowGuardOpts.objective, 'some objective');
+    assert.strictEqual(swallowGuardOpts.nonInteractive, true);
+    assert.strictEqual(swallowGuardOpts.noCommit, true);
   });
 });

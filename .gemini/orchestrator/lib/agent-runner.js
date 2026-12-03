@@ -1,7 +1,3 @@
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { promptIdContext, TerminalQuotaError } from '@google/gemini-cli-core';
 import { GeminiCliAgent, tool, z } from '@google/gemini-cli-sdk';
 import { Buffer } from 'node:buffer';

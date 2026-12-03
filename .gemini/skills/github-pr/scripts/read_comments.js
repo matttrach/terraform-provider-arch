@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { getOctokit, getRepoDetails } from './auth.js';
 import { findPR } from './find_pr.js';
 

@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { simpleGit } from 'simple-git';
 import { PREFERRED_DEFAULT_BRANCHES } from './create-branch.js';
 

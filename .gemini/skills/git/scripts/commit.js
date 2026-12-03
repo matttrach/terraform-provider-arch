@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -260,6 +256,7 @@ export async function createCommit({
   gpgSign = false,
   push = false,
   pushOptions = {},
+  files = undefined,
 }) {
   const currentBranch = (await git.branch()).current;
   if (!currentBranch || currentBranch === 'HEAD') {
@@ -270,9 +267,14 @@ export async function createCommit({
     throw new Error(`Commits directly to the '${currentBranch}' branch are not allowed.`);
   }
 
-  const diffSummary = await git.diffSummary(['--no-ext-diff', '--cached']);
+  const diffArgs = ['--no-ext-diff', '--cached'];
+  if (Array.isArray(files) && files.length > 0) {
+    diffArgs.push('--', ...files);
+  }
+  const diffSummary = await git.diffSummary(diffArgs);
   if (diffSummary.files.length === 0) {
-    const unstaged = await git.diffSummary(['--no-ext-diff']);
+    const unstagedArgs = ['--no-ext-diff', ...(Array.isArray(files) && files.length > 0 ? ['--', ...files] : [])];
+    const unstaged = await git.diffSummary(unstagedArgs);
     if (unstaged.files.length === 0) {
       throw new Error('No changes to commit (working tree clean and staging area empty).');
     } else {
@@ -299,7 +301,7 @@ export async function createCommit({
     commitOptions['-S'] = null;
   }
 
-  const result = await git.commit(message, undefined, commitOptions);
+  const result = await git.commit(message, Array.isArray(files) && files.length > 0 ? files : undefined, commitOptions);
   const summary = { ...result, branch: result.branch || currentBranch };
 
   if (push) {
@@ -377,10 +379,25 @@ export function parseCommitOptions(args) {
   let force = false;
   let setUpstream = false;
   let gpgSign = false;
+  const files = [];
+  let inFiles = false;
   const remainingArgs = [];
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (arg === '--files') {
+      inFiles = true;
+      continue;
+    }
+    if (inFiles) {
+      if (arg.startsWith('-')) {
+        inFiles = false;
+        i--;
+        continue;
+      }
+      files.push(arg);
+      continue;
+    }
     if (arg === '-p' || arg === '--push') {
       push = true;
     } else if (arg === '-f' || arg === '--force' || arg === '--force-with-lease') {
@@ -400,6 +417,7 @@ export function parseCommitOptions(args) {
     gpgSign,
     push,
     pushArgs: { force, setUpstream },
+    files: files.length > 0 ? files : undefined,
   };
 }
 
@@ -417,6 +435,7 @@ Options:
   -p, --push             Push commit to personal fork remote ('origin') immediately
   -f, --force            When used with --push, safe force-push with '--force-with-lease'
   -u, --set-upstream     When used with --push, set upstream tracking
+  --files <file...>      Restrict commit strictly to specified files
   -h, --help             Show this help message
 `);
 }
@@ -441,6 +460,7 @@ async function main() {
       gpgSign: parsed.gpgSign,
       push: parsed.push,
       pushOptions: parsed.pushArgs,
+      files: parsed.files,
     });
     console.log(`✅ Commit successfully created on branch '${summary.branch}'! (${summary.commit})`);
     if (summary.pushResult) {

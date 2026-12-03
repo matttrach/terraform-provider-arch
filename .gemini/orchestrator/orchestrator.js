@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { execFile } from 'node:child_process';
+import { Command } from 'commander';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -20,7 +17,7 @@ import { flushLogs, initializeAgentRunner, isAbortError, runAgentSession } from 
 import { stripDiffMetadata, validateMessage } from './lib/git-release.js';
 import { getPRComments } from './lib/github-context.js';
 import { runQAPipeline } from './lib/qa-runner.js';
-import { DEFAULT_IMPLEMENTER_INSTRUCTIONS, runReviewRalphLoop } from './lib/ralph-loop.js';
+import { DEFAULT_IMPLEMENTER_INSTRUCTIONS, captureGitState, runReviewRalphLoop } from './lib/ralph-loop.js';
 import { exists, getRepoRoot, loadAgentInstructions, savePlanFromJSON, validateAgentOutput } from './lib/utils.js';
 
 const execFileAsync = promisify(execFile);
@@ -42,26 +39,157 @@ async function getGitDiff(targetRepoRoot) {
 }
 
 /**
+ * Retrieves staged git diff relative to HEAD using the git skill script.
+ * @param {string} [targetRepoRoot]
+ * @param {string[]} [scopedFiles]
+ * @returns {Promise<string>}
+ */
+export async function getStagedGitDiff(targetRepoRoot, scopedFiles = null) {
+  const root = targetRepoRoot || (await getRepoRoot());
+  const diffScript = path.join(root, '.gemini/skills/git/scripts/get_diff_to_review.js');
+  const args = [diffScript, '--raw', '--staged'];
+  if (scopedFiles && Array.isArray(scopedFiles) && scopedFiles.length > 0) {
+    args.push('--', ...scopedFiles);
+  }
+  const { stdout } = await execFileAsync(process.execPath, args, {
+    cwd: root,
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 60000,
+  });
+  return stdout ? stdout.trimEnd() : '';
+}
+
+/**
+ * Retrieves unquoted list of modified/staged file paths relative to HEAD using git skill script.
+ * @param {string} [targetRepoRoot]
+ * @returns {Promise<string[]>}
+ */
+async function getDiffFiles(targetRepoRoot) {
+  const root = targetRepoRoot || (await getRepoRoot());
+  const diffScript = path.join(root, '.gemini/skills/git/scripts/get_diff_to_review.js');
+  const { stdout } = await execFileAsync(process.execPath, [diffScript, '--head', '--name-only', '--raw'], {
+    cwd: root,
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 60000,
+  });
+  return (stdout || '')
+    .split('\n')
+    .map((p) => p.trim())
+    .filter((p) => p && !p.startsWith('===') && !p.startsWith('❌'));
+}
+
+/**
+ * Retrieves unquoted list of unstaged modified file paths in working tree using git skill script.
+ * @param {string} [targetRepoRoot]
+ * @returns {Promise<string[]>}
+ */
+export async function getUnstagedDiffFiles(targetRepoRoot) {
+  const root = targetRepoRoot || (await getRepoRoot());
+  const diffScript = path.join(root, '.gemini/skills/git/scripts/get_diff_to_review.js');
+  const { stdout } = await execFileAsync(process.execPath, [diffScript, '--unstaged', '--name-only', '--raw'], {
+    cwd: root,
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 60000,
+  });
+  return (stdout || '')
+    .split('\n')
+    .map((p) => p.trim())
+    .filter((p) => p && !p.startsWith('===') && !p.startsWith('❌'));
+}
+
+/**
+ * Retrieves unquoted list of currently staged file paths in index using git skill script.
+ * @param {string} [targetRepoRoot]
+ * @returns {Promise<string[]>}
+ */
+export async function getStagedDiffFiles(targetRepoRoot) {
+  const root = targetRepoRoot || (await getRepoRoot());
+  const diffScript = path.join(root, '.gemini/skills/git/scripts/get_diff_to_review.js');
+  const { stdout } = await execFileAsync(process.execPath, [diffScript, '--staged', '--name-only', '--raw'], {
+    cwd: root,
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 60000,
+  });
+  return (stdout || '')
+    .split('\n')
+    .map((p) => p.trim())
+    .filter((p) => p && !p.startsWith('===') && !p.startsWith('❌'));
+}
+
+/**
+ * Retrieves unquoted list of modified, staged, and untracked file paths from git status porcelain.
+ * @param {string} [targetRepoRoot]
+ * @returns {Promise<string[]>}
+ */
+async function getWorkingTreePaths(targetRepoRoot) {
+  const root = targetRepoRoot || (await getRepoRoot());
+  const statusScript = path.join(root, '.gemini/skills/git/scripts/get_modified_paths.js');
+  const { stdout } = await execFileAsync(process.execPath, [statusScript], {
+    cwd: root,
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 60000,
+  });
+  return (stdout || '')
+    .split('\n')
+    .map((p) => p.trim())
+    .filter((p) => p && !p.startsWith('===') && !p.startsWith('❌'));
+}
+
+/**
  * Stages changes and executes a validated commit using git skill scripts.
  * @param {string} commitMessage
  * @param {string} [targetRepoRoot]
+ * @param {Array<string>} [filesToStage] - Specific files to stage (defaults to ['--all', '--include-untracked'])
  * @returns {Promise<{stdout: string, stderr: string}>}
  */
-async function stageAndCommit(commitMessage, targetRepoRoot) {
+async function stageAndCommit(commitMessage, targetRepoRoot, filesToStage = null) {
   const root = targetRepoRoot || (await getRepoRoot());
+
+  if (Array.isArray(filesToStage) && filesToStage.length === 0) {
+    throw new Error('No reviewed files available to stage. Aborting commit to prevent staging unrelated files.');
+  }
+
   const stageScript = path.join(root, '.gemini/skills/git/scripts/stage-files.js');
-  await execFileAsync(process.execPath, [stageScript, '--all', '--include-untracked'], {
+  const stageArgs = filesToStage && filesToStage.length > 0 ? filesToStage : ['--all', '--include-untracked'];
+  await execFileAsync(process.execPath, [stageScript, ...stageArgs], {
     cwd: root,
     maxBuffer: 10 * 1024 * 1024,
     timeout: 60000,
   });
   const commitScript = path.join(root, '.gemini/skills/git/scripts/commit.js');
-  const { stdout, stderr } = await execFileAsync(process.execPath, [commitScript, '-m', commitMessage], {
+  const commitArgs = ['-m', commitMessage];
+  if (filesToStage && filesToStage.length > 0) {
+    commitArgs.push('--files', ...filesToStage);
+  }
+  const { stdout, stderr } = await execFileAsync(process.execPath, [commitScript, ...commitArgs], {
     cwd: root,
     maxBuffer: 10 * 1024 * 1024,
     timeout: 60000,
   });
   return { stdout, stderr };
+}
+
+/**
+ * Checks whether a given path is within the captured review scope.
+ * Supports exact path matches as well as directory-prefix tokens.
+ * @param {string} filePath
+ * @param {Set<string>|null} scope
+ * @returns {boolean}
+ */
+export function isFileInReviewScope(filePath, scope) {
+  if (!scope) {
+    return true;
+  }
+  if (scope.has(filePath)) {
+    return true;
+  }
+  for (const entry of scope) {
+    const dirPrefix = entry.endsWith('/') ? entry : `${entry}/`;
+    if (filePath.startsWith(dirPrefix)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -166,7 +294,90 @@ async function verifyTestScopeBoundaries(repoRoot) {
   return true;
 }
 
-const rl = readline.createInterface({ input, output });
+let rl = null;
+
+function getReadline() {
+  if (!rl) {
+    rl = readline.createInterface({ input, output });
+  }
+  return rl;
+}
+
+export const USAGE = `
+Usage: node orchestrator.js [options]
+
+Options:
+  -u, --use-case <1-6>          Select use case (1: Bugfix, 2: Feature, 3: Refactor, 4: Test, 5: PR Comments, 6: Review Loop)
+      --review-loop             Shortcut for --use-case 6 (review staged code against active plan)
+      --pr-comments             Shortcut for --use-case 5
+  -t, --task, --objective <str> Task objective for cases 1-4
+  -y, --yes, --approve-plan     Automatically approve active plan without interactive prompt
+      --no-commit               Skip Phase 4 commit prompt and exit after successful review
+      --auto-commit             Automatically commit changes using generated commit message
+      --non-interactive         Run non-interactively (enables --approve-plan and defaults to --no-commit)
+  -h, --help                    Show this help message
+`.trim();
+
+export function parseOrchestratorArgs(args = []) {
+  if (args.includes('-h') || args.includes('--help')) {
+    return {
+      useCase: '',
+      objective: '',
+      approvePlan: false,
+      noCommit: false,
+      autoCommit: false,
+      nonInteractive: false,
+      help: true,
+    };
+  }
+
+  const program = new Command();
+  program
+    .option('-u, --use-case <type>', 'Select use case (1-6)')
+    .option('--review-loop', 'Shortcut for --use-case 6')
+    .option('--pr-comments', 'Shortcut for --use-case 5')
+    .option('-t, --task <str>', 'Task objective')
+    .option('--objective <str>', 'Task objective')
+    .option('-y, --yes', 'Automatically approve active plan', false)
+    .option('--approve-plan', 'Automatically approve active plan', false)
+    .option('--skip-commit', 'Skip Phase 4 commit prompt', false)
+    .option('--no-commit', 'Skip Phase 4 commit prompt')
+    .option('--noCommit', 'Skip Phase 4 commit prompt', false)
+    .option('--auto-commit', 'Automatically commit changes', false)
+    .option('--non-interactive', 'Run non-interactively', false)
+    .option('--noninteractive', 'Run non-interactively', false)
+    .exitOverride((err) => {
+      throw err;
+    });
+
+  try {
+    program.parse(args, { from: 'user' });
+    const opts = program.opts();
+
+    // Check if non-interactive mode was triggered by either flag
+    const isNonInteractive = Boolean(opts.nonInteractive || opts.noninteractive);
+    const hasExplicitNoCommit = Boolean(opts.noCommit || opts.commit === false || opts.skipCommit);
+
+    if (hasExplicitNoCommit && opts.autoCommit) {
+      return { error: 'CLI Argument Error: Cannot specify both --no-commit and --auto-commit simultaneously.' };
+    }
+
+    return {
+      useCase: opts.reviewLoop ? '6' : opts.prComments ? '5' : opts.useCase || '',
+      objective: opts.task || opts.objective || '',
+      approvePlan: Boolean(opts.yes || opts.approvePlan || isNonInteractive),
+      noCommit: hasExplicitNoCommit || (isNonInteractive && !opts.autoCommit),
+      autoCommit: Boolean(opts.autoCommit),
+      nonInteractive: isNonInteractive,
+      help: false,
+    };
+  } catch (err) {
+    if (err.code === 'commander.help' || err.code === 'commander.helpDisplayed') {
+      return { help: true };
+    }
+    return { error: `CLI Argument Error: ${err.message}` };
+  }
+}
 
 let isShuttingDown = false;
 
@@ -255,6 +466,9 @@ const askUserTool = tool(
     }),
   },
   async (params) => {
+    if (!rl) {
+      return { answer: 'User is running non-interactively. Proceed with best engineering judgement.' };
+    }
     console.log(`\n\n🤖 [Agent requested input]: ${params.question}`);
     const answer = await rl.question('👉 Your Answer: ');
     return { answer };
@@ -265,7 +479,24 @@ const askUserTool = tool(
  * Main Orchestrated Workflow Execution
  */
 async function main() {
-  {
+  const cliOptions = parseOrchestratorArgs(process.argv.slice(2));
+  if (cliOptions.help) {
+    console.log(USAGE);
+    process.exit(0);
+  }
+
+  if (cliOptions.error) {
+    console.error(`❌ ${cliOptions.error}`);
+    process.exit(1);
+  }
+
+  try {
+    const isNonInteractive = Boolean(cliOptions.nonInteractive);
+
+    if (!isNonInteractive) {
+      getReadline();
+    }
+
     const { models } = await initializeAgentRunner();
     const repoRoot = await getRepoRoot();
     console.log('\n==================================================');
@@ -273,18 +504,29 @@ async function main() {
     console.log('==================================================');
 
     // Step 1: Use Case Selection
-    console.log('\n🎯 Select your interaction use case:');
-    for (const [key, uc] of Object.entries(USE_CASES)) {
-      console.log(`  ${key}) [${uc.name}] - ${uc.desc}`);
-    }
-
-    let selection = '';
-    while (!USE_CASES[selection]) {
-      const inputSel = await rl.question('\n👉 Selection (1-6): ');
-      selection = inputSel.trim();
-      if (!USE_CASES[selection]) {
-        console.log('⚠️ Invalid selection. Please enter a number between 1 and 6.');
+    let selection = cliOptions.useCase || '';
+    if (!selection) {
+      if (isNonInteractive) {
+        console.error('❌ Error: In non-interactive mode, --use-case <1-6> (or --review-loop) must be specified.');
+        process.exitCode = 1;
+        return;
       }
+      console.log('\n🎯 Select your interaction use case:');
+      for (const [key, uc] of Object.entries(USE_CASES)) {
+        console.log(`  ${key}) [${uc.name}] - ${uc.desc}`);
+      }
+
+      while (!USE_CASES[selection]) {
+        const inputSel = await rl.question('\n👉 Selection (1-6): ');
+        selection = inputSel.trim();
+        if (!USE_CASES[selection]) {
+          console.log('⚠️ Invalid selection. Please enter a number between 1 and 6.');
+        }
+      }
+    } else if (!USE_CASES[selection]) {
+      console.error(`❌ Error: Invalid use case selection: "${selection}". Expected a number between 1 and 6.`);
+      process.exitCode = 1;
+      return;
     }
 
     const useCase = USE_CASES[selection];
@@ -299,7 +541,7 @@ async function main() {
         return;
       }
       const planText = await fs.readFile(currentPlanPath, 'utf8');
-      const match = planText.match(/## 🎯 OBJECTIVE\s+([\s\S]*?)(?=\n## |$)/);
+      const match = planText.match(/## (?:🎯 )?OBJECTIVE\s+([\s\S]*?)(?=\n## |$)/);
       const rawObjective = match ? match[1].trim() : 'Review staged code against existing plan in plans/current.md';
       // Take the first non-empty paragraph and apply a character ceiling to prevent excessively long strings / branch names
       const firstParagraph = rawObjective.split(/\n\s*\n/)[0].trim();
@@ -313,7 +555,17 @@ async function main() {
       console.log(
         `ℹ️ Review Loop will use existing plan from plans/current.md (Objective: "${objective.slice(0, 80)}...")`,
       );
+    } else if (cliOptions.objective) {
+      objective = cliOptions.objective;
+    } else if (selection === '5') {
+      objective = 'Address open PR review comments';
+      console.log(`ℹ️ Auto-assigned PR Remediation Objective: "${objective}"`);
     } else {
+      if (isNonInteractive) {
+        console.error('❌ Error: In non-interactive mode, --task / --objective must be specified.');
+        process.exitCode = 1;
+        return;
+      }
       objective = await rl.question('\n🎯 Enter your objective/task: ');
       if (!objective || objective.trim() === '') {
         console.error('❌ Error: An objective is required.');
@@ -522,14 +774,18 @@ Your final JSON response must strictly conform to this schema:
       return;
     }
 
-    while (!planApproved) {
-      const userApprove = await rl.question('👉 Do you approve the plan? (yes/no): ');
-      if (userApprove.trim().toLowerCase() === 'yes') {
-        planApproved = true;
-        console.log('\n✅ Plan approved by developer!');
-      } else {
-        console.log('❌ Plan rejected. Exiting orchestrator.');
-        return;
+    if (cliOptions.approvePlan || isNonInteractive) {
+      console.log('✅ Plan approved automatically via CLI flag.');
+    } else {
+      while (!planApproved) {
+        const userApprove = await rl.question('👉 Do you approve the plan? (yes/no): ');
+        if (userApprove.trim().toLowerCase() === 'yes') {
+          planApproved = true;
+          console.log('\n✅ Plan approved by developer!');
+        } else {
+          console.log('❌ Plan rejected. Exiting orchestrator.');
+          return;
+        }
       }
     }
 
@@ -645,22 +901,59 @@ ${activePlanContent}
     // ==========================================
     console.log('\n--- 🛡️ Phase 3: Automated QA Review ---');
 
-    // Stage changes so any new untracked or modified files from Phase 2 are included in the baseline diff
-    try {
-      const stageScript = path.join(repoRoot, '.gemini/skills/git/scripts/stage-files.js');
-      await execFileAsync(process.execPath, [stageScript, '--all', '--include-untracked'], {
-        cwd: repoRoot,
-      });
-    } catch (err) {
-      const errText = typeof err === 'string' ? err : `${err?.message || ''} ${err?.stderr || ''}`;
-      if (errText.includes('No files specified to stage') || errText.includes('No files to stage')) {
-        console.debug('[DEBUG] Working tree already clean or staged before QA review loop.');
-      } else {
+    let reviewScopeFiles = null;
+    let stagedFiles = null;
+    let initialUnstagedPaths = null;
+    if (selection === '6') {
+      // Capture only the intended staged scope for use case 6 (review staged code)
+      stagedFiles = await getStagedDiffFiles(repoRoot);
+      if (stagedFiles.length === 0) {
         console.error(
-          `❌ Failed closed: Could not stage files before QA review loop: ${errText.trim() || 'Unknown error'}`,
+          '❌ Error: No staged changes found in index to review. Please stage changes with stage-files.js or git add before running the review loop.',
         );
         process.exitCode = 1;
         return;
+      }
+      reviewScopeFiles = new Set(stagedFiles);
+
+      // Check for partially staged files (files with both staged and unstaged changes)
+      const unstagedModFiles = await getUnstagedDiffFiles(repoRoot);
+      const partiallyStaged = unstagedModFiles.filter((p) => isFileInReviewScope(p, reviewScopeFiles));
+      if (partiallyStaged.length > 0) {
+        console.error(
+          `❌ Error: Cannot review partially staged files. The following file(s) contain both staged and unstaged changes:\n  ${partiallyStaged.join('\n  ')}\nPlease stage all intended changes or stash unstaged changes before running the review loop.`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+
+      // Identify any unstaged/untracked files outside the staged scope and preserve them untouched
+      const workingTreePaths = await getWorkingTreePaths(repoRoot);
+      const unstagedPaths = workingTreePaths.filter((p) => !isFileInReviewScope(p, reviewScopeFiles));
+      initialUnstagedPaths = new Set(unstagedPaths);
+      if (unstagedPaths.length > 0) {
+        console.log(
+          `ℹ️ Preserving ${unstagedPaths.length} unstaged/untracked working-tree path(s) outside staged review scope.`,
+        );
+      }
+    } else {
+      // Stage changes so any new untracked or modified files from Phase 2 are included in the baseline diff
+      try {
+        const stageScript = path.join(repoRoot, '.gemini/skills/git/scripts/stage-files.js');
+        await execFileAsync(process.execPath, [stageScript, '--all', '--include-untracked'], {
+          cwd: repoRoot,
+        });
+      } catch (err) {
+        const errText = typeof err === 'string' ? err : `${err?.message || ''} ${err?.stderr || ''}`;
+        if (errText.includes('No files specified to stage') || errText.includes('No files to stage')) {
+          console.debug('[DEBUG] Working tree already clean or staged before QA review loop.');
+        } else {
+          console.error(
+            `❌ Failed closed: Could not stage files before QA review loop: ${errText.trim() || 'Unknown error'}`,
+          );
+          process.exitCode = 1;
+          return;
+        }
       }
     }
 
@@ -673,6 +966,53 @@ ${activePlanContent}
       repoRoot,
       planPath,
       requireInitialDiff: selection === '6',
+      stageBeforeIteration: selection !== '6',
+      captureState:
+        selection === '6'
+          ? (opts) =>
+              captureGitState({
+                ...opts,
+                stageBeforeIteration: false,
+                stagedOnly: true,
+                scopedFiles: Array.from(reviewScopeFiles || stagedFiles),
+              })
+          : null,
+      implementationCaptureState:
+        selection === '6'
+          ? async (opts) => {
+              const currentPaths = await getWorkingTreePaths(repoRoot);
+              const activeScopedFiles = new Set(reviewScopeFiles || stagedFiles);
+              for (const p of currentPaths) {
+                if (!(initialUnstagedPaths && isFileInReviewScope(p, initialUnstagedPaths))) {
+                  activeScopedFiles.add(p);
+                }
+              }
+              return captureGitState({
+                ...opts,
+                stageBeforeIteration: false,
+                stagedOnly: false,
+                scopedFiles: Array.from(activeScopedFiles),
+              });
+            }
+          : null,
+      stageFn:
+        selection === '6'
+          ? async ({ repoRoot: root }) => {
+              const currentPaths = await getWorkingTreePaths(root);
+              const filesToStage = currentPaths.filter(
+                (p) =>
+                  isFileInReviewScope(p, reviewScopeFiles) ||
+                  !(initialUnstagedPaths && isFileInReviewScope(p, initialUnstagedPaths)),
+              );
+              if (filesToStage.length > 0) {
+                for (const file of filesToStage) {
+                  reviewScopeFiles.add(file);
+                }
+                const stageScript = path.join(root, '.gemini/skills/git/scripts/stage-files.js');
+                await execFileAsync(process.execPath, [stageScript, ...filesToStage], { cwd: root });
+              }
+            }
+          : null,
       proModel: models.pro,
       flashModel: models.flash,
       flashLiteModel: models.flash_lite,
@@ -720,31 +1060,44 @@ ${activePlanContent}
 
     if (selection === '6') {
       console.log('\n--- 📦 Final Review & Summary ---');
-      try {
-        await execFileAsync(
-          process.execPath,
-          [path.join(repoRoot, '.gemini/skills/git/scripts/stage-files.js'), '--all', '--include-untracked'],
-          {
-            cwd: repoRoot,
-          },
-        );
-      } catch (err) {
-        const errText = typeof err === 'string' ? err : `${err?.message || ''} ${err?.stderr || ''}`;
-        if (errText.includes('No files specified to stage') || errText.includes('No files to stage')) {
-          console.debug('[DEBUG] Working tree already clean or staged during review loop Phase 3.');
-        } else {
-          console.error(
-            `❌ Failed closed: Could not stage files in review loop Phase 3: ${errText.trim() || 'Unknown error'}`,
+      const currentPaths = await getWorkingTreePaths(repoRoot);
+      const filesToStage = currentPaths.filter(
+        (p) =>
+          isFileInReviewScope(p, reviewScopeFiles) ||
+          !(initialUnstagedPaths && isFileInReviewScope(p, initialUnstagedPaths)),
+      );
+
+      if (filesToStage.length > 0) {
+        for (const file of filesToStage) {
+          reviewScopeFiles.add(file);
+        }
+        try {
+          await execFileAsync(
+            process.execPath,
+            [path.join(repoRoot, '.gemini/skills/git/scripts/stage-files.js'), ...filesToStage],
+            {
+              cwd: repoRoot,
+            },
           );
-          process.exitCode = 1;
-          return;
+        } catch (err) {
+          const errText = typeof err === 'string' ? err : `${err?.message || ''} ${err?.stderr || ''}`;
+          if (errText.includes('No files specified to stage') || errText.includes('No files to stage')) {
+            console.debug('[DEBUG] Working tree already clean or staged during review loop Phase 3.');
+          } else {
+            console.error(
+              `❌ Failed closed: Could not stage files in review loop Phase 3: ${errText.trim() || 'Unknown error'}`,
+            );
+            process.exitCode = 1;
+            return;
+          }
         }
       }
-      const diffText = await getGitDiff();
+      const diffText = await getStagedGitDiff(repoRoot, Array.from(reviewScopeFiles));
       if (!diffText || diffText.trim() === '') {
         console.log('✅ No changes were made in the review loop.');
         return;
       }
+      const initialDiffHash = crypto.createHash('sha256').update(stripDiffMetadata(diffText)).digest('hex');
 
       console.log('Asking Gemini to generate a summary, commit message, and PR description...');
       const summaryPrompt = `Based on the following git diff, please generate a final summary of all changes made, a proposed single-line conventional commit message, and a PR description. Do NOT make any further code changes. Output the response clearly formatted:\n\n${diffText}`;
@@ -765,6 +1118,54 @@ ${activePlanContent}
       console.log('======================================');
       console.log(summaryMsg);
       console.log('======================================\n');
+
+      if (cliOptions.autoCommit) {
+        console.log('Auto-committing changes from review loop...');
+        const diffFiles = await getStagedDiffFiles(repoRoot);
+        const reviewedPaths = reviewScopeFiles
+          ? diffFiles.filter((p) => isFileInReviewScope(p, reviewScopeFiles))
+          : diffFiles;
+
+        if (reviewedPaths.length === 0) {
+          console.error('❌ Commit Error: No modified files detected relative to HEAD within review scope.');
+          process.exitCode = 1;
+          return;
+        }
+
+        const commitPrompt = `Generate a single-line, highly descriptive and concise git commit message conforming to Conventional Commits format (e.g., "feat: add feature X" or "fix: resolve bug Y") based strictly on this diff:\n\n${diffText}`;
+        const defaultMsgRaw = await runAgentSession({
+          initialPrompt: commitPrompt,
+          systemInstructions:
+            'You are a professional software engineer. Generate a single-line conventional commit message with NO quotes, markdown, or preambles.',
+          requestedModel: models.flash_lite || models.flash,
+          maxTurnsOverride: 1,
+          requireTopic: false,
+          isolate: true,
+          rl,
+        });
+        const defaultMsg = defaultMsgRaw.trim().replace(/^['"`]+|['"`]+$/g, '');
+        console.log(`Auto-committing: "${defaultMsg}"`);
+
+        const preCommitDiff = await getStagedGitDiff(repoRoot, Array.from(reviewScopeFiles));
+        const preCommitDiffHash = crypto.createHash('sha256').update(stripDiffMetadata(preCommitDiff)).digest('hex');
+        if (preCommitDiffHash !== initialDiffHash) {
+          console.error('❌ Cryptographic Verification Error: Active diff hash changed before auto-commit!');
+          process.exitCode = 1;
+          return;
+        }
+        console.log('🔒 Cryptographic diff hash successfully verified before auto-commit!');
+
+        try {
+          await stageAndCommit(defaultMsg, repoRoot, reviewedPaths);
+          console.log('🟢 Changes committed successfully!');
+          return;
+        } catch (err) {
+          console.error(`❌ Commit failed:\n${err?.message || err}\n${err?.stderr || ''}`.trimEnd());
+          process.exitCode = 1;
+          return;
+        }
+      }
+
       console.log('✅ Review loop complete. Please review the changes, commit, and push manually.');
       return;
     }
@@ -788,6 +1189,58 @@ ${activePlanContent}
     console.log(diffText);
     console.log('======================================\n');
     console.log(`🔐 Cryptographic Diff Hash (SHA-256): ${initialDiffHash}\n`);
+
+    const workingTreePaths = await getWorkingTreePaths(repoRoot);
+    const diffFiles = await getDiffFiles(repoRoot);
+    const reviewedPaths = Array.from(new Set([...workingTreePaths, ...diffFiles]));
+
+    if (reviewedPaths.length === 0) {
+      console.log('🟢 QA passed but no changes were detected in Git relative to HEAD. Session complete!');
+      return;
+    }
+
+    if (cliOptions.noCommit) {
+      console.log('ℹ️ Non-interactive mode (--no-commit) specified. Skipping commit.');
+      return;
+    }
+
+    if (cliOptions.autoCommit) {
+      console.log('Asking Gemini to generate a commit message candidate...');
+      const commitPrompt = `Generate a single-line, highly descriptive and concise git commit message conforming to Conventional Commits format (e.g., "feat: add feature X" or "fix: resolve bug Y") based strictly on this diff:\n\n${diffText}`;
+
+      const defaultMsgRaw = await runAgentSession({
+        initialPrompt: commitPrompt,
+        systemInstructions:
+          'You are a professional software engineer. Generate a single-line conventional commit message with NO quotes, markdown, or preambles.',
+        requestedModel: models.flash_lite || models.flash,
+        maxTurnsOverride: 1,
+        requireTopic: false,
+        isolate: true,
+        rl,
+      });
+
+      const defaultMsg = defaultMsgRaw.trim().replace(/^['"`]+|['"`]+$/g, '');
+      console.log(`Auto-committing: "${defaultMsg}"`);
+
+      const preCommitDiff = await getGitDiff();
+      const preCommitDiffHash = crypto.createHash('sha256').update(stripDiffMetadata(preCommitDiff)).digest('hex');
+      if (preCommitDiffHash !== initialDiffHash) {
+        console.error('❌ Cryptographic Verification Error: Active diff hash changed before auto-commit!');
+        process.exitCode = 1;
+        return;
+      }
+      console.log('🔒 Cryptographic diff hash successfully verified before auto-commit!');
+
+      try {
+        await stageAndCommit(defaultMsg, repoRoot, reviewedPaths);
+        console.log('🟢 Changes committed successfully!');
+        return;
+      } catch (err) {
+        console.error(`❌ Commit failed:\n${err?.message || err}\n${err?.stderr || ''}`.trimEnd());
+        process.exitCode = 1;
+        return;
+      }
+    }
 
     const finalApproval = await rl.question('👉 Do you approve these changes for commit? (yes/no): ');
     if (finalApproval.trim().toLowerCase() !== 'yes') {
@@ -857,32 +1310,43 @@ ${activePlanContent}
 
     console.log(`Committing: ${finalMsg}`);
     try {
-      await stageAndCommit(finalMsg);
+      await stageAndCommit(finalMsg, repoRoot, reviewedPaths);
       console.log('🟢 Changes committed successfully!');
     } catch (err) {
       console.error(`❌ Commit failed:\n${err?.message || err}\n${err?.stderr || ''}`.trimEnd());
       process.exitCode = 1;
       return;
     }
+  } finally {
+    if (rl) {
+      try {
+        rl.close();
+      } catch (closeErr) {
+        console.debug(`[DEBUG] Error closing readline interface: ${closeErr?.message || closeErr}`);
+      }
+      rl = null;
+    }
   }
 }
 
-main()
-  .catch((err) => {
-    if (isShuttingDown) {
-      return;
-    }
-    isShuttingDown = true;
-    console.error('❌ Fatal Orchestrator Error:', err?.stack || err?.message || err);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    try {
-      if (rl) {
-        rl.close();
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/^.*\//, ''))) {
+  main()
+    .catch((err) => {
+      if (isShuttingDown) {
+        return;
       }
-    } catch (closeErr) {
-      console.debug(`[DEBUG] Error closing readline interface: ${closeErr?.message || closeErr}`);
-    }
-    await flushLogs();
-  });
+      isShuttingDown = true;
+      console.error('❌ Fatal Orchestrator Error:', err?.stack || err?.message || err);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      try {
+        if (rl) {
+          rl.close();
+        }
+      } catch (closeErr) {
+        console.debug(`[DEBUG] Error closing readline interface: ${closeErr?.message || closeErr}`);
+      }
+      await flushLogs();
+    });
+}

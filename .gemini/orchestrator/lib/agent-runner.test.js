@@ -1,7 +1,3 @@
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { TerminalQuotaError } from '@google/gemini-cli-core';
 import { GeminiCliAgent } from '@google/gemini-cli-sdk';
 import assert from 'node:assert';

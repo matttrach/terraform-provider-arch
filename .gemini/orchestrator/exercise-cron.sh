@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Copyright (c) HashiCorp, Inc.
-
 # Wrapper script to exercise models in the correct environment
 
 set -euo pipefail
