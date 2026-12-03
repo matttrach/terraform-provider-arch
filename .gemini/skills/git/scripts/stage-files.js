@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { simpleGit } from 'simple-git';
 import { isExcludedByAIExclude } from './read-ignored-file.js';
@@ -53,7 +50,37 @@ export async function stageFiles({ git = simpleGit(), files = [], all = false, i
     }),
   );
 
-  await git.add(targets);
+  try {
+    await git.add(targets);
+  } catch (err) {
+    if (err.message && err.message.includes('did not match any files')) {
+      const existing = [];
+      const missing = [];
+      await Promise.all(
+        targets.map(async (file) => {
+          const fullPath = path.isAbsolute(file) ? file : path.resolve(root, file);
+          try {
+            await fs.lstat(fullPath);
+            existing.push(file);
+          } catch (statErr) {
+            if (statErr.code === 'ENOENT' || statErr.code === 'ENOTDIR') {
+              missing.push(file);
+            } else {
+              throw statErr;
+            }
+          }
+        }),
+      );
+      if (existing.length > 0) {
+        await git.add(existing);
+      }
+      if (missing.length > 0) {
+        await git.raw(['rm', '--ignore-unmatch', '--', ...missing]);
+      }
+    } else {
+      throw err;
+    }
+  }
   return targets;
 }
 

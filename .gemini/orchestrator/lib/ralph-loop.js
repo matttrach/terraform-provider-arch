@@ -1,7 +1,3 @@
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -101,6 +97,8 @@ export async function captureGitState({
   repoRoot = null,
   planPath = null,
   stageBeforeIteration = true,
+  stagedOnly = false,
+  scopedFiles = null,
   execFn = null,
   maxFileSizeBytes = 30 * 1024,
   maxTotalContextBytes = 150 * 1024,
@@ -116,10 +114,12 @@ export async function captureGitState({
     });
   }
 
+  const fileArgs = scopedFiles && Array.isArray(scopedFiles) && scopedFiles.length > 0 ? ['--', ...scopedFiles] : [];
+
   // 1. Get git porcelain status
   let status;
   try {
-    const { stdout } = await runner('git', ['-c', 'core.quotepath=false', 'status', '--porcelain'], {
+    const { stdout } = await runner('git', ['-c', 'core.quotepath=false', 'status', '--porcelain', ...fileArgs], {
       cwd: root,
       maxBuffer: 10 * 1024 * 1024,
     });
@@ -131,22 +131,25 @@ export async function captureGitState({
 
   // 2. Get git diff
   let diff;
+  const baseDiffArgs = ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color'];
+  if (stagedOnly) {
+    baseDiffArgs.push('--cached');
+  } else {
+    baseDiffArgs.push('HEAD');
+  }
+
   try {
-    const { stdout } = await runner(
-      'git',
-      ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color', 'HEAD'],
-      {
-        cwd: root,
-        maxBuffer: 10 * 1024 * 1024,
-      },
-    );
+    const { stdout } = await runner('git', [...baseDiffArgs, ...fileArgs], {
+      cwd: root,
+      maxBuffer: 10 * 1024 * 1024,
+    });
     diff = stdout;
   } catch {
     // If HEAD is unborn or error occurs, fallback to diff against the index (--cached)
     try {
       const { stdout } = await runner(
         'git',
-        ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color', '--cached'],
+        ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color', '--cached', ...fileArgs],
         {
           cwd: root,
           maxBuffer: 10 * 1024 * 1024,
@@ -159,7 +162,16 @@ export async function captureGitState({
         console.debug(`[DEBUG] Comparing staged index against empty tree hash (${GIT_EMPTY_TREE_HASH}) as fallback.`);
         const { stdout } = await runner(
           'git',
-          ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color', '--cached', GIT_EMPTY_TREE_HASH],
+          [
+            '-c',
+            'core.quotepath=false',
+            'diff',
+            '--no-ext-diff',
+            '--no-color',
+            '--cached',
+            GIT_EMPTY_TREE_HASH,
+            ...fileArgs,
+          ],
           {
             cwd: root,
             maxBuffer: 10 * 1024 * 1024,
@@ -212,15 +224,18 @@ export async function captureGitState({
 
   // 4. Retrieve modified file paths
   let changedFiles;
+  const baseNameArgs = ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color', '--name-only'];
+  if (stagedOnly) {
+    baseNameArgs.push('--cached');
+  } else {
+    baseNameArgs.push('HEAD');
+  }
+
   try {
-    const { stdout } = await runner(
-      'git',
-      ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color', '--name-only', 'HEAD'],
-      {
-        cwd: root,
-        maxBuffer: 10 * 1024 * 1024,
-      },
-    );
+    const { stdout } = await runner('git', [...baseNameArgs, ...fileArgs], {
+      cwd: root,
+      maxBuffer: 10 * 1024 * 1024,
+    });
     changedFiles = stdout
       .split('\n')
       .map((f) => f.trim())
@@ -230,7 +245,7 @@ export async function captureGitState({
     try {
       const { stdout } = await runner(
         'git',
-        ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color', '--name-only', '--cached'],
+        ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', '--no-color', '--name-only', '--cached', ...fileArgs],
         {
           cwd: root,
           maxBuffer: 10 * 1024 * 1024,
@@ -254,6 +269,7 @@ export async function captureGitState({
             '--name-only',
             '--cached',
             GIT_EMPTY_TREE_HASH,
+            ...fileArgs,
           ],
           {
             cwd: root,
@@ -2073,6 +2089,7 @@ export async function runReviewRalphLoop(options = {}) {
     logger: inputLogger = console.log,
     maxIterations = 15,
     maxTurnsPerSession = 20,
+    implementationCaptureState = null,
     ...restOptions
   } = options;
 
@@ -2226,7 +2243,7 @@ export async function runReviewRalphLoop(options = {}) {
       repoRoot: root,
       planPath: resolvedPlanPath,
       skillsContext,
-      captureState: restOptions.captureState || captureGitState,
+      captureState: implementationCaptureState || restOptions.captureState || captureGitState,
       detectChange: restOptions.detectChange,
       stageFn: stageFn || restOptions.stageFn,
       rl,

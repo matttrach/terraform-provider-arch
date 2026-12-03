@@ -1,8 +1,7 @@
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import assert from 'node:assert';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { getCurrentBranch, getCurrentPRNumber, getRepoDetails, sys } from '../scripts/auth.js';
 import { createPR, parseCreateArgs } from '../scripts/create_pr.js';
@@ -25,7 +24,12 @@ import {
 import { parseReplyArgs, replyComment } from '../scripts/reply-comment.js';
 import { parseResolveArgs, resolveThread } from '../scripts/resolve_comment.js';
 import { parseRespondArgs, respondComment } from '../scripts/respond_comment.js';
-import { parseUpdateArgs, updatePR } from '../scripts/update_pr.js';
+import {
+  parseUpdateArgs,
+  printHelp as printUpdateHelp,
+  runCli as runUpdateCli,
+  updatePR,
+} from '../scripts/update_pr.js';
 
 test('github-pr skill - getRepoDetails unit tests', async (t) => {
   await t.test('resolves owner and repo from GH_REPO env variable', async () => {
@@ -538,6 +542,62 @@ test('github-pr skill - updatePR unit tests', async (t) => {
     assert.strictEqual(updated.state, 'closed');
     assert.strictEqual(captured.state, 'closed');
     assert.strictEqual(captured.pull_number, 99);
+  });
+
+  await t.test('runCli reads body from --body-file and updates PR successfully', async () => {
+    let captured = null;
+    const mockUpdatePR = async (params) => {
+      captured = params;
+      return { number: params.prNumber, title: params.title, body: params.body, state: 'open' };
+    };
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pr-body-file-test-'));
+    const bodyFilePath = path.join(tmpDir, 'body.md');
+    await fs.writeFile(bodyFilePath, 'Detailed body from file content\n', 'utf8');
+
+    try {
+      const res = await runUpdateCli(['99', '-t', 'Updated Title', '--body-file', bodyFilePath], {
+        getRepoDetails: async () => ({ owner: 'testowner', repo: 'testrepo' }),
+        getOctokit: async () => ({}),
+        findPR: async () => ({ number: 99 }),
+        updatePR: mockUpdatePR,
+        log: () => {},
+        error: () => {},
+      });
+
+      assert.strictEqual(res.exitCode, 0);
+      assert.strictEqual(captured.title, 'Updated Title');
+      assert.strictEqual(captured.body, 'Detailed body from file content\n');
+      assert.strictEqual(captured.prNumber, 99);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('runCli reports error and returns exitCode 1 when --body-file cannot be read', async () => {
+    const errorLogs = [];
+    const res = await runUpdateCli(['99', '-t', 'Title', '--body-file', '/nonexistent/path/missing.md'], {
+      getRepoDetails: async () => ({ owner: 'testowner', repo: 'testrepo' }),
+      getOctokit: async () => ({}),
+      findPR: async () => ({ number: 99 }),
+      updatePR: async () => ({}),
+      log: () => {},
+      error: (msg) => errorLogs.push(msg),
+    });
+
+    assert.strictEqual(res.exitCode, 1);
+    assert.ok(errorLogs.some((l) => l.includes("Error reading body file '/nonexistent/path/missing.md'")));
+  });
+
+  await t.test('runCli rejects missing flag value and returns exitCode 1', async () => {
+    const errorLogs = [];
+    const res = await runUpdateCli(['99', '-t', 'Title', '--body-file'], {
+      log: () => {},
+      error: (msg) => errorLogs.push(msg),
+    });
+
+    assert.strictEqual(res.exitCode, 1);
+    assert.ok(errorLogs.some((l) => l.includes("Option '--body-file' requires a value.")));
   });
 });
 
@@ -1978,6 +2038,22 @@ test('github-pr skill - parseUpdateArgs unit tests', async (t) => {
       title: undefined,
       body: 'Updated body only',
     });
+
+    const res4 = parseUpdateArgs(['--body-file', 'path/to/desc.md', '448']);
+    assert.deepStrictEqual(res4, {
+      prTarget: '448',
+      title: undefined,
+      body: undefined,
+      bodyFile: 'path/to/desc.md',
+    });
+
+    const res5 = parseUpdateArgs(['-F=path/to/desc.md', 'current']);
+    assert.deepStrictEqual(res5, {
+      prTarget: 'current',
+      title: undefined,
+      body: undefined,
+      bodyFile: 'path/to/desc.md',
+    });
   });
 
   await t.test('parses --state / -s flags and PR URLs in parseUpdateArgs', () => {
@@ -1996,6 +2072,52 @@ test('github-pr skill - parseUpdateArgs unit tests', async (t) => {
       body: undefined,
       state: 'open',
     });
+  });
+
+  await t.test('printHelp documents -F and --body-file options', () => {
+    let captured = '';
+    const origLog = console.log;
+    try {
+      console.log = (msg) => {
+        captured += msg + '\n';
+      };
+      printUpdateHelp();
+      assert.ok(captured.includes('-F, --body-file <path>'));
+      assert.ok(captured.includes('--body-file path'));
+    } finally {
+      console.log = origLog;
+    }
+  });
+
+  await t.test('parseUpdateArgs returns error when option requires value but is at end of args', () => {
+    const res1 = parseUpdateArgs(['99', '-t', 'Title', '--body-file']);
+    assert.deepStrictEqual(res1, { error: "Option '--body-file' requires a value." });
+
+    const res2 = parseUpdateArgs(['-t']);
+    assert.deepStrictEqual(res2, { error: "Option '-t' requires a value." });
+
+    const res3 = parseUpdateArgs(['-b']);
+    assert.deepStrictEqual(res3, { error: "Option '-b' requires a value." });
+
+    const res4 = parseUpdateArgs(['-s']);
+    assert.deepStrictEqual(res4, { error: "Option '-s' requires a value." });
+  });
+
+  await t.test('parseUpdateArgs returns error when option requires value but is empty with =', () => {
+    const res1 = parseUpdateArgs(['99', '-t', 'Title', '--body-file=']);
+    assert.deepStrictEqual(res1, { error: "Option '--body-file' requires a value." });
+
+    const res2 = parseUpdateArgs(['-F=']);
+    assert.deepStrictEqual(res2, { error: "Option '-F' requires a value." });
+
+    const res3 = parseUpdateArgs(['--title=']);
+    assert.deepStrictEqual(res3, { error: "Option '--title' requires a value." });
+
+    const res4 = parseUpdateArgs(['-b=']);
+    assert.deepStrictEqual(res4, { error: "Option '-b' requires a value." });
+
+    const res5 = parseUpdateArgs(['--state=']);
+    assert.deepStrictEqual(res5, { error: "Option '--state' requires a value." });
   });
 });
 

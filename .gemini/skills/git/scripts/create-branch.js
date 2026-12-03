@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { simpleGit } from 'simple-git';
 
 export const PREFERRED_DEFAULT_BRANCHES = ['main', 'master', 'trunk', 'dev'];

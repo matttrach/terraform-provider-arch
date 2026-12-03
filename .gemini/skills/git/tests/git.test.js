@@ -1,9 +1,6 @@
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import assert from 'node:assert';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { amendCommit, parseAmendArgs } from '../scripts/amend.js';
@@ -108,7 +105,8 @@ test('git skill - readIgnoredFile with line slicing', async (t) => {
 
   await t.test('reads full file content when no lines are specified', async () => {
     const content = await readIgnoredFile({ targetPath: 'package.json' });
-    assert.match(content, /"name":\s*"terraform-provider-file"/);
+    const parsed = JSON.parse(content);
+    assert.ok(parsed.name, 'package.json should have a name field');
   });
 
   await t.test('slices specific lines when startLine and endLine are provided', async () => {
@@ -272,6 +270,117 @@ test('git skill - stageFiles unit tests', async (t) => {
     const staged = await stageFiles({ git: mockGit, all: true, includeUntracked: true });
     assert.deepStrictEqual(staged, ['package.json', 'newfile.txt']);
     assert.deepStrictEqual(capturedAdd, ['package.json', 'newfile.txt']);
+  });
+
+  await t.test('recovers from git.add failure by re-adding existing and removing missing files', async () => {
+    const addCalls = [];
+    const rawCalls = [];
+    let firstAdd = true;
+
+    const mockGit = {
+      revparse: async () => process.cwd(),
+      add: async (files) => {
+        addCalls.push(files);
+        if (firstAdd) {
+          firstAdd = false;
+          throw new Error("fatal: pathspec 'deleted.txt' did not match any files");
+        }
+      },
+      raw: async (args) => {
+        rawCalls.push(args);
+        return '';
+      },
+    };
+
+    // 'package.json' exists in process.cwd(), 'deleted.txt' does not
+    const staged = await stageFiles({ git: mockGit, files: ['package.json', 'deleted.txt'] });
+    assert.deepStrictEqual(staged, ['package.json', 'deleted.txt']);
+    assert.strictEqual(addCalls.length, 2);
+    assert.deepStrictEqual(addCalls[0], ['package.json', 'deleted.txt']);
+    assert.deepStrictEqual(addCalls[1], ['package.json']);
+    assert.strictEqual(rawCalls.length, 1);
+    assert.deepStrictEqual(rawCalls[0], ['rm', '--ignore-unmatch', '--', 'deleted.txt']);
+  });
+
+  await t.test('recovers from git.add failure by preserving broken symlinks as existing files', async () => {
+    const addCalls = [];
+    const rawCalls = [];
+    let firstAdd = true;
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'git-symlink-test-'));
+    const brokenLinkPath = path.join(tmpDir, 'broken-link.txt');
+    try {
+      await fs.symlink(path.join(tmpDir, 'nonexistent-target.txt'), brokenLinkPath);
+
+      const mockGit = {
+        revparse: async () => tmpDir,
+        add: async (files) => {
+          addCalls.push(files);
+          if (firstAdd) {
+            firstAdd = false;
+            throw new Error("fatal: pathspec 'missing.txt' did not match any files");
+          }
+        },
+        raw: async (args) => {
+          rawCalls.push(args);
+          return '';
+        },
+      };
+
+      const staged = await stageFiles({ git: mockGit, files: ['broken-link.txt', 'missing.txt'] });
+      assert.deepStrictEqual(staged, ['broken-link.txt', 'missing.txt']);
+      assert.strictEqual(addCalls.length, 2);
+      assert.deepStrictEqual(addCalls[1], ['broken-link.txt']);
+      assert.strictEqual(rawCalls.length, 1);
+      assert.deepStrictEqual(rawCalls[0], ['rm', '--ignore-unmatch', '--', 'missing.txt']);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('rethrows unrelated git.add errors', async () => {
+    const mockGit = {
+      revparse: async () => process.cwd(),
+      add: async () => {
+        throw new Error('fatal: permission denied');
+      },
+    };
+
+    await assert.rejects(async () => {
+      await stageFiles({ git: mockGit, files: ['package.json'] });
+    }, /fatal: permission denied/);
+  });
+
+  await t.test('rethrows non-ENOENT lstat errors during recovery path', async () => {
+    let firstAdd = true;
+    const mockGit = {
+      revparse: async () => process.cwd(),
+      add: async () => {
+        if (firstAdd) {
+          firstAdd = false;
+          throw new Error("fatal: pathspec 'inaccessible.txt' did not match any files");
+        }
+      },
+      raw: async () => '',
+    };
+
+    const origLstat = fs.lstat;
+    try {
+      fs.lstat = async () => {
+        const err = new Error('permission denied');
+        err.code = 'EACCES';
+        throw err;
+      };
+
+      await assert.rejects(
+        async () => {
+          await stageFiles({ git: mockGit, files: ['inaccessible.txt'] });
+        },
+        (err) => err.code === 'EACCES',
+      );
+    } finally {
+      fs.lstat = origLstat;
+    }
   });
 });
 
@@ -1850,6 +1959,39 @@ test('git skill - commit.js with --push unit tests', async (t) => {
     assert.strictEqual(parsed3.push, true);
     assert.strictEqual(parsed3.pushArgs.force, true);
     assert.strictEqual(parsed3.pushArgs.setUpstream, true);
+
+    const parsed4 = parseCommitOptions(['-m', 'fix: test message', '--files', 'file1.js', 'file2.js']);
+    assert.strictEqual(parsed4.message, 'fix: test message');
+    assert.deepStrictEqual(parsed4.files, ['file1.js', 'file2.js']);
+  });
+
+  await t.test('createCommit passes scoped files to git.commit and diffSummary', async () => {
+    let committedFiles = null;
+    let cachedArgs = null;
+
+    const mockGit = {
+      branch: async () => ({ current: 'feature/commit-scoped-test' }),
+      diffSummary: async (args) => {
+        cachedArgs = args;
+        return { files: [{ file: 'docs/README.md' }] };
+      },
+      revparse: async () => process.cwd(),
+      commit: async (msg, files) => {
+        committedFiles = files;
+        return { commit: '1234567', branch: 'feature/commit-scoped-test' };
+      },
+    };
+
+    const summary = await createCommit({
+      git: mockGit,
+      message: 'docs: update readme',
+      files: ['docs/README.md'],
+      checkSpellingFn: async () => ({ valid: true }),
+    });
+
+    assert.strictEqual(summary.commit, '1234567');
+    assert.deepStrictEqual(committedFiles, ['docs/README.md']);
+    assert.ok(cachedArgs.includes('docs/README.md'));
   });
 
   await t.test('createCommit invokes pushBranch when push is true', async () => {

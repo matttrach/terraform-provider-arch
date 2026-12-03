@@ -1,7 +1,3 @@
-/**
- * Copyright (c) HashiCorp, Inc.
- */
-
 import { flushLogs, runAgentSession } from './agent-runner.js';
 
 async function testIsolate() {
