@@ -432,8 +432,20 @@ func assertWorkflow(t *testing.T, ws *wc.MemoryWorkspaceClient, committed bool) 
 	}
 }
 
-// getObjectValue builds a resource object. In a plan, empty strings are unknown.
+// getObjectValue builds a resource object with no contract and no invariants. In a plan, empty strings are unknown.
 func getObjectValue(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, fragments tftypes.Value, plan bool) tftypes.Value {
+	t.Helper()
+	return getObjectValueFull(t, data, scenarios, deps, useCaseInput{}, fragments, plan)
+}
+
+// useCaseInput is the test-side shape of the contract and invariants attributes.
+type useCaseInput struct {
+	inputs     map[string]string // input name to type; nil means a null contract
+	invariants map[string]string // nil means null
+}
+
+// getObjectValueFull builds a resource object. In a plan, empty strings are unknown.
+func getObjectValueFull(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, in useCaseInput, fragments tftypes.Value, plan bool) tftypes.Value {
 	t.Helper()
 	values := make(map[string]tftypes.Value)
 	for key, value := range data {
@@ -444,9 +456,31 @@ func getObjectValue(t *testing.T, data map[string]string, scenarios []scenario, 
 		}
 	}
 	values["scenarios"] = getScenariosValue(scenarios)
+	values["contract"] = getContractValue(in.inputs)
+	values["invariants"] = getStringMapValue(in.invariants)
 	values["dependencies"] = getDependenciesValue(deps)
 	values["fragments"] = fragments
 	return tftypes.NewValue(getAttributeTypes(), values)
+}
+
+// getContractValue builds a contract with the inputs (all required) and no outputs; nil means null.
+func getContractValue(inputs map[string]string) tftypes.Value {
+	if inputs == nil {
+		return tftypes.NewValue(getContractType(), nil)
+	}
+	values := make(map[string]tftypes.Value, len(inputs))
+	for name, typ := range inputs {
+		values[name] = tftypes.NewValue(getContractInputType(), map[string]tftypes.Value{
+			"type":      tftypes.NewValue(tftypes.String, typ),
+			"required":  tftypes.NewValue(tftypes.Bool, true),
+			"sensitive": tftypes.NewValue(tftypes.Bool, nil),
+			"max_len":   tftypes.NewValue(tftypes.Number, nil),
+		})
+	}
+	return tftypes.NewValue(getContractType(), map[string]tftypes.Value{
+		"inputs":  tftypes.NewValue(tftypes.Map{ElementType: getContractInputType()}, values),
+		"outputs": tftypes.NewValue(tftypes.Map{ElementType: getContractOutputType()}, map[string]tftypes.Value{}),
+	})
 }
 
 func getStringMapValue(m map[string]string) tftypes.Value {
@@ -632,6 +666,26 @@ func getFragmentType() tftypes.Object {
 	}}
 }
 
+func getContractInputType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"type":      tftypes.String,
+		"required":  tftypes.Bool,
+		"sensitive": tftypes.Bool,
+		"max_len":   tftypes.Number,
+	}}
+}
+
+func getContractOutputType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{"type": tftypes.String}}
+}
+
+func getContractType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"inputs":  tftypes.Map{ElementType: getContractInputType()},
+		"outputs": tftypes.Map{ElementType: getContractOutputType()},
+	}}
+}
+
 func getAttributeTypes() tftypes.Object {
 	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
 		"id":           tftypes.String,
@@ -639,6 +693,8 @@ func getAttributeTypes() tftypes.Object {
 		"spec_lock_id": tftypes.String,
 		"domain":       tftypes.String,
 		"scenarios":    tftypes.List{ElementType: getScenarioType()},
+		"contract":     getContractType(),
+		"invariants":   tftypes.Map{ElementType: tftypes.String},
 		"dependencies": tftypes.Map{ElementType: getDependencyType()},
 		"fragments":    tftypes.List{ElementType: getFragmentType()},
 	}}

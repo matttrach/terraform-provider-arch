@@ -55,7 +55,15 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 		if err := ensureDir(path); err != nil {
 			return err
 		}
-		if err := upsertTS(path, []string{uc.Name}, func() error { return ts_ast.GenerateUseCase(path, uc) }); err != nil {
+		if err := upsertTS(path, []string{uc.Name, InputSymbol(uc.Name)}, func() error {
+			if err := ts_ast.GenerateUseCase(path, uc); err != nil {
+				return err
+			}
+			if HasInput(uc) {
+				return ts_ast.GenerateUseCaseInput(path, uc)
+			}
+			return nil
+		}); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
@@ -68,29 +76,69 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 	if err := ensureDir(path); err != nil {
 		return err
 	}
-	return editGoFile(path, "application", func(e *go_ast.Editor) {
+	var genErr error
+	if err := editGoFile(path, "application", func(e *go_ast.Editor) {
 		e.RemoveSymbol(uc.Name)
 		e.RemoveSymbol(ConstructorSymbol(language, uc.Name))
+		e.RemoveSymbol(InputSymbol(uc.Name))
 		e.GenerateUseCase(uc, modulePath)
-	})
+		if HasInput(uc) {
+			genErr = e.GenerateUseCaseInput(uc)
+		}
+	}); err != nil {
+		return err
+	}
+	if genErr != nil {
+		return fmt.Errorf("AST error: %w", genErr)
+	}
+	return nil
 }
 
-// WriteUseCaseTest writes one test function holding every scenario, named by TestSymbol.
+// WriteUseCaseTest writes one test function holding every scenario, named by TestSymbol, and the
+// InputTestSymbol when HasInputTest.
 func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error {
 	if err := ensureDir(path); err != nil {
 		return err
 	}
 	symbol := TestSymbol(language, uc.Name)
+	inputSymbol := InputTestSymbol(language, uc.Name)
 	if language == "typescript" {
-		if err := upsertTS(path, []string{symbol}, func() error { return ts_ast.GenerateUseCaseTest(path, uc, scenarios) }); err != nil {
+		if err := upsertTS(path, []string{symbol, inputSymbol}, func() error {
+			if err := ts_ast.GenerateUseCaseTest(path, uc, scenarios); err != nil {
+				return err
+			}
+			if HasInputTest(uc) {
+				return ts_ast.GenerateUseCaseInputTest(path, uc)
+			}
+			return nil
+		}); err != nil {
 			return fmt.Errorf("TS AST test error: %w", err)
 		}
 		return nil
 	}
-	return editGoFile(path, "application_test", func(e *go_ast.Editor) {
+	// The input test imports the application package, so its path comes from the target's go.mod.
+	var modulePath string
+	if HasInputTest(uc) {
+		var err error
+		if modulePath, err = go_ast.ModulePath(filepath.Dir(path)); err != nil {
+			return fmt.Errorf("resolving the target Go module: %w", err)
+		}
+	}
+	var genErr error
+	if err := editGoFile(path, "application_test", func(e *go_ast.Editor) {
 		e.RemoveSymbol(symbol)
+		e.RemoveSymbol(inputSymbol)
 		e.GenerateUseCaseTest(uc, scenarios)
-	})
+		if HasInputTest(uc) {
+			genErr = e.GenerateUseCaseInputTest(uc, modulePath)
+		}
+	}); err != nil {
+		return err
+	}
+	if genErr != nil {
+		return fmt.Errorf("AST error: %w", genErr)
+	}
+	return nil
 }
 
 func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Adapter) error {

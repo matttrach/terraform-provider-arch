@@ -50,11 +50,21 @@ func (c *MemoryCodeClient) WriteUseCase(path string, language string, uc *ir.Use
 	if ctor := ConstructorSymbol(language, uc.Name); ctor != "" {
 		c.add(path, ctor)
 	}
+	if HasInput(uc) {
+		c.add(path, InputSymbol(uc.Name))
+	} else {
+		_ = c.Remove(path, InputSymbol(uc.Name))
+	}
 	return nil
 }
 
 func (c *MemoryCodeClient) WriteUseCaseTest(path string, language string, uc *ir.UseCase, _ []ir.Scenario) error {
 	c.add(path, TestSymbol(language, uc.Name))
+	if HasInputTest(uc) {
+		c.add(path, InputTestSymbol(language, uc.Name))
+	} else {
+		_ = c.Remove(path, InputTestSymbol(language, uc.Name))
+	}
 	return nil
 }
 

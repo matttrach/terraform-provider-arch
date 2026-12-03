@@ -70,6 +70,19 @@ func TestSpecLockID(t *testing.T) {
 		}
 	})
 
+	t.Run("Pins the canonical form of invariants", func(t *testing.T) {
+		want := sum(`{"domain":"refunds","use_case":"IssueRefund",` +
+			`"security_policy":{"authentication":"jwt","required_roles":["refund_agent"],"tenant_scoped":true,"rate_limit_rps":null,"audit_log":true},` +
+			`"contract":{"inputs":{"payment_id":{"type":"uuid","required":true,"sensitive":false,"max_len":36}},"outputs":{"status":{"type":"string"}}},` +
+			`"scenarios":[{"id":"happy","given":{"payment":"settled"},"when":{"action":"refund"},"then":{"status":"refunded"}}],` +
+			`"invariants":{"id_set":"payment_id != \"\"","id_short":"size(payment_id) \u003c= 36"}}`)
+		spec := baseSpec()
+		spec.Invariants = map[string]string{"id_short": "size(payment_id) <= 36", "id_set": `payment_id != ""`}
+		if got := SpecLockID(spec); got != want {
+			t.Errorf("Spec() = %s; want %s", got, want)
+		}
+	})
+
 	t.Run("Every part of the spec changes the lock ID", func(t *testing.T) {
 		base := SpecLockID(baseSpec())
 		testCases := []struct {
@@ -86,6 +99,7 @@ func TestSpecLockID(t *testing.T) {
 			{"a rate limit of zero", func(s *Spec) { s.SecurityPolicy.RateLimitRPS = int64Ptr(0) }},
 			{"audit logging", func(s *Spec) { s.SecurityPolicy.AuditLog = false }},
 			{"a security policy rule", func(s *Spec) { s.SecurityPolicy.Rules = []string{"audit_log"} }},
+			{"an invariant", func(s *Spec) { s.Invariants = map[string]string{"id_set": `payment_id != ""`} }},
 			{"an input type", func(s *Spec) {
 				s.Contract.Inputs["payment_id"] = Input{Type: "string", Required: true, MaxLen: int64Ptr(36)}
 			}},
@@ -142,6 +156,11 @@ func TestSpecLockID(t *testing.T) {
 				"rule order",
 				func(s *Spec) { s.SecurityPolicy.Rules = []string{"audit_log", "tenant_scoped"} },
 				func(s *Spec) { s.SecurityPolicy.Rules = []string{"tenant_scoped", "audit_log"} },
+			},
+			{
+				"unset and empty invariants",
+				func(s *Spec) { s.Invariants = nil },
+				func(s *Spec) { s.Invariants = map[string]string{} },
 			},
 			{
 				"unset and empty given",

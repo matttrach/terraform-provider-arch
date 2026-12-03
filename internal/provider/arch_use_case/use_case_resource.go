@@ -22,8 +22,9 @@ import (
 )
 
 var (
-	_ resource.Resource              = &useCaseResource{}
-	_ resource.ResourceWithConfigure = &useCaseResource{}
+	_ resource.Resource                   = &useCaseResource{}
+	_ resource.ResourceWithConfigure      = &useCaseResource{}
+	_ resource.ResourceWithValidateConfig = &useCaseResource{}
 )
 
 func NewUseCaseResource() resource.Resource {
@@ -57,6 +58,8 @@ type useCaseResourceModel struct {
 	Domain       types.String               `tfsdk:"domain"`
 	SpecLockID   types.String               `tfsdk:"spec_lock_id"`
 	Scenarios    types.List                 `tfsdk:"scenarios"`
+	Contract     types.Object               `tfsdk:"contract"`
+	Invariants   types.Map                  `tfsdk:"invariants"`
 	Dependencies map[string]dependencyModel `tfsdk:"dependencies"`
 	Fragments    types.List                 `tfsdk:"fragments"`
 }
@@ -68,7 +71,10 @@ func (r *useCaseResource) Metadata(ctx context.Context, req resource.MetadataReq
 func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. " +
-			"In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them.",
+			"In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. " +
+			"When `contract` has inputs or `invariants` is set, it generates a `<Name>Input` type with one field per input, one " +
+			"predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each " +
+			"invariant against each scenario.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
@@ -109,6 +115,8 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 					},
 				},
 			},
+			"contract":   contractAttribute(),
+			"invariants": invariantsAttribute(),
 			"dependencies": schema.MapNestedAttribute{
 				MarkdownDescription: "Port dependencies for this use case.",
 				Optional:            true,
@@ -176,7 +184,7 @@ func (r *useCaseResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 
-	refs := r.refs(data.Name.ValueString(), hasScenarios(data.Scenarios))
+	refs := r.refs(data.Name.ValueString(), ownedFromModel(ctx, &data))
 	fragments, found, diags := fragment.Locate(ctx, r.codeClient, r.targetPath, refs)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -232,8 +240,8 @@ func (r *useCaseResource) Delete(ctx context.Context, req resource.DeleteRequest
 	defer release()
 	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
 
-	// Remove the test as well even if no scenarios are recorded; a missing fragment is skipped.
-	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString(), true)); err != nil {
+	// Remove every fragment the use case can own, even if the state doesn't record it; a missing fragment is skipped.
+	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString(), owned{test: true, input: true, inputTest: true})); err != nil {
 		resp.Diagnostics.AddError("Code Removal Error", err.Error())
 		return
 	}
@@ -287,6 +295,15 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 		return
 	}
 
+	scenarios := scenariosFromModel(ctx, data.Scenarios, diags)
+	if diags.HasError() {
+		return
+	}
+	ucIR.Inputs, ucIR.Invariants, ucIR.InvariantCases = compileInvariants(ctx, data.Contract, data.Invariants, scenarios, diags)
+	if diags.HasError() {
+		return
+	}
+
 	staging, release, err := r.workspaceClient.Open(r.targetPath)
 	if err != nil {
 		diags.AddError("Staging Error", err.Error())
@@ -294,11 +311,6 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 	}
 	defer release()
 	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
-
-	scenarios := scenariosFromModel(ctx, data.Scenarios, diags)
-	if diags.HasError() {
-		return
-	}
 
 	ucFile, testFile := r.useCasePaths(ucIR.Name)
 	if err := r.codeClient.WriteUseCase(filepath.Join(staging, ucFile), r.language, ucIR); err != nil {
@@ -310,9 +322,13 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 			diags.AddError("Test Generation Error", err.Error())
 			return
 		}
-	} else if err := r.codeClient.Remove(filepath.Join(staging, testFile), r.testSymbol(ucIR.Name)); err != nil {
-		diags.AddError("Test Generation Error", err.Error())
-		return
+	} else {
+		for _, symbol := range []string{r.testSymbol(ucIR.Name), code_client.InputTestSymbol(r.language, ucIR.Name)} {
+			if err := r.codeClient.Remove(filepath.Join(staging, testFile), symbol); err != nil {
+				diags.AddError("Test Generation Error", err.Error())
+				return
+			}
+		}
 	}
 
 	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
@@ -320,7 +336,11 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 		return
 	}
 
-	refs := r.refs(ucIR.Name, len(scenarios) > 0)
+	refs := r.refs(ucIR.Name, owned{
+		test:      len(scenarios) > 0,
+		input:     code_client.HasInput(ucIR),
+		inputTest: code_client.HasInputTest(ucIR),
+	})
 	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
 	diags.Append(d...)
 	if diags.HasError() {
@@ -340,17 +360,40 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 	data.Fragments = fragments
 }
 
+// owned says which optional fragments a use case owns.
+type owned struct {
+	test      bool // the scenario test: the use case has scenarios
+	input     bool // <Name>Input: the use case has inputs or invariants
+	inputTest bool // the <Name>Input test: the use case has invariants and scenarios
+}
+
+// ownedFromModel derives the optional fragments a use case owns from its state.
+func ownedFromModel(ctx context.Context, data *useCaseResourceModel) owned {
+	withInvariants := !data.Invariants.IsNull() && !data.Invariants.IsUnknown() && len(data.Invariants.Elements()) > 0
+	withScenarios := hasScenarios(data.Scenarios)
+	return owned{
+		test:      withScenarios,
+		input:     withInvariants || hasInputs(ctx, data.Contract),
+		inputTest: withInvariants && withScenarios,
+	}
+}
+
 // refs are the fragments the use case owns; the first is the primary one named by `id`.
-// A Go use case also owns its New<Name> constructor. The test function is owned only
-// when the use case has scenarios.
-func (r *useCaseResource) refs(name string, withTest bool) []fragment.Ref {
+// A Go use case also owns its New<Name> constructor. The optional fragments are owned as o says.
+func (r *useCaseResource) refs(name string, o owned) []fragment.Ref {
 	ucFile, testFile := r.useCasePaths(name)
 	refs := []fragment.Ref{{Path: ucFile, Symbol: name}}
 	if ctor := code_client.ConstructorSymbol(r.language, name); ctor != "" {
 		refs = append(refs, fragment.Ref{Path: ucFile, Symbol: ctor})
 	}
-	if withTest {
+	if o.input {
+		refs = append(refs, fragment.Ref{Path: ucFile, Symbol: code_client.InputSymbol(name)})
+	}
+	if o.test {
 		refs = append(refs, fragment.Ref{Path: testFile, Symbol: r.testSymbol(name)})
+	}
+	if o.inputTest {
+		refs = append(refs, fragment.Ref{Path: testFile, Symbol: code_client.InputTestSymbol(r.language, name)})
 	}
 	return refs
 }

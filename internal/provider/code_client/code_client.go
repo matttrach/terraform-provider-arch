@@ -33,6 +33,29 @@ func ConstructorSymbol(language string, useCase string) string {
 	return "New" + useCase
 }
 
+// InputSymbol names the type holding a use case's inputs and invariants: `<Name>Input`, a struct
+// with its methods in Go and a class in TypeScript.
+func InputSymbol(useCase string) string {
+	return useCase + "Input"
+}
+
+// InputTestSymbol names the test that checks a use case's invariants against each scenario:
+// `Test<Name>Input` in Go, and the `describe("<Name>Input")` block in TypeScript.
+func InputTestSymbol(language string, useCase string) string {
+	return TestSymbol(language, InputSymbol(useCase))
+}
+
+// HasInput reports whether the use case gets an InputSymbol: it has inputs or invariants.
+func HasInput(uc *ir.UseCase) bool {
+	return len(uc.Inputs) > 0 || len(uc.Invariants) > 0
+}
+
+// HasInputTest reports whether the use case gets an InputTestSymbol: it has invariants and
+// scenarios to check them against.
+func HasInputTest(uc *ir.UseCase) bool {
+	return len(uc.Invariants) > 0 && len(uc.InvariantCases) > 0
+}
+
 // CompositionRootSymbols names every symbol a composition root owns: the `<Name>` struct, its
 // `New<Name>` constructor and `main` in Go; the `<Name>` interface and its `create<Name>`
 // factory in TypeScript.
@@ -49,9 +72,11 @@ type CodeClient interface {
 	// WritePort upserts the port's interface in the file at path, creating it if needed.
 	WritePort(path string, language string, port ir.Port) error
 	// WriteUseCase upserts the use case's declarations (and its ConstructorSymbol, if any)
-	// in the file at path, creating it if needed.
+	// in the file at path, creating it if needed. Its InputSymbol is written when HasInput,
+	// and removed otherwise.
 	WriteUseCase(path string, language string, uc *ir.UseCase) error
 	// WriteUseCaseTest upserts the use case's scenario tests in the file at path, creating it if needed.
+	// Its InputTestSymbol is written when HasInputTest, and removed otherwise.
 	WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error
 	// WriteAdapter upserts the adapter's declarations in the file at path, creating it if needed.
 	WriteAdapter(path string, language string, adapter ir.Adapter) error

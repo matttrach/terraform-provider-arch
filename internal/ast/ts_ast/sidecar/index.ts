@@ -403,6 +403,25 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     return { success: true };
   },
 
+  // AppendStatements adds top-level statements rendered by the provider to the end of the file, and
+  // the value imports they need. Existing statements are left alone, so callers remove the symbol first.
+  AppendStatements: (params: {
+    filePath: string;
+    statements: string;
+    valueImports: { name: string; moduleSpecifier: string }[];
+  }) => {
+    const sourceFile = ensureFile(params.filePath);
+    for (const imp of params.valueImports || []) {
+      ensureValueImport(sourceFile, imp.name, imp.moduleSpecifier);
+    }
+    // A blank line separates the statements from what the file already holds.
+    const text = sourceFile.getFullText();
+    const separator = text.trim() === "" || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
+    sourceFile.replaceWithText(text + separator + params.statements);
+    sourceFile.saveSync();
+    return { success: true };
+  },
+
   // TypeCheck type-checks the TypeScript project in dir and returns its errors, formatted like tsc.
   // The target's tsconfig.json is used when there is one; otherwise strict defaults check every .ts
   // file outside node_modules. Only errors in files under the given layers (and errors with no file,

@@ -26,15 +26,20 @@ data "arch_behavior_spec" "issue_refund" {
   contract = {
     inputs = {
       payment_id = { type = "uuid", required = true }
+      amount     = { type = "int", required = true }
     }
     outputs = {
       status = { type = "string" }
     }
   }
+  # CEL domain invariants over the contract inputs; arch_use_case compiles them into code.
+  invariants = {
+    amount_positive = "amount > 0"
+  }
   scenarios = [
     {
       id   = "core_valid_refund"
-      when = { payment_id = "pay_01" }
+      when = { payment_id = "pay_01", amount = "100" }
       then = { expect_success = "true" }
     }
   ]
@@ -53,11 +58,12 @@ data "arch_behavior_spec" "issue_refund" {
 
 ### Optional
 
+- `invariants` (Map of String) Domain invariants: a map from a snake_case name, such as `amount_positive`, to a CEL expression over the contract inputs that must return a bool, such as `amount > 0`. Inputs of type `string` and `uuid` are CEL strings, `int` is an int, `number` is a double and `bool` is a bool; inputs of other types can't be used. Invariants support literals, inputs, `!`, `&&`, `||`, `?:`, `==`, `!=`, `<`, `<=`, `>`, `>=` (on ints and doubles), `+`, `-`, `*`, unary `-`, `size()`, `startsWith()`, `endsWith()`, `contains()` and `in` over a non-empty list literal. Invariants are type-checked when the configuration is validated, and evaluated on each scenario's `when` values (an input a scenario doesn't set gets its zero value): a value that doesn't match its input type, or an invariant that fails to evaluate, fails the read. An invariant that is false doesn't. `arch_use_case` compiles invariants into code.
 - `scenarios` (Attributes List) Core given/when/then scenarios. (see [below for nested schema](#nestedatt--scenarios))
 
 ### Read-Only
 
-- `spec_lock_id` (String) The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract and scenarios. Any change to the spec changes it. Unset optional attributes hash like their defaults, and the order of `required_roles` and `rules` doesn't matter.
+- `spec_lock_id` (String) The SHA-256 lock ID of the whole specification: domain, use case, security policy, contract, scenarios and invariants. Any change to the spec changes it. Unset optional attributes hash like their defaults, and the order of `required_roles` and `rules` doesn't matter.
 
 <a id="nestedatt--contract"></a>
 ### Nested Schema for `contract`

@@ -5,7 +5,7 @@
 // A lock ID is the SHA-256 of a canonical JSON form of everything the specification declares, so
 // changing any part of it changes the lock ID. Specs that mean the same thing share a lock ID: an
 // unset list or map hashes like an empty one, and required roles and security policy rules are
-// sorted because they are sets.
+// sorted because they are sets. Invariants are a map, whose keys JSON writes in sorted order.
 // Scenario order is kept, because it decides the order of the generated tests.
 package lockid
 
@@ -58,6 +58,8 @@ type Spec struct {
 	SecurityPolicy SecurityPolicy
 	Contract       Contract
 	Scenarios      []ir.Scenario
+	// Invariants maps each domain invariant's name to its CEL expression.
+	Invariants map[string]string
 }
 
 // The canonical types fix the JSON field names and order that are hashed. Changing them changes
@@ -68,6 +70,9 @@ type canonicalSpec struct {
 	SecurityPolicy canonicalPolicy     `json:"security_policy"`
 	Contract       canonicalContract   `json:"contract"`
 	Scenarios      []canonicalScenario `json:"scenarios"`
+	// Invariants is omitted when empty, so specs without invariants keep the lock IDs they had
+	// before invariants existed.
+	Invariants map[string]string `json:"invariants,omitempty"`
 }
 
 type canonicalPolicy struct {
@@ -140,8 +145,9 @@ func SpecLockID(s Spec) string {
 			AuditLog:       s.SecurityPolicy.AuditLog,
 			Rules:          rules,
 		},
-		Contract:  canonicalContract{Inputs: inputs, Outputs: outputs},
-		Scenarios: canonicalScenarios(s.Scenarios),
+		Contract:   canonicalContract{Inputs: inputs, Outputs: outputs},
+		Scenarios:  canonicalScenarios(s.Scenarios),
+		Invariants: s.Invariants,
 	})
 }
 

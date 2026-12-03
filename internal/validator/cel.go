@@ -89,11 +89,16 @@ func (v *Validator) CheckSecurityPolicy(expr string, policy SecurityPolicy) (boo
 
 // compile parses and type-checks a rule.
 func (v *Validator) compile(expr string) (*cel.Ast, error) {
+	return compileBool(v.env, expr)
+}
+
+// compileBool parses and type-checks an expression, which must return a bool.
+func compileBool(env *cel.Env, expr string) (*cel.Ast, error) {
 	if strings.TrimSpace(expr) == "" {
 		return nil, fmt.Errorf("CEL expression is empty")
 	}
 
-	ast, issues := v.env.Compile(expr)
+	ast, issues := env.Compile(expr)
 	if issues != nil && issues.Err() != nil {
 		return nil, fmt.Errorf("failed to compile CEL expression: %w", issues.Err())
 	}

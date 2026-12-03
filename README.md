@@ -150,7 +150,7 @@ flowchart TD
 
 1. **HCL → Intermediate Representation (IR).** Each resource's configuration becomes a plain, language-neutral Go struct ([`internal/ir/ir.go`](internal/ir/ir.go)). Validation and code generation both work on this IR, so neither depends on Terraform types.
 
-2. **Architectural validation.** The IR is checked against architectural rules before any file is touched ([`internal/validator`](internal/validator)). For example, every use case dependency must name a port. The optional `security_policy.rules` on `arch_behavior_spec` are [Google CEL](https://github.com/google/cel-go) expressions over the policy's own fields (for example `!tenant_scoped || audit_log`). Each rule is type-checked when the configuration is validated and evaluated when the data source is read, so a rule that is invalid or false stops the plan.
+2. **Architectural validation.** The IR is checked against architectural rules before any file is touched ([`internal/validator`](internal/validator)). For example, every use case dependency must name a port. The optional `security_policy.rules` on `arch_behavior_spec` are [Google CEL](https://github.com/google/cel-go) expressions over the policy's own fields (for example `!tenant_scoped || audit_log`). Each rule is type-checked when the configuration is validated and evaluated when the data source is read, so a rule that is invalid or false stops the plan. Domain `invariants` are CEL expressions over the contract inputs (for example `amount > 0`). They are type-checked, translated into a language-neutral expression tree in the IR, and evaluated on each scenario's `when` values, so the generated code can be tested against what CEL computes.
 
 3. **Concurrency coordination.** Terraform runs independent graph nodes in parallel, so two resources could try to write to the same repository at once. The [`FileCoordinator`](internal/coordinator/coordinator.go) keeps an in-memory mutex for each canonical (symlink-resolved) path, so changes to a given target run one after another. It also caches parsed scenarios by `spec_lock_id`, which lets data sources hand them to resources.
 
@@ -429,13 +429,14 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ Lock IDs cover the whole spec: `spec_lock_id` hashes the contract, security policy and scenarios, and `edge_lock_id` hashes its edge scenarios (see [Lock IDs](#lock-ids))
 - ✅ The dependency rule is enforced in shadow staging for Go and TypeScript: inner layers can't import outer ones
 - ✅ `security_policy.rules` on `arch_behavior_spec` are CEL expressions that are type-checked and evaluated against the policy before anything is generated
+- ✅ Domain invariants written in CEL are compiled into generated code: `arch_use_case` turns the spec's contract inputs and `invariants` into a `<Name>Input` type with one predicate per invariant and a validate method, plus a test that checks each predicate against each scenario, using the results CEL gives in the provider
 - ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
 
 ### Known limitations
 
 - `arch_composition_root` doesn't generate decorators yet, and the Go `main` only builds the use cases.
 - Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet, so adapters are empty too, and `type` only affects the Go adapter's doc comment.
-- CEL is only used for security-policy rules. Domain invariants written in CEL aren't compiled into generated code yet.
+- Invariants support a subset of CEL (literals, inputs, logical and comparison operators, arithmetic, `size`, `startsWith`, `endsWith`, `contains`, and `in` over a list literal), and only over `string`, `uuid`, `int`, `number` and `bool` inputs. The generated use case doesn't call the validate method yet.
 - The dependency rule only follows relative TypeScript imports; `tsconfig.json` path aliases aren't resolved.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
 
