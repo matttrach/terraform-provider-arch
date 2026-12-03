@@ -3,6 +3,8 @@
 package code_client
 
 import (
+	"slices"
+
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
@@ -25,6 +27,8 @@ type MemoryCodeClient struct {
 	Order map[string][]string
 	// UseCases holds a copy of the last use case written to each path.
 	UseCases map[string]ir.UseCase
+	// TestScenarios holds a copy of the last scenarios written to each use case test path.
+	TestScenarios map[string][]ir.Scenario
 	// CompositionRoots holds a copy of the last composition root written to each path.
 	CompositionRoots map[string]ir.CompositionRoot
 }
@@ -58,7 +62,11 @@ func (c *MemoryCodeClient) WriteUseCase(path string, language string, uc *ir.Use
 	return nil
 }
 
-func (c *MemoryCodeClient) WriteUseCaseTest(path string, language string, uc *ir.UseCase, _ []ir.Scenario) error {
+func (c *MemoryCodeClient) WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error {
+	if c.TestScenarios == nil {
+		c.TestScenarios = make(map[string][]ir.Scenario)
+	}
+	c.TestScenarios[path] = slices.Clone(scenarios)
 	c.add(path, TestSymbol(language, uc.Name))
 	if HasInputTest(uc) {
 		c.add(path, InputTestSymbol(language, uc.Name))

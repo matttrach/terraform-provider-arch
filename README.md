@@ -106,7 +106,7 @@ flowchart LR
 A use case's behavior is defined **before** its code, as a specification data source:
 
 - **`arch_behavior_spec`** declares the use case's **input/output contract**, a **mandatory security policy** (authentication, tenant scoping, audit logging, rate limits), and its core **given/when/then scenarios**. It produces a `spec_lock_id`.
-- **`arch_edge_scenarios`** adds defensive edge-case scenarios on top of an existing spec, without contradicting it. It produces an `edge_lock_id`.
+- **`arch_edge_scenarios`** adds defensive edge-case scenarios on top of an existing spec. It rejects duplicate IDs and scenarios that duplicate or contradict each other, and produces an `edge_lock_id`. A use case takes the edge scenarios through `edge_scenarios` and `edge_lock_id`, and generates their tests next to the core scenarios.
 
 ### Lock IDs
 
@@ -116,7 +116,7 @@ A **lock ID** is a SHA-256 fingerprint of a specification. A use case references
 2. lets Terraform notice when the spec changes and regenerate the implementation and tests, and
 3. creates an audit trail in Terraform state from code back to its specification.
 
-`spec_lock_id` covers the whole spec: the domain, use case, security policy, contract and scenarios. Changing any of them changes the lock ID, so the use case plans an update and regenerates its code and tests. Specs that mean the same thing share a lock ID: an unset optional attribute hashes like its default, and the order of `required_roles` doesn't matter. Scenario order does matter, because it sets the order of the generated tests. `edge_lock_id` covers the `spec_lock_id` it extends plus every edge scenario.
+`spec_lock_id` covers the whole spec: the domain, use case, security policy, contract and scenarios. Changing any of them changes the lock ID, so the use case plans an update and regenerates its code and tests. Specs that mean the same thing share a lock ID: an unset optional attribute hashes like its default, and the order of `required_roles` doesn't matter. Scenario order does matter, because it sets the order of the generated tests. `edge_lock_id` covers the `spec_lock_id` it extends plus every edge scenario. `arch_use_case` recomputes the `edge_lock_id` from its `spec_lock_id` and `edge_scenarios` and rejects a mismatch, so the edge scenarios it tests are exactly the ones that were locked. It also rejects an edge scenario that reuses a core scenario ID, or that duplicates or contradicts a core scenario.
 
 ### Shadow staging (the fail-closed gate)
 
@@ -399,7 +399,7 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 | ----------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
 | [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`                                    | `domain/<domain>/<Name>.go` (`.ts` for TypeScript)                     |
 | [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | `domain/<domain>/<Name>.go` empty interface (`.ts` for TypeScript); *(planned)* methods, contract tests, fakes |
-| [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
+| [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies`, optional `edge_lock_id` + `edge_scenarios` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
 | [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`                    | `adapters/<Name>.go` struct asserting it implements the port (`.ts` class that `implements` it for TypeScript); *(planned)* HTTP/RPC/SQL behavior |
 | [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases` (`name`, `bindings`)            | `cmd/<name>/main.go` wiring adapters into use case constructors (`app/<Name>.ts` for TypeScript); *(planned)* decorators |
 
@@ -430,6 +430,7 @@ The project is being built in six milestones, following the [technical blueprint
 - ✅ The dependency rule is enforced in shadow staging for Go and TypeScript: inner layers can't import outer ones
 - ✅ `security_policy.rules` on `arch_behavior_spec` are CEL expressions that are type-checked and evaluated against the policy before anything is generated
 - ✅ Domain invariants written in CEL are compiled into generated code: `arch_use_case` turns the spec's contract inputs and `invariants` into a `<Name>Input` type with one predicate per invariant and a validate method, plus a test that checks each predicate against each scenario, using the results CEL gives in the provider
+- ✅ Edge scenarios reach the generated code: `arch_use_case` checks `edge_lock_id` against its `edge_scenarios` and generates their tests in the same test function (`describe` block for TypeScript) as the core scenarios. Duplicate IDs and duplicate or contradictory scenarios are rejected before anything is generated.
 - ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
 
 ### Known limitations
@@ -437,6 +438,7 @@ The project is being built in six milestones, following the [technical blueprint
 - `arch_composition_root` doesn't generate decorators yet, and the Go `main` only builds the use cases.
 - Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet, so adapters are empty too, and `type` only affects the Go adapter's doc comment.
 - Invariants support a subset of CEL (literals, inputs, logical and comparison operators, arithmetic, `size`, `startsWith`, `endsWith`, `contains`, and `in` over a list literal), and only over `string`, `uuid`, `int`, `number` and `bool` inputs. The generated use case doesn't call the validate method yet.
+- Edge scenario tests are generated in the same test symbol as the core scenarios, so they can't yet be run or removed on their own. Separating them is planned.
 - The dependency rule only follows relative TypeScript imports; `tsconfig.json` path aliases aren't resolved.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
 

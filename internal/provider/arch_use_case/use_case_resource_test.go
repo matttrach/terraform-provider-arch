@@ -444,10 +444,17 @@ type useCaseInput struct {
 	invariants map[string]string // nil means null
 }
 
-// getObjectValueFull builds a resource object. In a plan, empty strings are unknown.
+// getObjectValueFull builds a resource object with no edge scenarios. In a plan, empty strings are unknown.
 func getObjectValueFull(t *testing.T, data map[string]string, scenarios []scenario, deps map[string]map[string]string, in useCaseInput, fragments tftypes.Value, plan bool) tftypes.Value {
 	t.Helper()
-	values := make(map[string]tftypes.Value)
+	return getObjectValueEdge(t, data, scenarios, nil, deps, in, fragments, plan)
+}
+
+// getObjectValueEdge builds a resource object; edge_lock_id is read from data and is null when missing.
+// In a plan, empty strings are unknown.
+func getObjectValueEdge(t *testing.T, data map[string]string, scenarios []scenario, edge []scenario, deps map[string]map[string]string, in useCaseInput, fragments tftypes.Value, plan bool) tftypes.Value {
+	t.Helper()
+	values := map[string]tftypes.Value{"edge_lock_id": tftypes.NewValue(tftypes.String, nil)}
 	for key, value := range data {
 		if plan && value == "" {
 			values[key] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
@@ -456,6 +463,7 @@ func getObjectValueFull(t *testing.T, data map[string]string, scenarios []scenar
 		}
 	}
 	values["scenarios"] = getScenariosValue(scenarios)
+	values["edge_scenarios"] = getScenariosValue(edge)
 	values["contract"] = getContractValue(in.inputs)
 	values["invariants"] = getStringMapValue(in.invariants)
 	values["dependencies"] = getDependenciesValue(deps)
@@ -688,15 +696,17 @@ func getContractType() tftypes.Object {
 
 func getAttributeTypes() tftypes.Object {
 	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-		"id":           tftypes.String,
-		"name":         tftypes.String,
-		"spec_lock_id": tftypes.String,
-		"domain":       tftypes.String,
-		"scenarios":    tftypes.List{ElementType: getScenarioType()},
-		"contract":     getContractType(),
-		"invariants":   tftypes.Map{ElementType: tftypes.String},
-		"dependencies": tftypes.Map{ElementType: getDependencyType()},
-		"fragments":    tftypes.List{ElementType: getFragmentType()},
+		"id":             tftypes.String,
+		"name":           tftypes.String,
+		"spec_lock_id":   tftypes.String,
+		"domain":         tftypes.String,
+		"scenarios":      tftypes.List{ElementType: getScenarioType()},
+		"edge_scenarios": tftypes.List{ElementType: getScenarioType()},
+		"edge_lock_id":   tftypes.String,
+		"contract":       getContractType(),
+		"invariants":     tftypes.Map{ElementType: tftypes.String},
+		"dependencies":   tftypes.Map{ElementType: getDependencyType()},
+		"fragments":      tftypes.List{ElementType: getFragmentType()},
 	}}
 }
 

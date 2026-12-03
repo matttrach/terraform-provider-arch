@@ -3,12 +3,12 @@
 page_title: "arch_use_case Resource - arch"
 subcategory: ""
 description: |-
-  Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. In Go it also generates a New<Name> constructor that takes the dependencies, so the composition root can inject them. When contract has inputs or invariants is set, it generates a <Name>Input type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario.
+  Generates a use case from a behavior spec and synthesizes a test with one case per scenario: the core scenarios, then the edge_scenarios, which are bound to spec_lock_id by edge_lock_id. In Go it also generates a New<Name> constructor that takes the dependencies, so the composition root can inject them. When contract has inputs or invariants is set, it generates a <Name>Input type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario.
 ---
 
 # arch_use_case (Resource)
 
-Binds spec_lock_id and edge_lock_id, compiles CEL invariants and action steps, and synthesizes BDD/unit tests. In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. When `contract` has inputs or `invariants` is set, it generates a `<Name>Input` type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario.
+Generates a use case from a behavior spec and synthesizes a test with one case per scenario: the core `scenarios`, then the `edge_scenarios`, which are bound to `spec_lock_id` by `edge_lock_id`. In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. When `contract` has inputs or `invariants` is set, it generates a `<Name>Input` type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario.
 
 ## Example Usage
 
@@ -47,6 +47,18 @@ resource "arch_port" "payment_reader" {
   domain = "refunds"
 }
 
+data "arch_edge_scenarios" "issue_refund" {
+  spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
+  scenarios = [
+    {
+      id    = "edge_unknown_payment"
+      given = { payment = "absent" }
+      when  = { payment_id = "pay_missing", amount = "100" }
+      then  = { expect_error = "not_found" }
+    }
+  ]
+}
+
 # Writes application/IssueRefund.go and one test per scenario to
 # application/IssueRefund_test.go (.ts and .spec.ts for TypeScript).
 # In Go, the ports are imported from <module>/domain/<domain>, with <module>
@@ -54,13 +66,17 @@ resource "arch_port" "payment_reader" {
 # The contract and invariants add an IssueRefundInput type with an
 # AmountPositive predicate and Validate, and TestIssueRefundInput, which checks
 # the predicate against each scenario.
+# The edge scenarios are optional. When set, edge_lock_id must match them, and
+# their tests are added after the core scenario tests.
 resource "arch_use_case" "issue_refund" {
-  name         = "IssueRefund"
-  domain       = data.arch_behavior_spec.issue_refund.domain
-  spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
-  scenarios    = data.arch_behavior_spec.issue_refund.scenarios
-  contract     = data.arch_behavior_spec.issue_refund.contract
-  invariants   = data.arch_behavior_spec.issue_refund.invariants
+  name           = "IssueRefund"
+  domain         = data.arch_behavior_spec.issue_refund.domain
+  spec_lock_id   = data.arch_behavior_spec.issue_refund.spec_lock_id
+  scenarios      = data.arch_behavior_spec.issue_refund.scenarios
+  edge_lock_id   = data.arch_edge_scenarios.issue_refund.edge_lock_id
+  edge_scenarios = data.arch_edge_scenarios.issue_refund.scenarios
+  contract       = data.arch_behavior_spec.issue_refund.contract
+  invariants     = data.arch_behavior_spec.issue_refund.invariants
   dependencies = {
     payments = { port = "PaymentReader", method = "GetByID" }
   }
@@ -81,8 +97,10 @@ resource "arch_use_case" "issue_refund" {
 
 - `contract` (Attributes) The input and output contracts passed from the behavior spec. Each input becomes a field of the generated `<Name>Input` type; inputs must be snake_case and of type `string`, `uuid`, `int`, `number` or `bool`. Outputs are not used yet. (see [below for nested schema](#nestedatt--contract))
 - `dependencies` (Attributes Map) Port dependencies for this use case. (see [below for nested schema](#nestedatt--dependencies))
+- `edge_lock_id` (String) The `edge_lock_id` of the `arch_edge_scenarios` data source that holds `edge_scenarios`. It must be the lock ID of `spec_lock_id` and `edge_scenarios`, so edge scenarios that were changed, or that extend a different behavior spec, are rejected. Requires `edge_scenarios`.
+- `edge_scenarios` (Attributes List) Defensive given/when/then scenarios passed from the `arch_edge_scenarios` data source. They are tested after the core `scenarios`, in the same test, and invariants are evaluated on them too. No two scenarios, core or edge, may share an id or have the same `given` and `when`. Requires `edge_lock_id`. (see [below for nested schema](#nestedatt--edge_scenarios))
 - `invariants` (Map of String) The domain invariants passed from the behavior spec: a map from a snake_case name to a CEL expression over the contract inputs that returns a bool. Each one becomes a predicate method of `<Name>Input`, and `Validate()` (Go) or `validate()` (TypeScript) fails when any of them is false. The provider evaluates each invariant on each scenario's `when` values and generates a test that checks the generated code gets the same results.
-- `scenarios` (Attributes List) Core given/when/then scenarios passed from the behavior spec. (see [below for nested schema](#nestedatt--scenarios))
+- `scenarios` (Attributes List) Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. (see [below for nested schema](#nestedatt--scenarios))
 
 ### Read-Only
 
@@ -131,6 +149,20 @@ Required:
 Optional:
 
 - `key` (String)
+
+
+<a id="nestedatt--edge_scenarios"></a>
+### Nested Schema for `edge_scenarios`
+
+Required:
+
+- `id` (String)
+- `then` (Map of String)
+- `when` (Map of String)
+
+Optional:
+
+- `given` (Map of String)
 
 
 <a id="nestedatt--scenarios"></a>
