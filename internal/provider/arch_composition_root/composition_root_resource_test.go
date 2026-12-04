@@ -122,6 +122,7 @@ func TestCompositionRootResourceModifyPlan(t *testing.T) {
 		want  tftypes.Value
 	}{
 		{"A lambda_http entry plans the bundle", []string{"lambda_http", "IssueRefund"}, nil, getBundleValue(rootName, []string{"lambda_http", "IssueRefund"})},
+		{"A lambda_s3_event entry plans the bundle", []string{"lambda_s3_event", "IssueRefund"}, nil, getBundleValue(rootName, []string{"lambda_s3_event", "IssueRefund"})},
 		{"A cli entry plans no bundle", []string{"cli", "IssueRefund"}, nil, tftypes.NewValue(bundleType, nil)},
 		{"No entry plans no bundle", nil, nil, tftypes.NewValue(bundleType, nil)},
 		{"An unknown entry plans an unknown bundle", nil, func(v tftypes.Value) tftypes.Value {

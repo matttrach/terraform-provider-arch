@@ -18,7 +18,7 @@ func getBundleType() tftypes.Object {
 // getBundleValue is the bundle of the composition root name with entry {kind, use_case}: null
 // unless the entry is lambda_http.
 func getBundleValue(name string, entry []string) tftypes.Value {
-	if entry == nil || entry[0] != "lambda_http" {
+	if entry == nil || (entry[0] != "lambda_http" && entry[0] != "lambda_s3_event") {
 		return tftypes.NewValue(getBundleType(), nil)
 	}
 	return tftypes.NewValue(getBundleType(), map[string]tftypes.Value{

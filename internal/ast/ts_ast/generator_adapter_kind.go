@@ -29,6 +29,8 @@ var kindRenderers = map[string]kindRenderer{
 	kinds.AWSCognitoAuth: {class: cognitoAuthClass, spec: cognitoAuthSpec,
 		imports:     []valueImport{{Name: "createPublicKey", ModuleSpecifier: "node:crypto"}, {Name: "verify", ModuleSpecifier: "node:crypto"}},
 		specImports: []valueImport{{Name: "generateKeyPairSync", ModuleSpecifier: "node:crypto"}, {Name: "sign", ModuleSpecifier: "node:crypto"}}},
+	kinds.AWSDynamoDBRepository: {class: dynamoDBRepositoryClass, spec: dynamoDBRepositorySpec,
+		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
 }
 
 // resolveKind looks up the adapter's kind and renderer, checks its config, and returns the config

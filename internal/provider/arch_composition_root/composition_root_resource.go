@@ -113,7 +113,8 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 				MarkdownDescription: "Runs one of the wired use cases (TypeScript only). A `cli` entry adds an exported `main` " +
 					"to `app/<Name>.ts` and an `if (import.meta.main)` guard that calls it, so " +
 					"`node --experimental-transform-types app/<Name>.ts` runs it. A `lambda_http` entry adds an exported " +
-					"`handler` for an AWS Lambda function URL; `bundle` says how to build it. The use case needs a " +
+					"`handler` for an AWS Lambda function URL, and a `lambda_s3_event` entry one for Amazon S3 event " +
+					"notifications; `bundle` says how to build either. The use case needs a " +
 					"generated `execute`: give it `steps` or a `result`.",
 				Optional: true,
 				Attributes: map[string]schema.Attribute{
@@ -127,7 +128,11 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 							"when the use case has no output. A failure of the use case's error responds with its kind and message " +
 							"as JSON and the status of its kind: `invalid_input` 400, `unauthorized` 401, `forbidden` 403, " +
 							"`not_found` 404 and `conflict` 409. Any other error is logged and responds 500 with kind `internal`, " +
-							"hiding its message.",
+							"hiding its message. `lambda_s3_event` runs the use case once for each record of the event, with an " +
+							"input made of the record's `bucket`, `key` (URL decoded), `size`, `etag` and `event_time`, so the use " +
+							"case's inputs must be among those (all strings, except `size`, an `int`). A failure of the use case's " +
+							"error is logged and the record skipped; after the last record, the handler throws if any other error " +
+							"happened, so Lambda retries the event.",
 						Required: true,
 					},
 					"use_case": schema.StringAttribute{
@@ -149,7 +154,7 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 			"fragments": fragment.ListAttribute(),
 			"drift":     fragment.DriftAttribute(),
 			"bundle": schema.SingleNestedAttribute{
-				MarkdownDescription: "How to bundle a `lambda_http` entry into the single file AWS Lambda runs, with esbuild " +
+				MarkdownDescription: "How to bundle a `lambda_http` or `lambda_s3_event` entry into the single file AWS Lambda runs, with esbuild " +
 					"(a development dependency of the scaffolded project); null for any other entry. Run `command` in the " +
 					"target after `npm install`, zip `out_file`, and set the function's handler to `handler` (runtime " +
 					"`nodejs24.x`). Paths are relative to the target and use forward slashes.",
@@ -452,8 +457,8 @@ var bundleAttrTypes = map[string]attr.Type{
 	"command":     types.StringType,
 }
 
-// bundle says how to bundle the composition root's lambda_http entry with esbuild. It is unknown
-// until the name and the entry's kind are known, and null unless the entry is lambda_http.
+// bundle says how to bundle the composition root's Lambda entry with esbuild. It is unknown
+// until the name and the entry's kind are known, and null unless the entry runs on Lambda.
 func bundle(data compositionRootResourceModel) types.Object {
 	if data.Name.IsUnknown() || data.Entry.IsUnknown() {
 		return types.ObjectUnknown(bundleAttrTypes)
@@ -463,7 +468,7 @@ func bundle(data compositionRootResourceModel) types.Object {
 			return types.ObjectUnknown(bundleAttrTypes)
 		}
 	}
-	if entryKind(data) != ir.EntryLambdaHTTP {
+	if !ir.EntryIsLambda(entryKind(data)) {
 		return types.ObjectNull(bundleAttrTypes)
 	}
 	name := data.Name.ValueString()

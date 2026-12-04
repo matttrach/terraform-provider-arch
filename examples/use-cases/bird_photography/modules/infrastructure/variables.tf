@@ -33,6 +33,16 @@ variable "uploads" {
   description = "The upload signer's Lambda bundle, and the environment variables its adapters read, by key, from the application module."
 }
 
+variable "processor" {
+  type = object({
+    zip_path    = string
+    zip_sha256  = string
+    handler     = string
+    environment = map(string)
+  })
+  description = "The photo processor's Lambda bundle, and the environment variables its adapters read, by key, from the application module."
+}
+
 variable "uploader" {
   type = object({
     username = string

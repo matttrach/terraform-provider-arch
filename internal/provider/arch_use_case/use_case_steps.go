@@ -103,7 +103,9 @@ func stepsAttribute() schema.ListNestedAttribute {
 		MarkdownDescription: "The steps of the generated `Execute` (Go) or `execute` (TypeScript), run in order. A call step " +
 			"calls the method of a dependency and binds its result, if any, to the step name; a fail step fails when its " +
 			"condition holds. Expressions are CEL over the contract inputs and the results of earlier steps: any value can " +
-			"be passed whole by naming it alone, and string, int, double and bool values can be used in CEL. Fields of " +
+			"be passed whole by naming it alone, and string, int, double and bool values can be used in CEL. A whole " +
+			"expression can also be a map literal with string literal keys and string values, such as " +
+			"`{'photo_id': key, 'source': 'upload'}`, for a `map(string)` parameter. Fields of " +
 			"entities can't be selected, and calls can't be conditional.",
 		Optional: true,
 		NestedObject: schema.NestedAttributeObject{

@@ -13,6 +13,11 @@ output "originals_bucket" {
   value       = module.infrastructure.originals_bucket
 }
 
+output "photos_table" {
+  description = "The name of the DynamoDB table with a record of each photo, keyed by photo_id. Uploading a JPEG under uploads/ in the originals bucket records it."
+  value       = module.infrastructure.photos_table
+}
+
 output "user_pool_id" {
   description = "The ID of the uploaders' Cognito user pool."
   value       = module.infrastructure.user_pool_id

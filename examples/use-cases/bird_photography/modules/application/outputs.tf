@@ -19,3 +19,13 @@ output "uploads" {
     )
   }
 }
+
+output "processor" {
+  description = "The photo processor's Lambda bundle, and the environment variables its adapters read, by key (table)."
+  value = {
+    zip_path    = data.archive_file.bundle["processor"].output_path
+    zip_sha256  = data.archive_file.bundle["processor"].output_base64sha256
+    handler     = arch_composition_root.processor.bundle.handler
+    environment = arch_adapter.photo_records.environment
+  }
+}

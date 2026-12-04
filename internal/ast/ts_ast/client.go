@@ -172,7 +172,7 @@ func GenerateUseCaseTest(filepath string, uc *ir.UseCase, scenarios []ir.Scenari
 // exported create<Name> function that constructs each use case with its bound adapters, importing
 // them from ../application/<UseCase>.ts and ../adapters/<Adapter>.ts. With an entry, it also adds
 // the entry's exported function: for cli, main and the `if (import.meta.main)` guard that runs it;
-// for lambda_http, handler. Each is added only if missing.
+// for the Lambda entries, handler. Each is added only if missing.
 func GenerateCompositionRoot(filepath string, root ir.CompositionRoot) error {
 	params := map[string]interface{}{
 		"filePath": filepath,

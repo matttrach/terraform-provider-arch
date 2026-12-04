@@ -34,6 +34,9 @@ const AWSS3Presign = "aws_s3_presign"
 // AWSCognitoAuth verifies Amazon Cognito JSON Web Tokens with node:crypto.
 const AWSCognitoAuth = "aws_cognito_auth"
 
+// AWSDynamoDBRepository stores string maps in an Amazon DynamoDB table with fetch and node:crypto.
+const AWSDynamoDBRepository = "aws_dynamodb_repository"
+
 // Setting is one key of an adapter's `config`.
 type Setting struct {
 	Name        string
@@ -60,8 +63,9 @@ type Kind struct {
 }
 
 var (
-	stringType    = ir.FieldType{Kind: ir.KindString}
-	stringMapType = ir.FieldType{Kind: ir.KindMap, Elem: &stringType}
+	stringType          = ir.FieldType{Kind: ir.KindString}
+	stringMapType       = ir.FieldType{Kind: ir.KindMap, Elem: &stringType}
+	listOfStringMapType = ir.FieldType{Kind: ir.KindList, Elem: &stringMapType}
 )
 
 var registry = map[string]Kind{
@@ -149,6 +153,29 @@ var registry = map[string]Kind{
 		},
 		Methods: []ir.Method{
 			{Name: "Verify", Params: []ir.Param{{Name: "token", Type: stringType}}, Returns: &stringMapType, ReturnsOptional: true},
+		},
+	},
+	AWSDynamoDBRepository: {
+		Name: AWSDynamoDBRepository,
+		Description: "Stores items in an Amazon DynamoDB table. An item is a map of strings, with the table's hash key " +
+			"(`key`) among them. `Put(item)` writes the item, replacing any with the same key; `Get(id)` resolves to " +
+			"the item whose key is `id`, or to nothing; `List()` resolves to every item (a paginated scan, so meant " +
+			"for small tables). Attributes are stored as strings, and attributes of other types written elsewhere " +
+			"read as JSON. It calls the DynamoDB API with `fetch`, signing with the AWS credentials and region of the " +
+			"environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS " +
+			"Lambda sets, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_DYNAMODB` overrides the endpoint. The " +
+			"credentials need `dynamodb:PutItem`, `dynamodb:GetItem` and `dynamodb:Scan` on the table, as used.",
+		Settings: []Setting{{
+			Name:        "key",
+			Description: "The name of the table's hash key attribute, a string.",
+			Default:     "id",
+			Check:       attributeName,
+		}},
+		Env: []EnvVar{{Key: "table", Description: "The name of the table."}},
+		Methods: []ir.Method{
+			{Name: "Put", Params: []ir.Param{{Name: "item", Type: stringMapType}}},
+			{Name: "Get", Params: []ir.Param{{Name: "id", Type: stringType}}, Returns: &stringMapType, ReturnsOptional: true},
+			{Name: "List", Returns: &listOfStringMapType},
 		},
 	},
 }
@@ -282,9 +309,19 @@ func oneOf(values ...string) func(string) error {
 }
 
 var (
-	contentTypePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$`)
-	keyPrefixPattern   = regexp.MustCompile(`^[A-Za-z0-9/._-]*$`)
+	contentTypePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$`)
+	keyPrefixPattern     = regexp.MustCompile(`^[A-Za-z0-9/._-]*$`)
+	attributeNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,254}$`)
 )
+
+// attributeName accepts a DynamoDB attribute name made of letters, digits, '_', '.' and '-', which
+// starts with a letter or '_', of at most 255 characters.
+func attributeName(v string) error {
+	if !attributeNamePattern.MatchString(v) {
+		return fmt.Errorf("%q must use only letters, digits, '_', '.' and '-', start with a letter or '_', and be at most 255 characters", v)
+	}
+	return nil
+}
 
 // ContentTypes splits a content_types setting into its content types.
 func ContentTypes(v string) []string {

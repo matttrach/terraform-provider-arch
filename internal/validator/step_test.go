@@ -38,6 +38,18 @@ func TestStepEnvCompile(t *testing.T) {
 		{expr: "unknown", err: "undeclared reference"},
 		{expr: "", err: "empty"},
 		{expr: "count / 2", err: "the / operator is not supported"},
+		{expr: "{'photo_id': photo_id, 'source': 'upload'}", want: ir.Expr{Op: ir.OpMap, Type: ir.TypeStringMap, Args: []ir.Expr{
+			{Op: ir.OpLiteral, Type: ir.TypeString, Value: "photo_id"},
+			{Op: ir.OpInput, Type: ir.TypeString, Value: "photo_id"},
+			{Op: ir.OpLiteral, Type: ir.TypeString, Value: "source"},
+			{Op: ir.OpLiteral, Type: ir.TypeString, Value: "upload"},
+		}}},
+		{expr: "{}", want: ir.Expr{Op: ir.OpMap, Type: ir.TypeStringMap, Args: []ir.Expr{}}},
+		{expr: "{'count': count}", err: `map value "count" must be a string, not int`},
+		{expr: "{photo_id: 'x'}", err: "map keys must be string literals"},
+		{expr: "{'a': 'x', 'a': 'y'}", err: `map key "a" is repeated`},
+		{expr: "{'p': photo}", err: "Photo, which can only be passed whole"},
+		{expr: "size({'a': 'x'}) > 0", err: "maps are not supported"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.expr, func(t *testing.T) {

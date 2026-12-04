@@ -337,6 +337,14 @@ func (r *tsRenderer) expr(e ir.Expr) (string, int) {
 			items = append(items, item)
 		}
 		return "[" + strings.Join(items, ", ") + "].includes(" + elem + ")", tsPrecPrimary
+	case ir.OpMap:
+		entries := make([]string, 0, len(e.Args)/2)
+		for i := 0; i+1 < len(e.Args); i += 2 {
+			key, _ := r.expr(e.Args[i])
+			value, _ := r.expr(e.Args[i+1])
+			entries = append(entries, key+": "+value)
+		}
+		return "{ " + strings.Join(entries, ", ") + " }", tsPrecPrimary
 	}
 	// Unreachable: the validator only produces the operations above.
 	r.err = fmt.Errorf("unsupported invariant operation %q", e.Op)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/cel-go/cel"
+	celast "github.com/google/cel-go/common/ast"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
@@ -85,7 +86,47 @@ func (e *StepEnv) Compile(expr string) (ir.Expr, error) {
 		}
 	}
 	native := ast.NativeRep()
-	return (&translator{ast: native, inputs: e.inputs, vars: scalarVars}).expr(native.Expr())
+	t := &translator{ast: native, inputs: e.inputs, vars: scalarVars}
+	if native.Expr().Kind() == celast.MapKind {
+		return t.stringMap(native.Expr())
+	}
+	return t.expr(native.Expr())
+}
+
+// stringMap translates a map literal with string literal keys and string values, such as
+// {'photo_id': key, 'source': 'upload'}, into an OpMap of type map(string). Only a whole
+// expression can be a map literal.
+func (t *translator) stringMap(e celast.Expr) (ir.Expr, error) {
+	m := e.AsMap()
+	args := make([]ir.Expr, 0, 2*m.Size())
+	seen := make(map[string]bool, m.Size())
+	for _, entry := range m.Entries() {
+		me := entry.AsMapEntry()
+		if me.IsOptional() {
+			return ir.Expr{}, fmt.Errorf("optional map entries are not supported")
+		}
+		key := me.Key()
+		if key.Kind() != celast.LiteralKind {
+			return ir.Expr{}, fmt.Errorf("map keys must be string literals")
+		}
+		k, ok := key.AsLiteral().Value().(string)
+		if !ok {
+			return ir.Expr{}, fmt.Errorf("map keys must be string literals")
+		}
+		if seen[k] {
+			return ir.Expr{}, fmt.Errorf("map key %q is repeated", k)
+		}
+		seen[k] = true
+		value, err := t.expr(me.Value())
+		if err != nil {
+			return ir.Expr{}, fmt.Errorf("map value %q: %w", k, err)
+		}
+		if value.Type != ir.TypeString {
+			return ir.Expr{}, fmt.Errorf("map value %q must be a string, not %s", k, value.Type)
+		}
+		args = append(args, ir.Expr{Op: ir.OpLiteral, Type: ir.TypeString, Value: k}, value)
+	}
+	return ir.Expr{Op: ir.OpMap, Type: ir.TypeStringMap, Args: args}, nil
 }
 
 // CompileBool compiles a condition, which must return a bool.

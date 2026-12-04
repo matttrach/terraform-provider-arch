@@ -149,6 +149,29 @@ func TestEditor_GenerateExecute(t *testing.T) {
 		}
 	})
 
+	t.Run("a map literal argument becomes a map[string]string literal", func(t *testing.T) {
+		inputs := map[string]string{"key": "string"}
+		env, err := validator.NewStepEnv(inputs, map[string]ir.ValueType{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, err := env.Compile(`{'photo_id': key, 'source': 'upload'}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		put := ir.Method{Name: "Put", Params: []ir.Param{{Name: "item", Type: mustType(t, "map(string)")}}}
+		uc := &ir.UseCase{
+			Name: "Save", Domain: "catalog", Execute: true,
+			Dependencies: map[string]ir.Dependency{"table": {Port: "Table", Method: "Put"}},
+			Inputs:       []ir.Input{{Name: "key", Type: ir.TypeString}},
+			Steps:        []ir.Step{{Name: "put", Call: "table", Method: put, Args: []ir.Expr{item}}},
+		}
+		got := normalize(generateApplication(t, uc))
+		if want := `if err := uc.table.Put(ctx, map[string]string{"photo_id": in.Key, "source": "upload"}); err != nil { return err }`; !strings.Contains(got, want) {
+			t.Errorf("expected %q, got:\n%s", want, got)
+		}
+	})
+
 	t.Run("without outputs Execute only returns an error", func(t *testing.T) {
 		uc := &ir.UseCase{Name: "Ping", Domain: "catalog", Execute: true}
 		got := normalize(generateApplication(t, uc))

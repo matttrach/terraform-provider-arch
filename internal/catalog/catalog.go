@@ -9,7 +9,7 @@ package catalog
 const Go = "1.26.0"
 
 // TypeScript dependency versions, pinned exactly in a scaffolded package.json. ESBuild bundles a
-// composition root with a lambda_http entry into a single file to deploy.
+// composition root with a Lambda entry into a single file to deploy.
 const (
 	TypeScript = "7.0.2"
 	NodeTypes  = "26.6.11"
