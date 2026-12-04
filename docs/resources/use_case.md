@@ -191,3 +191,16 @@ Read-Only:
 - `sha256` (String) The hex SHA-256 of the fragment's lines as generated (carriage returns removed). Read compares it with the file to detect edits made outside Terraform.
 - `start_line` (Number) The first line of the fragment (1-based, inclusive).
 - `symbol` (String) The top-level symbol that identifies the fragment.
+
+## Import
+
+Import is supported using the following syntax:
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+
+```shell
+# Import a use case by its id: application/<Name>.<go|ts>#<Name>.
+# Its other attributes come from the configuration: the first apply after the import
+# updates it in place, regenerating the same code.
+terraform import arch_use_case.issue_refund "application/IssueRefund.go#IssueRefund"
+```

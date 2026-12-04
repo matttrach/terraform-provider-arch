@@ -203,7 +203,7 @@ flowchart LR
 |---|---|---|
 | M5 Release pipeline and housekeeping | v0.1.0 | In review |
 | M6 Drift detection and integrity | v0.2.0 | In review |
-| M7 Import, schema versioning, determinism | v0.3.0 | Not started |
+| M7 Import, schema versioning, determinism | v0.3.0 | In review |
 | M8 Project scaffolding | v0.4.0 | Not started |
 | M9 Entity fields | v0.5.0 | Not started |
 | M10 Entity constraints and value objects | v0.6.0 | Not started |
