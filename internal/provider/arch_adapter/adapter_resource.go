@@ -12,18 +12,21 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	schemavalidator "github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/names"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
 	"github.com/matttrach/terraform-provider-arch/internal/validator"
 )
 
 var (
-	_ resource.Resource              = &adapterResource{}
-	_ resource.ResourceWithConfigure = &adapterResource{}
+	_ resource.Resource               = &adapterResource{}
+	_ resource.ResourceWithConfigure  = &adapterResource{}
+	_ resource.ResourceWithModifyPlan = &adapterResource{}
 )
 
 func NewAdapterResource() resource.Resource {
@@ -45,6 +48,7 @@ type adapterResourceModel struct {
 	Module    types.String `tfsdk:"module"`
 	Type      types.String `tfsdk:"type"`
 	Fragments types.List   `tfsdk:"fragments"`
+	Drift     types.List   `tfsdk:"drift"`
 }
 
 func (r *adapterResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -58,6 +62,7 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
+				Validators:          []schemavalidator.String{names.ExportedIdentifier()},
 				MarkdownDescription: "The name of the adapter.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
@@ -65,6 +70,7 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"domain": schema.StringAttribute{
+				Validators:          []schemavalidator.String{names.PackageName()},
 				MarkdownDescription: "The domain the port belongs to.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
@@ -72,6 +78,7 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"port": schema.StringAttribute{
+				Validators:          []schemavalidator.String{names.ExportedIdentifier()},
 				MarkdownDescription: "The port this adapter implements.",
 				Required:            true,
 			},
@@ -88,6 +95,7 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Required:            true,
 			},
 			"fragments": fragment.ListAttribute(),
+			"drift":     fragment.DriftAttribute(),
 		},
 	}
 }
@@ -138,7 +146,7 @@ func (r *adapterResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 
 	refs := r.refs(r.adapterIR(data))
-	fragments, found, diags := fragment.Locate(ctx, r.codeClient, r.targetPath, refs)
+	fragments, drift, found, diags := fragment.Refresh(ctx, r.codeClient, r.targetPath, refs, data.Fragments)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -149,6 +157,7 @@ func (r *adapterResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
+	data.Drift = drift
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -271,6 +280,7 @@ func (r *adapterResource) generate(ctx context.Context, data *adapterResourceMod
 
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
+	data.Drift = fragment.NoDrift()
 }
 
 func (r *adapterResource) adapterIR(data adapterResourceModel) ir.Adapter {
@@ -295,4 +305,9 @@ func (r *adapterResource) adapterPath(adapter ir.Adapter) string {
 		ext = "ts"
 	}
 	return filepath.Join("adapters", fmt.Sprintf("%s.%s", adapter.Name, ext))
+}
+
+// ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
+func (r *adapterResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	fragment.ModifyPlan(ctx, req, resp)
 }

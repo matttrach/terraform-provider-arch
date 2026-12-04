@@ -55,8 +55,8 @@ flowchart LR
 
 ### M6: Drift detection and integrity → `v0.2.0`
 - Record a SHA for each generated file/symbol in state. `Read` detects hand edits, so the plan shows a diff instead of a silent overwrite.
-- Re-verify `spec_lock_id` on `arch_use_case`.
-- Plan-time `ValidateConfig` on every resource.
+- ~~Re-verify `spec_lock_id` on `arch_use_case`.~~ Deferred to M13: the use case doesn't receive the security policy that `spec_lock_id` hashes, and M13 reworks the spec-to-use-case wiring.
+- Plan-time validation on every resource (names, domains).
 - **Done when:** in an acceptance test, editing a generated file shows drift in the plan, and the next apply restores the file.
 
 ### M7: Import, schema versioning, determinism → `v0.3.0`
@@ -95,6 +95,7 @@ flowchart LR
 
 ### M13: Executable BDD → `v0.9.0`
 - `arch_behavior_spec` and `arch_edge_scenarios` produce **real tests** that drive the use case against the fakes. No placeholder asserts remain.
+- `arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6).
 - **Done when:** a deliberately wrong spec makes `apply` fail closed.
 
 ### M14: Composition root wiring → `v0.10.0`
@@ -201,7 +202,7 @@ flowchart LR
 | Milestone | Release | Status |
 |---|---|---|
 | M5 Release pipeline and housekeeping | v0.1.0 | In review |
-| M6 Drift detection and integrity | v0.2.0 | Not started |
+| M6 Drift detection and integrity | v0.2.0 | In review |
 | M7 Import, schema versioning, determinism | v0.3.0 | Not started |
 | M8 Project scaffolding | v0.4.0 | Not started |
 | M9 Entity fields | v0.5.0 | Not started |

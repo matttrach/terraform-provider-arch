@@ -1,3 +1,15 @@
+## 0.2.0 (Unreleased)
+
+FEATURES:
+
+* Drift detection: every fragment records the SHA-256 of its generated lines (`fragments[*].sha256`). When generated code is edited by hand, `Read` lists the fragment in the new `drift` attribute, the plan shows an update with a warning, and apply regenerates the code.
+* Plan-time name validation: `name`, `port` and `method` must be exported identifiers and `domain` must be a lowercase package name, so bad names fail `terraform validate` instead of staging verification.
+
+NOTES:
+
+* State written by 0.1.0 has no fragment digests. The first refresh records the current code as the baseline, so edits made before upgrading are not reported.
+* Re-verifying `spec_lock_id` on `arch_use_case` is deferred to M13, where the spec-to-use-case wiring is reworked.
+
 ## 0.1.0 (Unreleased)
 
 The first experimental release. Schemas and generated code may change in any 0.x minor release; breaking changes are listed here with upgrade notes.

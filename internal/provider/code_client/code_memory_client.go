@@ -3,6 +3,7 @@
 package code_client
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
@@ -33,6 +34,8 @@ type MemoryCodeClient struct {
 	TestScenarios map[string][]ir.Scenario
 	// CompositionRoots holds a copy of the last composition root written to each path.
 	CompositionRoots map[string]ir.CompositionRoot
+	// Edited counts the Tamper calls on each fragment key since the symbol was last written.
+	Edited map[string]int
 }
 
 var _ CodeClient = &MemoryCodeClient{} // make sure the MemoryCodeClient implements the CodeClient
@@ -122,6 +125,35 @@ func (c *MemoryCodeClient) Locate(path string, symbol string) (int, int, error) 
 	return r.Start, r.End, nil
 }
 
+// Inspect digests the fragment's key, plus the number of times it was Tampered with since it
+// was last written, so a tampered fragment digests differently until it is written again.
+func (c *MemoryCodeClient) Inspect(path string, symbol string) (int, int, string, error) {
+	start, end, err := c.Locate(path, symbol)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	key := Key(path, symbol)
+	content := key
+	if n := c.Edited[key]; n > 0 {
+		content = fmt.Sprintf("%s (edited %d)", key, n)
+	}
+	return start, end, Digest([]byte(content), 1, 1), nil
+}
+
+// Tamper simulates an edit made outside Terraform: the fragment's digest changes until the
+// next write of the symbol. It reports whether the fragment exists.
+func (c *MemoryCodeClient) Tamper(path string, symbol string) bool {
+	key := Key(path, symbol)
+	if _, ok := c.Fragments[key]; !ok {
+		return false
+	}
+	if c.Edited == nil {
+		c.Edited = make(map[string]int)
+	}
+	c.Edited[key]++
+	return true
+}
+
 // Remove drops the fragment; the ranges of the remaining fragments are left as they were.
 func (c *MemoryCodeClient) Remove(path string, symbol string) error {
 	key := Key(path, symbol)
@@ -151,6 +183,7 @@ func (c *MemoryCodeClient) add(path string, symbol string) {
 		c.Order = make(map[string][]string)
 	}
 	key := Key(path, symbol)
+	delete(c.Edited, key) // writing a symbol regenerates it, undoing any Tamper
 	if _, ok := c.Fragments[key]; ok {
 		return
 	}

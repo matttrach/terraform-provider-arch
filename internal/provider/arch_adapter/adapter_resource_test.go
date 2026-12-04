@@ -427,6 +427,7 @@ func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Valu
 		}
 	}
 	values["fragments"] = fragments
+	values["drift"] = driftValue(fragments, plan)
 	return tftypes.NewValue(getAttributeTypes(), values)
 }
 
@@ -452,6 +453,7 @@ func getFragmentsValue(t *testing.T, fragments []map[string]string) tftypes.Valu
 			"symbol":     tftypes.NewValue(tftypes.String, f["symbol"]),
 			"start_line": tftypes.NewValue(tftypes.Number, start),
 			"end_line":   tftypes.NewValue(tftypes.Number, end),
+			"sha256":     tftypes.NewValue(tftypes.String, fragmentDigest(f)),
 		}))
 	}
 	return tftypes.NewValue(listType, elems)
@@ -534,6 +536,7 @@ func getFragmentType() tftypes.Object {
 		"symbol":     tftypes.String,
 		"start_line": tftypes.Number,
 		"end_line":   tftypes.Number,
+		"sha256":     tftypes.String,
 	}}
 }
 
@@ -546,6 +549,7 @@ func getAttributeTypes() tftypes.Object {
 		"module":    tftypes.String,
 		"type":      tftypes.String,
 		"fragments": tftypes.List{ElementType: getFragmentType()},
+		"drift":     tftypes.List{ElementType: tftypes.String},
 	}}
 }
 

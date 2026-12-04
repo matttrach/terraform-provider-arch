@@ -264,6 +264,18 @@ func (c *OsCodeClient) Locate(path string, symbol string) (int, int, error) {
 	return start, end, nil
 }
 
+func (c *OsCodeClient) Inspect(path string, symbol string) (int, int, string, error) {
+	start, end, err := c.Locate(path, symbol)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0, "", fmt.Errorf("read error: %w", err)
+	}
+	return start, end, Digest(src, start, end), nil
+}
+
 func (c *OsCodeClient) Remove(path string, symbol string) error {
 	if isTypeScript(path) {
 		return removeTS(path, symbol)
