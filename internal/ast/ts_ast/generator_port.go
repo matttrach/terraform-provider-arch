@@ -112,9 +112,13 @@ func GenerateAdapter(filepath string, adapter ir.Adapter) error {
 		specifier = adapter.Module + "/domain/" + adapter.Domain + "/" + adapter.Port + ".ts"
 	}
 	base := ir.UnimplementedName(adapter.Port)
+	imports := []valueImport{{Name: base, ModuleSpecifier: specifier}}
+	if adapter.Kind != "" {
+		return generateKindAdapter(filepath, adapter, base, imports)
+	}
 	src := fmt.Sprintf("/** %s is the %s adapter for %s.%s. */\nexport class %s extends %s {}\n",
 		adapter.Name, adapter.Type, adapter.Domain, adapter.Port, adapter.Name, base)
-	return appendWithImports(filepath, src, []valueImport{{Name: base, ModuleSpecifier: specifier}}, nil)
+	return appendWithImports(filepath, src, imports, nil)
 }
 
 // tsParams renders a method's parameter list, each name prefixed with prefix.

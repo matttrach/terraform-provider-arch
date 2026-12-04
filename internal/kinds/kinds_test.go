@@ -1,0 +1,127 @@
+// Copyright matttrach 2026
+
+package kinds
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+func TestNames(t *testing.T) {
+	names := Names()
+	if !slices.IsSorted(names) {
+		t.Errorf("Names() is not sorted: %v", names)
+	}
+	if !slices.Contains(names, HTTPJSON) {
+		t.Errorf("Names() = %v, want it to contain %q", names, HTTPJSON)
+	}
+	for _, name := range names {
+		kind, ok := Get(name)
+		if !ok {
+			t.Fatalf("Get(%q) not found", name)
+		}
+		if kind.Name != name {
+			t.Errorf("Get(%q).Name = %q", name, kind.Name)
+		}
+		if kind.Description == "" {
+			t.Errorf("kind %q has no description", name)
+		}
+		if len(kind.Methods) == 0 {
+			t.Errorf("kind %q implements no port methods", name)
+		}
+		for _, s := range kind.Settings {
+			if s.Default != "" && s.Check != nil {
+				if err := s.Check(s.Default); err != nil {
+					t.Errorf("kind %q setting %q: default %q fails its own check: %v", name, s.Name, s.Default, err)
+				}
+			}
+		}
+	}
+	if _, ok := Get("nope"); ok {
+		t.Error("Get(\"nope\") found a kind")
+	}
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]string
+		want   []string // substrings of the error; nil for none
+	}{
+		{name: "empty config uses defaults", config: nil},
+		{name: "valid timeout", config: map[string]string{"timeout_ms": "2500"}},
+		{name: "unknown key", config: map[string]string{"retries": "3"}, want: []string{`"retries"`, "timeout_ms"}},
+		{name: "not a number", config: map[string]string{"timeout_ms": "soon"}, want: []string{"timeout_ms", "whole number"}},
+		{name: "too large", config: map[string]string{"timeout_ms": "900001"}, want: []string{"timeout_ms", "900000"}},
+		{name: "zero", config: map[string]string{"timeout_ms": "0"}, want: []string{"timeout_ms"}},
+	}
+	kind, _ := Get(HTTPJSON)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := kind.Validate(tc.config)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() = nil, want an error containing %v", tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Validate() = %q, want it to contain %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateRequired(t *testing.T) {
+	kind := Kind{Name: "test", Settings: []Setting{{Name: "bucket", Required: true}}}
+	err := kind.Validate(map[string]string{})
+	if err == nil || !strings.Contains(err.Error(), `"bucket" is required`) {
+		t.Fatalf("Validate() = %v, want a required error", err)
+	}
+	if err := kind.Validate(map[string]string{"bucket": "b"}); err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+}
+
+func TestResolve(t *testing.T) {
+	kind, _ := Get(HTTPJSON)
+	if diff := cmp.Diff(map[string]string{"timeout_ms": "10000"}, kind.Resolve(nil)); diff != "" {
+		t.Errorf("Resolve(nil) mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"timeout_ms": "5"}, kind.Resolve(map[string]string{"timeout_ms": "5"})); diff != "" {
+		t.Errorf("Resolve() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	kind, _ := Get(HTTPJSON)
+	want := map[string]string{"base_url": "WEATHER_API_BASE_URL"}
+	if diff := cmp.Diff(want, kind.Environment("WeatherAPI")); diff != "" {
+		t.Errorf("Environment() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestEnvName(t *testing.T) {
+	tests := map[string]string{
+		"WeatherApi":   "WEATHER_API_BASE_URL",
+		"WeatherAPI":   "WEATHER_API_BASE_URL",
+		"S3Uploads":    "S3_UPLOADS_BASE_URL",
+		"HTTPClient":   "HTTP_CLIENT_BASE_URL",
+		"Photos2Store": "PHOTOS2_STORE_BASE_URL",
+		"Api":          "API_BASE_URL",
+		"My_Adapter":   "MY_ADAPTER_BASE_URL",
+	}
+	for adapter, want := range tests {
+		if got := EnvName(adapter, "base_url"); got != want {
+			t.Errorf("EnvName(%q) = %q, want %q", adapter, got, want)
+		}
+	}
+}

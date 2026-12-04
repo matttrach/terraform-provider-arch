@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -14,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/matttrach/terraform-provider-arch/internal/kinds"
 	cc "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 	wc "github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
 )
@@ -411,17 +413,45 @@ func assertWorkflow(t *testing.T, ws *wc.MemoryWorkspaceClient, committed bool) 
 }
 
 // getObjectValue builds a resource object. In a plan, empty strings and a nil fragments value are
-// unknown. An absent module is null (the optional attribute is unset).
+// unknown. An absent module, kind or config is null (the optional attribute is unset). Keys
+// starting with "config." are config entries. The environment follows the kind: null without
+// one, unknown while it is unknown, and the kind's variables for the adapter otherwise.
 func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Value, plan bool) tftypes.Value {
 	t.Helper()
-	values := map[string]tftypes.Value{"module": tftypes.NewValue(tftypes.String, nil)}
+	stringMap := tftypes.Map{ElementType: tftypes.String}
+	values := map[string]tftypes.Value{
+		"module": tftypes.NewValue(tftypes.String, nil),
+		"kind":   tftypes.NewValue(tftypes.String, nil),
+		"config": tftypes.NewValue(stringMap, nil),
+	}
+	config := map[string]tftypes.Value{}
 	for key, value := range data {
 		switch {
+		case strings.HasPrefix(key, "config."):
+			config[strings.TrimPrefix(key, "config.")] = tftypes.NewValue(tftypes.String, value)
 		case plan && value == "":
 			values[key] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
 		default:
 			values[key] = tftypes.NewValue(tftypes.String, value)
 		}
+	}
+	if len(config) > 0 {
+		values["config"] = tftypes.NewValue(stringMap, config)
+	}
+	kind, hasKind := data["kind"]
+	switch {
+	case !hasKind:
+		values["environment"] = tftypes.NewValue(stringMap, nil)
+	case plan && kind == "":
+		values["environment"] = tftypes.NewValue(stringMap, tftypes.UnknownValue)
+	default:
+		// A kind that doesn't exist has no environment; ValidateConfig rejects it.
+		k, _ := kinds.Get(kind)
+		env := map[string]tftypes.Value{}
+		for key, name := range k.Environment(data["name"]) {
+			env[key] = tftypes.NewValue(tftypes.String, name)
+		}
+		values["environment"] = tftypes.NewValue(stringMap, env)
 	}
 	values["fragments"] = fragments
 	values["drift"] = driftValue(fragments, plan)
@@ -539,14 +569,17 @@ func getFragmentType() tftypes.Object {
 
 func getAttributeTypes() tftypes.Object {
 	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-		"id":        tftypes.String,
-		"name":      tftypes.String,
-		"domain":    tftypes.String,
-		"port":      tftypes.String,
-		"module":    tftypes.String,
-		"type":      tftypes.String,
-		"fragments": tftypes.List{ElementType: getFragmentType()},
-		"drift":     tftypes.List{ElementType: tftypes.String},
+		"id":          tftypes.String,
+		"name":        tftypes.String,
+		"domain":      tftypes.String,
+		"port":        tftypes.String,
+		"module":      tftypes.String,
+		"type":        tftypes.String,
+		"kind":        tftypes.String,
+		"config":      tftypes.Map{ElementType: tftypes.String},
+		"environment": tftypes.Map{ElementType: tftypes.String},
+		"fragments":   tftypes.List{ElementType: getFragmentType()},
+		"drift":       tftypes.List{ElementType: tftypes.String},
 	}}
 }
 

@@ -261,6 +261,11 @@ type Adapter struct {
 	Domain string // domain the port belongs to
 	Module string // Go import path or npm package name that owns the port; "" for the target itself
 	Type   string // e.g., "http", "rpc", "sql"
+	// Kind generates a working adapter of that kind (see internal/kinds) instead of one that only
+	// extends Unimplemented<Port>; "" for none. TypeScript only.
+	Kind string
+	// Config holds the kind's settings, as configured; the generators apply the defaults.
+	Config map[string]string
 }
 
 // CompositionRoot wires adapters into use cases.
