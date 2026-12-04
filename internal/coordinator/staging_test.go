@@ -5,6 +5,7 @@ package coordinator_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -85,9 +86,9 @@ func TestStagingWorkspace_VerifyTypeChecksTypeScript(t *testing.T) {
 	}
 }
 
-// Commit is a destructive mirror (rsync -a --delete style): whatever staging
+// Commit applies what staging added, changed and removed: whatever staging
 // looks like, the origin looks like afterwards.
-func TestStagingWorkspace_CommitMirrors(t *testing.T) {
+func TestStagingWorkspace_CommitAppliesChanges(t *testing.T) {
 	origDir := t.TempDir()
 	write := func(root, rel, content string, mode os.FileMode) {
 		t.Helper()
@@ -104,6 +105,9 @@ func TestStagingWorkspace_CommitMirrors(t *testing.T) {
 	write(origDir, "dir/keep2.txt", "stay", 0644)
 	write(origDir, "dir/nested/old.txt", "bye", 0644)
 	if err := os.Symlink("keep.txt", filepath.Join(origDir, "link")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("creating symlinks on Windows needs Developer Mode or admin rights: %v", err)
+		}
 		t.Fatal(err)
 	}
 
@@ -141,7 +145,8 @@ func TestStagingWorkspace_CommitMirrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected new/file.sh in origin: %v", err)
 	}
-	if info.Mode().Perm() != 0755 {
+	// Windows has no executable bit; Go reports regular files as 0666 (or 0444 when read-only).
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0755 {
 		t.Errorf("expected new/file.sh mode 0755, got %v", info.Mode().Perm())
 	}
 	if target, err := os.Readlink(filepath.Join(origDir, "link")); err != nil || target != "keep.txt" {

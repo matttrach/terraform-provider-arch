@@ -72,6 +72,37 @@ jobs:
       - run: go mod download
       - run: bash .github/workflows/scripts/test.sh unit
 
+  # Locking, staging and commit work directly with the file system, so they are tested on the
+  # other operating systems the provider ships for. Linux is covered by the Unit Tests job.
+  cross-platform:
+    name: "Cross-platform Unit Tests: ${{ matrix.os }}"
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: true
+      - run: go mod download
+      # The TS sidecar bundle is go:embed'ed, so it must exist before the packages compile.
+      # This mirrors 'make sidecar', since make isn't available on every runner.
+      - name: Build the TS sidecar bundle
+        working-directory: internal/ast/ts_ast/sidecar
+        run: npm ci && npx esbuild index.ts --bundle --platform=node --outfile=dist/bundle.js
+      - name: Run file system unit tests
+        run: go test -v -count=1 -timeout=600s ./internal/coordinator/... ./internal/provider/workspace_client/...
+
   # Run acceptance tests in a matrix with Terraform CLI versions
   test:
     name: "Acceptance Tests: Terraform ${{ matrix.terraform }}"
