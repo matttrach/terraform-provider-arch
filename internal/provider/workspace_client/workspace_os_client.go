@@ -11,11 +11,11 @@ import (
 )
 
 // OsWorkspaceClient stages changes on disk using the coordinator package.
-// It keeps each open workspace, keyed by its staging path, until Cleanup, because
-// Commit needs the snapshot taken when the workspace was opened. The zero value is
-// ready to use.
+// It keeps each open workspace, keyed by the staged target path, until Cleanup, because
+// Commit needs the snapshot taken when the workspace was opened and Cleanup needs to
+// remove the whole staged build root. The zero value is ready to use.
 type OsWorkspaceClient struct {
-	open sync.Map // staging path -> *coordinator.StagingWorkspace
+	open sync.Map // staged target path -> *coordinator.StagingWorkspace
 }
 
 var _ WorkspaceClient = &OsWorkspaceClient{} // make sure the OsWorkspaceClient implements the WorkspaceClient
@@ -44,13 +44,9 @@ func (c *OsWorkspaceClient) Commit(staging string, target string) error {
 	if err != nil {
 		return fmt.Errorf("failed to resolve absolute path for %s: %w", target, err)
 	}
-	v, ok := c.open.Load(staging)
-	if !ok {
-		return fmt.Errorf("no open staging workspace at %s", staging)
-	}
-	sw, ok := v.(*coordinator.StagingWorkspace)
-	if !ok {
-		return fmt.Errorf("unexpected staging workspace type %T at %s", v, staging)
+	sw, err := c.lookup(staging)
+	if err != nil {
+		return err
 	}
 	if sw.OriginalPath != absTarget {
 		return fmt.Errorf("staging workspace %s was opened for %s, not %s", staging, sw.OriginalPath, absTarget)
@@ -59,7 +55,24 @@ func (c *OsWorkspaceClient) Commit(staging string, target string) error {
 }
 
 func (c *OsWorkspaceClient) Cleanup(staging string) error {
+	sw, err := c.lookup(staging)
+	if err != nil {
+		// Not opened here, or already cleaned up: remove the directory itself.
+		sw = &coordinator.StagingWorkspace{StagingPath: staging}
+	}
 	c.open.Delete(staging)
-	sw := &coordinator.StagingWorkspace{StagingPath: staging}
 	return sw.Cleanup()
+}
+
+// lookup returns the workspace Open staged at the given target path.
+func (c *OsWorkspaceClient) lookup(staging string) (*coordinator.StagingWorkspace, error) {
+	v, ok := c.open.Load(staging)
+	if !ok {
+		return nil, fmt.Errorf("no open staging workspace at %s", staging)
+	}
+	sw, ok := v.(*coordinator.StagingWorkspace)
+	if !ok {
+		return nil, fmt.Errorf("unexpected staging workspace type %T at %s", v, staging)
+	}
+	return sw, nil
 }

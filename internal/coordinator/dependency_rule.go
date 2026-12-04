@@ -49,11 +49,12 @@ func checkDependencyRule(root, language string) error {
 	return errors.Join(errs...)
 }
 
-// goImports returns the in-module imports of each non-test Go file in the layers, keyed by the
-// file's slash-separated path relative to root. Import paths are made relative to the module
-// root; imports from other modules and the standard library are dropped.
+// goImports returns the in-target imports of each non-test Go file in the layers, keyed by the
+// file's slash-separated path relative to root. Import paths are made relative to root's import
+// path, which is the module path when root is the module root and a path inside the module when
+// root is a subdirectory of it; imports from elsewhere and the standard library are dropped.
 func goImports(root string) (map[string][]string, error) {
-	module, err := go_ast.ModulePath(root)
+	module, err := go_ast.ImportPath(root)
 	if err != nil {
 		return nil, err
 	}

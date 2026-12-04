@@ -69,7 +69,7 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 		return nil
 	}
 	// Ports live in the target's own module, so the import path comes from its go.mod.
-	modulePath, err := go_ast.ModulePath(filepath.Dir(path))
+	modulePath, err := targetImportPath(path, 1)
 	if err != nil {
 		return fmt.Errorf("resolving the target Go module: %w", err)
 	}
@@ -120,7 +120,7 @@ func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.Use
 	var modulePath string
 	if HasInputTest(uc) {
 		var err error
-		if modulePath, err = go_ast.ModulePath(filepath.Dir(path)); err != nil {
+		if modulePath, err = targetImportPath(path, 1); err != nil {
 			return fmt.Errorf("resolving the target Go module: %w", err)
 		}
 	}
@@ -152,7 +152,7 @@ func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Ada
 		return nil
 	}
 	// The port lives in the target's own module, so the import path comes from its go.mod.
-	modulePath, err := go_ast.ModulePath(filepath.Dir(path))
+	modulePath, err := targetImportPath(path, 1)
 	if err != nil {
 		return fmt.Errorf("resolving the target Go module: %w", err)
 	}
@@ -177,7 +177,7 @@ func (c *OsCodeClient) WriteCompositionRoot(path string, language string, root i
 		return nil
 	}
 	// Use cases and adapters live in the target's own module, so import paths come from its go.mod.
-	modulePath, err := go_ast.ModulePath(filepath.Dir(path))
+	modulePath, err := targetImportPath(path, 2)
 	if err != nil {
 		return fmt.Errorf("resolving the target Go module: %w", err)
 	}
@@ -208,6 +208,18 @@ func ensureDir(path string) error {
 		return fmt.Errorf("staging IO error: %w", err)
 	}
 	return nil
+}
+
+// targetImportPath returns the Go import path of the target root, given a file that sits depth
+// directories below it: application/<name>.go and adapters/<name>.go are 1, cmd/<name>/main.go
+// is 2. The target may be a subdirectory of its module, so this is the module path from go.mod
+// joined with the target's path inside the module.
+func targetImportPath(file string, depth int) (string, error) {
+	dir := filepath.Dir(file)
+	for range depth {
+		dir = filepath.Dir(dir)
+	}
+	return go_ast.ImportPath(dir)
 }
 
 func (c *OsCodeClient) Locate(path string, symbol string) (int, int, error) {

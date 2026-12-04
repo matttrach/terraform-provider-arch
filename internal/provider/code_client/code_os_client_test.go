@@ -297,6 +297,52 @@ func TestOsCodeClient_WriteCompositionRootWithoutGoMod(t *testing.T) {
 	}
 }
 
+// A target in a subdirectory of its module imports its own layers through the target's path
+// inside the module, not the module root.
+func TestOsCodeClient_SubdirectoryTargetImports(t *testing.T) {
+	module := t.TempDir()
+	if err := os.WriteFile(filepath.Join(module, "go.mod"), []byte("module github.com/acme/mono\n\ngo 1.26.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(module, "services", "refunds")
+	client := &c.OsCodeClient{}
+
+	ucPath := filepath.Join(target, "application", "IssueRefund.go")
+	uc := &ir.UseCase{
+		Name:         "IssueRefund",
+		Domain:       "refunds",
+		Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader"}},
+	}
+	if err := client.WriteUseCase(ucPath, "go", uc); err != nil {
+		t.Fatalf("write use case: %v", err)
+	}
+	adapterPath := filepath.Join(target, "adapters", "PaymentReaderSQL.go")
+	if err := client.WriteAdapter(adapterPath, "go", ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}); err != nil {
+		t.Fatalf("write adapter: %v", err)
+	}
+	rootPath := filepath.Join(target, "cmd", "refundsapi", "main.go")
+	cr := ir.CompositionRoot{
+		Name:     "RefundsAPI",
+		UseCases: []ir.UseCaseWiring{{Name: "IssueRefund", Bindings: map[string]string{"payments": "PaymentReaderSQL"}}},
+	}
+	if err := client.WriteCompositionRoot(rootPath, "go", cr); err != nil {
+		t.Fatalf("write composition root: %v", err)
+	}
+
+	for path, wants := range map[string][]string{
+		ucPath:      {`"github.com/acme/mono/services/refunds/domain/refunds"`},
+		adapterPath: {`"github.com/acme/mono/services/refunds/domain/refunds"`},
+		rootPath:    {`"github.com/acme/mono/services/refunds/adapters"`, `"github.com/acme/mono/services/refunds/application"`},
+	} {
+		src := readFile(t, path)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("expected %s to import %s:\n%s", filepath.Base(path), want, src)
+			}
+		}
+	}
+}
+
 func TestOsCodeClient_TypeScriptWriteCompositionRootUpserts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app", "RefundsAPI.ts")
 	client := &c.OsCodeClient{}
