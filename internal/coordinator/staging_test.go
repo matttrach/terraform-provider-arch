@@ -145,7 +145,8 @@ func TestStagingWorkspace_CommitAppliesChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected new/file.sh in origin: %v", err)
 	}
-	if info.Mode().Perm() != 0755 {
+	// Windows has no executable bit; Go reports regular files as 0666 (or 0444 when read-only).
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0755 {
 		t.Errorf("expected new/file.sh mode 0755, got %v", info.Mode().Perm())
 	}
 	if target, err := os.Readlink(filepath.Join(origDir, "link")); err != nil || target != "keep.txt" {
