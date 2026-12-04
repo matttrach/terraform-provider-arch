@@ -76,3 +76,34 @@ func TestModulePath(t *testing.T) {
 		}
 	})
 }
+
+func TestImportPath(t *testing.T) {
+	root := t.TempDir()
+	writeGoMod(t, root, "module github.com/acme/mono\n")
+
+	for _, tc := range []struct {
+		name string
+		dir  string
+		want string
+	}{
+		{"module root", root, "github.com/acme/mono"},
+		{"subdirectory", filepath.Join(root, "services", "billing"), "github.com/acme/mono/services/billing"},
+		{"directory that does not exist yet", filepath.Join(root, "services", "billing", "application"), "github.com/acme/mono/services/billing/application"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := go_ast.ImportPath(tc.dir)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("no go.mod", func(t *testing.T) {
+		if _, err := go_ast.ImportPath(t.TempDir()); err == nil {
+			t.Fatal("expected an error when no go.mod exists")
+		}
+	})
+}

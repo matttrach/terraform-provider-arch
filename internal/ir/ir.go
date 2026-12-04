@@ -25,6 +25,7 @@ type Dependency struct {
 type UseCase struct {
 	Name         string
 	Domain       string // domain whose ports the dependencies reference
+	Module       string // Go import path or npm package name that owns the ports; "" for the target itself
 	SpecLockID   string
 	Dependencies map[string]Dependency
 	// Inputs are the contract inputs, sorted by name. The use case's <Name>Input type is
@@ -111,6 +112,7 @@ type Adapter struct {
 	Name   string
 	Port   string
 	Domain string // domain the port belongs to
+	Module string // Go import path or npm package name that owns the port; "" for the target itself
 	Type   string // e.g., "http", "rpc", "sql"
 }
 

@@ -56,6 +56,7 @@ type useCaseResourceModel struct {
 	ID            types.String               `tfsdk:"id"`
 	Name          types.String               `tfsdk:"name"`
 	Domain        types.String               `tfsdk:"domain"`
+	Module        types.String               `tfsdk:"module"`
 	SpecLockID    types.String               `tfsdk:"spec_lock_id"`
 	Scenarios     types.List                 `tfsdk:"scenarios"`
 	EdgeScenarios types.List                 `tfsdk:"edge_scenarios"`
@@ -88,8 +89,16 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"domain": schema.StringAttribute{
-				MarkdownDescription: "The domain whose ports the use case depends on. In Go it is imported as `<module>/domain/<domain>`, where `<module>` is read from the target's `go.mod`.",
+				MarkdownDescription: "The domain whose ports the use case depends on. In Go it is imported as `<module>/domain/<domain>`, where `<module>` is `module` if set, otherwise read from the target's `go.mod`.",
 				Required:            true,
+			},
+			"module": schema.StringAttribute{
+				MarkdownDescription: "The module that owns the domain's ports, when they live in another repository: a Go import " +
+					"path (ports are imported from `<module>/domain/<domain>`) or an npm package name (imported from " +
+					"`<module>/domain/<domain>/<port>`). Defaults to the target itself. The target must resolve the " +
+					"module on its own, e.g. with a `replace` directive or `go.work` (Go) or a workspace or `file:` " +
+					"dependency (TypeScript); the provider never edits `go.mod` or `package.json`.",
+				Optional: true,
 			},
 			"spec_lock_id": schema.StringAttribute{
 				MarkdownDescription: "The SHA-256 lock ID of the behavior specification.",
@@ -260,6 +269,7 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 	ucIR := &ir.UseCase{
 		Name:         data.Name.ValueString(),
 		Domain:       data.Domain.ValueString(),
+		Module:       data.Module.ValueString(),
 		SpecLockID:   data.SpecLockID.ValueString(),
 		Dependencies: make(map[string]ir.Dependency),
 	}
@@ -279,6 +289,10 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 
 	if r.targetPath == "" {
 		diags.AddError("Configuration Error", "target_path is not set")
+		return
+	}
+	if err := validator.ValidateModule(r.language, ucIR.Module); err != nil {
+		diags.AddError("Configuration Error", err.Error())
 		return
 	}
 

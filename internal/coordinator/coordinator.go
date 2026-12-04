@@ -5,6 +5,7 @@ package coordinator
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -99,23 +100,104 @@ func LockFile(root string) string {
 // nearest directory at or above it that holds a .git entry (a directory, or a file for
 // worktrees and submodules), or the canonical path itself when there is none.
 func WorkspaceRoot(path string) (string, error) {
+	canonical, err := canonicalPath(path)
+	if err != nil {
+		return "", err
+	}
+	if root, ok := gitRoot(canonical); ok {
+		return root, nil
+	}
+	return canonical, nil
+}
+
+// BuildRoot returns the canonical directory to stage for the target at path: the smallest
+// directory the target's build and test tools need to see. Searching up from the target,
+// without going above its WorkspaceRoot, it is the first of:
+//
+//   - the nearest workspace root: a directory with a go.work file (a Go workspace), a
+//     pnpm-workspace.yaml, or a package.json that declares workspaces (an npm, Yarn or pnpm
+//     workspace, whose dependencies are hoisted there),
+//   - the nearest directory with a go.mod or package.json file (the target's module or package),
+//   - the target itself.
+//
+// Outside a git repository the WorkspaceRoot is the target, so the target itself is staged.
+// The build root is always inside the WorkspaceRoot, so the workspace lock covers it.
+func BuildRoot(path string) (string, error) {
+	canonical, err := canonicalPath(path)
+	if err != nil {
+		return "", err
+	}
+	bound, err := WorkspaceRoot(canonical)
+	if err != nil {
+		return "", err
+	}
+	var workspace, module string
+	for dir := canonical; ; dir = filepath.Dir(dir) {
+		if workspace == "" && (exists(filepath.Join(dir, "go.work")) || isPackageWorkspace(dir)) {
+			workspace = dir
+		}
+		if module == "" && (exists(filepath.Join(dir, "go.mod")) || exists(filepath.Join(dir, "package.json"))) {
+			module = dir
+		}
+		if dir == bound || filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	switch {
+	case workspace != "":
+		return workspace, nil
+	case module != "":
+		return module, nil
+	default:
+		return canonical, nil
+	}
+}
+
+// canonicalPath returns path made absolute with symlinks resolved. A path that doesn't
+// exist yet is only made absolute.
+func canonicalPath(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
-	canonical, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		// If the path doesn't exist yet, EvalSymlinks fails. Fall back to just Abs.
-		canonical = abs
+	if canonical, err := filepath.EvalSymlinks(abs); err == nil {
+		return canonical, nil
 	}
-	for dir := canonical; ; {
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return dir, nil
+	// A path that doesn't exist yet can't be resolved; keep it absolute.
+	return abs, nil
+}
+
+// gitRoot returns the nearest directory at or above dir that holds a .git entry.
+func gitRoot(dir string) (string, bool) {
+	for {
+		if exists(filepath.Join(dir, ".git")) {
+			return dir, true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return canonical, nil
+			return "", false
 		}
 		dir = parent
 	}
+}
+
+// isPackageWorkspace reports whether dir is the root of a JavaScript package workspace: it has
+// a pnpm-workspace.yaml, or a package.json with a "workspaces" field.
+func isPackageWorkspace(dir string) bool {
+	if exists(filepath.Join(dir, "pnpm-workspace.yaml")) {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "package.json")) // #nosec G304 -- path is derived from the target repository directory
+	if err != nil {
+		return false
+	}
+	var pkg struct {
+		Workspaces json.RawMessage `json:"workspaces"`
+	}
+	return json.Unmarshal(data, &pkg) == nil && len(pkg.Workspaces) > 0 && string(pkg.Workspaces) != "null"
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }

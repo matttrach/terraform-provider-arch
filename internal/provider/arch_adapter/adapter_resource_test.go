@@ -33,6 +33,12 @@ func adapterData(id string) map[string]string {
 	return map[string]string{"id": id, "name": "PaymentReaderSQL", "domain": "refunds", "port": "PaymentReader", "type": "sql"}
 }
 
+// withModule sets the module owning the adapter's port.
+func withModule(data map[string]string, module string) map[string]string {
+	data["module"] = module
+	return data
+}
+
 func TestAdapterResourceMetadata(t *testing.T) {
 	t.Run("Metadata function", func(t *testing.T) {
 		testCases := []struct {
@@ -88,6 +94,10 @@ func TestAdapterResourceSchema(t *testing.T) {
 						t.Errorf("expected %s to be required and updated in place", update)
 					}
 				}
+				// The module owning the port is optional and also updated in place.
+				if a, ok := r.Schema.Attributes["module"].(schema.StringAttribute); !ok || !a.IsOptional() || a.IsComputed() || len(a.PlanModifiers) != 0 {
+					t.Errorf("expected module to be optional and updated in place")
+				}
 			})
 		}
 	})
@@ -128,6 +138,52 @@ func TestAdapterResourceCreate(t *testing.T) {
 					getFragmentsValue(t, []map[string]string{{"path": "adapters/PaymentReaderSQL.ts", "symbol": "PaymentReaderSQL", "start_line": "3", "end_line": "12"}})),
 				// check
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
+			},
+			{
+				"Port owned by another Go module is generated from that module",
+				newFit("go", nil),
+				// have
+				getCreateRequest(t, withModule(adapterData(defaultID), "github.com/acme/refunds")),
+				// want
+				getCreateResponse(t, withModule(adapterData(adapterGoID), "github.com/acme/refunds"),
+					getFragmentsValue(t, []map[string]string{{"path": adapterGoPath, "symbol": "PaymentReaderSQL", "start_line": "3", "end_line": "12"}})),
+				// check
+				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					assertWorkflow(t, ws, true)
+					if got := code.Adapters[defaultTarget+"/"+adapterGoPath].Module; got != "github.com/acme/refunds" {
+						t.Errorf("expected the adapter to be written with its port's module, got %q", got)
+					}
+				},
+			},
+			{
+				"Port owned by a scoped npm package is generated from that package",
+				newFit("typescript", nil),
+				// have
+				getCreateRequest(t, withModule(adapterData(defaultID), "@acme/refunds")),
+				// want
+				getCreateResponse(t, withModule(adapterData("adapters/PaymentReaderSQL.ts#PaymentReaderSQL"), "@acme/refunds"),
+					getFragmentsValue(t, []map[string]string{{"path": "adapters/PaymentReaderSQL.ts", "symbol": "PaymentReaderSQL", "start_line": "3", "end_line": "12"}})),
+				// check
+				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					assertWorkflow(t, ws, true)
+					if got := code.Adapters[defaultTarget+"/adapters/PaymentReaderSQL.ts"].Module; got != "@acme/refunds" {
+						t.Errorf("expected the adapter to be written with its port's package, got %q", got)
+					}
+				},
+			},
+			{
+				"Invalid module is a configuration error",
+				newFit("typescript", nil),
+				// have
+				getCreateRequest(t, withModule(adapterData(defaultID), "Not A Package")),
+				// want
+				withCreateError(getCreateResponseContainer(), "Configuration Error", `module "Not A Package" is not a valid npm package name`),
+				// check
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					if len(ws.Opened) != 0 {
+						t.Errorf("expected no staging workspace, got %v", ws.Opened)
+					}
+				},
 			},
 			{
 				"Failed verification commits nothing",
@@ -357,10 +413,11 @@ func assertWorkflow(t *testing.T, ws *wc.MemoryWorkspaceClient, committed bool) 
 	}
 }
 
-// getObjectValue builds a resource object. In a plan, empty strings and a nil fragments value are unknown.
+// getObjectValue builds a resource object. In a plan, empty strings and a nil fragments value are
+// unknown. An absent module is null (the optional attribute is unset).
 func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Value, plan bool) tftypes.Value {
 	t.Helper()
-	values := make(map[string]tftypes.Value)
+	values := map[string]tftypes.Value{"module": tftypes.NewValue(tftypes.String, nil)}
 	for key, value := range data {
 		switch {
 		case plan && value == "":
@@ -486,6 +543,7 @@ func getAttributeTypes() tftypes.Object {
 		"name":      tftypes.String,
 		"domain":    tftypes.String,
 		"port":      tftypes.String,
+		"module":    tftypes.String,
 		"type":      tftypes.String,
 		"fragments": tftypes.List{ElementType: getFragmentType()},
 	}}

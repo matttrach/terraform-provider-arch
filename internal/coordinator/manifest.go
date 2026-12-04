@@ -40,7 +40,7 @@ type manifestEntry struct {
 	stagedMod time.Time // mtime of the staging copy right after it was written
 }
 
-// manifest maps paths relative to the workspace root to their recorded state.
+// manifest maps paths relative to the staged root to their recorded state.
 type manifest map[string]manifestEntry
 
 // ConflictError reports target paths that changed after they were copied into
@@ -61,11 +61,22 @@ func skipped(name string) bool {
 	return name == ".git"
 }
 
+// linkedDirs are dependency and tool directories that can be large and that generated code
+// never writes to. NewStagingWorkspace links them into staging instead of copying them.
+var linkedDirs = map[string]bool{
+	"node_modules": true, // npm, Yarn and pnpm dependencies
+	"vendor":       true, // vendored Go modules
+	".terraform":   true, // Terraform providers and modules, when the configuration lives in the repository
+}
+
 // copyTree copies src into dst (which must not exist), skipping .git entries, and
-// returns a manifest of everything it copied.
-func copyTree(src, dst string) (manifest, error) {
-	m := manifest{}
-	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+// returns a manifest of everything it copied. A directory for which link returns true
+// (given its path relative to src) is not copied or recorded: dst gets a symlink to it
+// instead, or a plain copy where symlinks can't be created (Windows without Developer
+// Mode), and its relative path is returned in linked. link may be nil.
+func copyTree(src, dst string, link func(rel string) bool) (m manifest, linked []string, err error) {
+	m = manifest{}
+	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -79,11 +90,20 @@ func copyTree(src, dst string) (manifest, error) {
 			}
 			return nil
 		}
+		target := filepath.Join(dst, rel)
+		if rel != "." && d.IsDir() && link != nil && link(rel) {
+			if err := os.Symlink(path, target); err != nil {
+				if _, _, err := copyTree(path, target, nil); err != nil {
+					return err
+				}
+			}
+			linked = append(linked, rel)
+			return filepath.SkipDir
+		}
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(dst, rel)
 		entry := manifestEntry{mode: info.Mode().Perm(), size: info.Size(), origMod: info.ModTime()}
 
 		switch {
@@ -131,9 +151,9 @@ func copyTree(src, dst string) (manifest, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return m, nil
+	return m, linked, nil
 }
 
 // copyFile copies src to a new file dst with the given permissions and returns the
@@ -241,22 +261,23 @@ type change struct {
 	deleted bool
 }
 
-// changes lists what staging changed relative to the manifest.
+// changes lists what staging changed relative to the manifest. Linked directories are
+// not compared: they are never committed.
 func (s *StagingWorkspace) changes() ([]change, error) {
 	var out []change
 	seen := map[string]bool{}
-	err := filepath.WalkDir(s.StagingPath, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(s.StagingRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(s.StagingPath, path)
+		rel, err := filepath.Rel(s.StagingRoot, path)
 		if err != nil {
 			return err
 		}
 		if rel == "." {
 			return nil
 		}
-		if skipped(d.Name()) {
+		if skipped(d.Name()) || s.linked[rel] {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -299,7 +320,7 @@ func (s *StagingWorkspace) conflicts(changes []change) ([]string, error) {
 		if inManifest {
 			known = &old
 		}
-		cur, exists, err := describe(filepath.Join(s.OriginalPath, c.rel), known, func(e manifestEntry) time.Time { return e.origMod })
+		cur, exists, err := describe(filepath.Join(s.Root, c.rel), known, func(e manifestEntry) time.Time { return e.origMod })
 		if err != nil {
 			return nil, err
 		}
@@ -335,12 +356,12 @@ func (s *StagingWorkspace) apply(changes []change) error {
 	sort.Slice(writes, func(i, j int) bool { return writes[i].rel < writes[j].rel })
 
 	for _, c := range deletes {
-		if err := removeEntry(filepath.Join(s.OriginalPath, c.rel)); err != nil {
+		if err := removeEntry(filepath.Join(s.Root, c.rel)); err != nil {
 			return err
 		}
 	}
 	for _, c := range writes {
-		if err := writeEntry(filepath.Join(s.StagingPath, c.rel), filepath.Join(s.OriginalPath, c.rel), c.entry); err != nil {
+		if err := writeEntry(filepath.Join(s.StagingRoot, c.rel), filepath.Join(s.Root, c.rel), c.entry); err != nil {
 			return err
 		}
 	}

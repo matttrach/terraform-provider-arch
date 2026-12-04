@@ -31,6 +31,8 @@ func (e *Editor) GeneratePort(port ir.Port) {
 
 // GenerateAdapter synthesizes an empty adapter struct and a compile-time assertion that it
 // implements its port, which is imported from the <modulePath>/domain/<adapter.Domain> package.
+// modulePath is the import path of the module owning the port: the target's own, or another
+// repository's when the port lives there.
 func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) {
 	e.EnsureImport(modulePath+"/domain/"+adapter.Domain, adapter.Domain)
 
@@ -61,7 +63,8 @@ func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) {
 // New<Name> constructor (a separate symbol) so code outside the application package
 // can inject the unexported dependency fields.
 // Ports are referenced from the <modulePath>/domain/<uc.Domain> package, which
-// is imported only when the use case has dependencies. Fields and constructor
+// is imported only when the use case has dependencies; modulePath is the import
+// path of the module owning the ports (the target's own or another repository's). Fields and constructor
 // parameters are ordered by dependency name so regeneration is deterministic.
 func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
 	depNames := make([]string, 0, len(uc.Dependencies))
