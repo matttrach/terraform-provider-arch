@@ -130,6 +130,21 @@ func TestValidateCompositionRoot(t *testing.T) {
 			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "cli", UseCase: "ListRefunds"}},
 			`composition root RefundsAPI runs use case "ListRefunds", which it does not wire: add it to use_cases`,
 		},
+		{
+			"lambda_http entry with auth",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "lambda_http", UseCase: "IssueRefund", Auth: "StaffAuth"}},
+			"",
+		},
+		{
+			"cli entry with auth",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "cli", UseCase: "IssueRefund", Auth: "StaffAuth"}},
+			`composition root RefundsAPI has entry auth, which only a lambda_http entry supports`,
+		},
+		{
+			"auth that is not an identifier",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "lambda_http", UseCase: "IssueRefund", Auth: "staff-auth"}},
+			`composition root RefundsAPI has entry auth "staff-auth", which is not an exported identifier`,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

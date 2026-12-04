@@ -180,11 +180,16 @@ func GenerateCompositionRoot(filepath string, root ir.CompositionRoot) error {
 	}
 	if root.Entry != nil {
 		source, imports := renderEntry(root)
+		var adapters []string
+		if root.Entry.Auth != "" {
+			adapters = []string{root.Entry.Auth}
+		}
 		params["entry"] = map[string]interface{}{
-			"source":  source,
-			"useCase": root.Entry.UseCase,
-			"imports": imports,
-			"symbol":  ir.EntrySymbol(root.Entry.Kind),
+			"source":   source,
+			"useCase":  root.Entry.UseCase,
+			"imports":  imports,
+			"adapters": adapters,
+			"symbol":   ir.EntrySymbol(root.Entry.Kind),
 		}
 	}
 	return callSidecar("GenerateCompositionRoot", params, nil)

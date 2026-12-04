@@ -283,11 +283,11 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
   // These are value imports, which Node's type stripping only resolves with a .ts extension.
   // An entry, rendered by the provider, adds its exported function (main, with the guard that runs
   // it, or handler) unless the function named symbol exists; it imports the named types of the use
-  // case it runs.
+  // case it runs, and the adapters it constructs itself (such as one that verifies tokens).
   GenerateCompositionRoot: (params: {
     filePath: string;
     root: any;
-    entry?: { source: string; useCase: string; imports: string[] | null; symbol: string };
+    entry?: { source: string; useCase: string; imports: string[] | null; adapters?: string[] | null; symbol: string };
   }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name } = params.root;
@@ -327,6 +327,9 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     if (entry && !sourceFile.getFunction(entry.symbol)) {
       for (const name of entry.imports || []) {
         ensureValueImport(sourceFile, name, `../application/${entry.useCase}.ts`);
+      }
+      for (const adapter of entry.adapters || []) {
+        ensureValueImport(sourceFile, adapter, `../adapters/${adapter}.ts`);
       }
       sourceFile.addStatements(entry.source);
     }

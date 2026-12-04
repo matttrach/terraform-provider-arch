@@ -173,6 +173,8 @@ if (import.meta.main) {
 // as JSON, with snake_case keys, or 204 with no body when the use case has no output. A
 // <UseCase>Error responds with the status of its kind (see ir.HTTPStatus) and its kind and message
 // as JSON. Any other failure is logged and responds 500 with kind internal, hiding its message.
+// With entry.Auth, a request whose Authorization header isn't a bearer token that the adapter
+// named entry.Auth verifies responds 401 with kind unauthorized, before the use case runs.
 func renderLambdaHTTP(rootName string, entry *ir.Entry) string {
 	uc := entry.UseCase
 	errName := ir.ErrorName(uc)
@@ -184,6 +186,9 @@ func renderLambdaHTTP(rootName string, entry *ir.Entry) string {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "/**\n * handler runs %s for a Lambda function URL request. ", uc)
+	if entry.Auth != "" {
+		fmt.Fprintf(&b, "It responds 401 unless the\n * Authorization header is a bearer token that %s verifies. ", entry.Auth)
+	}
 	if entry.HasInput {
 		b.WriteString("It reads the input as JSON, with\n * snake_case keys, from the request body, or from the query string when there is no body. ")
 	}
@@ -195,13 +200,17 @@ func renderLambdaHTTP(rootName string, entry *ir.Entry) string {
 	fmt.Fprintf(&b, " * A %s responds with the status of its kind and its kind and message as JSON. Any other\n"+
 		" * failure is logged and responds 500 with kind internal.\n */\n", errName)
 	param := "_event"
-	if entry.HasInput {
+	if entry.HasInput || entry.Auth != "" {
 		param = "event"
+	}
+	headers := ""
+	if entry.Auth != "" {
+		headers = "\n    headers?: Record<string, string | undefined>;"
 	}
 	fmt.Fprintf(&b, `export async function handler(%s: {
     body?: string;
     isBase64Encoded?: boolean;
-    queryStringParameters?: Record<string, string | undefined>;
+    queryStringParameters?: Record<string, string | undefined>;%s
 }): Promise<{ statusCode: number; headers: Record<string, string>; body: string }> {
     const statuses: Record<string, number> = { %s };
 
@@ -210,7 +219,7 @@ func renderLambdaHTTP(rootName string, entry *ir.Entry) string {
         return { statusCode, headers: { "content-type": "application/json" }, body: JSON.stringify(value) };
     }
 
-`, param, strings.Join(statuses, ", "))
+`, param, headers, strings.Join(statuses, ", "))
 	if entry.HasInput {
 		b.WriteString(camelKeysTS)
 	}
@@ -218,6 +227,14 @@ func renderLambdaHTTP(rootName string, entry *ir.Entry) string {
 		b.WriteString(snakeKeysTS)
 	}
 	fmt.Fprintf(&b, "    const app = create%s();\n    try {\n", rootName)
+	if entry.Auth != "" {
+		fmt.Fprintf(&b, `        const authorization = event.headers?.["authorization"] ?? event.headers?.["Authorization"] ?? "";
+        const token = /^Bearer\s+(\S+)$/i.exec(authorization)?.[1];
+        if (token === undefined || (await new %s().verify(token)) === undefined) {
+            return respond(%d, { kind: %q, message: "the request needs a valid bearer token" });
+        }
+`, entry.Auth, ir.HTTPStatus(ir.FailUnauthorized), ir.FailUnauthorized)
+	}
 	if entry.HasInput {
 		fmt.Fprintf(&b, `        let init: unknown;
         if (event.body === undefined || event.body === "") {

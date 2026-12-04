@@ -51,6 +51,10 @@ Required:
 - `kind` (String) How the use case is run. `cli` reads the input as JSON, with snake_case keys, from the first argument or from stdin, and prints the output as JSON, with snake_case keys. It exits with 0 on success; otherwise it prints `{"kind": …, "message": …}` to stderr and exits with 1. A failure that is not the use case's error is of kind `internal`. `lambda_http` reads the input as JSON, with snake_case keys, from the request body (base64 decoded when the event says so) or, without a body, from the query string. It responds 200 with the output as JSON, with snake_case keys, or 204 when the use case has no output. A failure of the use case's error responds with its kind and message as JSON and the status of its kind: `invalid_input` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404 and `conflict` 409. Any other error is logged and responds 500 with kind `internal`, hiding its message.
 - `use_case` (String) The use case to run, one of `use_cases`.
 
+Optional:
+
+- `auth` (String) The adapter that authenticates requests (`lambda_http` only), such as one of the `aws_cognito_auth` kind: its port declares `Verify(token string)` returning an optional `map(string)`. A request whose `Authorization` header isn't `Bearer <token>`, with a token the adapter verifies, responds 401 with kind `unauthorized` before the use case runs. The handler imports the adapter from `adapters/<auth>.ts` and constructs it with no arguments.
+
 
 <a id="nestedatt--use_cases"></a>
 ### Nested Schema for `use_cases`
