@@ -15,7 +15,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
-	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/lockid"
 	"github.com/matttrach/terraform-provider-arch/internal/validator"
@@ -369,11 +368,6 @@ func (d *behaviorSpecDataSource) Read(ctx context.Context, req datasource.ReadRe
 	}
 	specLockID := lockid.SpecLockID(spec)
 	data.SpecLockID = types.StringValue(specLockID)
-
-	// Register the parsed scenarios into the global coordinator cache for the resource to use
-	if coordinator.Global != nil {
-		coordinator.Global.SetSpec(specLockID, irScenarios)
-	}
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)

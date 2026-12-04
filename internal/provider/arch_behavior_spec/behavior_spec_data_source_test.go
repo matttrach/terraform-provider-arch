@@ -17,7 +17,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
-	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/lockid"
 )
@@ -63,9 +62,6 @@ var happyPath = []scenario{{
 	when:  map[string]string{"action": "refund"},
 	then:  map[string]string{"status": "refunded"},
 }}
-
-// check inspects the coordinator after the call.
-type check func(t *testing.T, c *coordinator.FileCoordinator)
 
 func TestBehaviorSpecDataSourceMetadata(t *testing.T) {
 	t.Run("Metadata function", func(t *testing.T) {
@@ -148,37 +144,32 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 			return map[string]string{"domain": "refunds", "use_case": "IssueRefund", "spec_lock_id": specLockID(scenarios)}
 		}
 		testCases := []struct {
-			name  string
-			fit   behaviorSpecDataSource
-			have  datasource.ReadRequest
-			want  datasource.ReadResponse
-			check check
+			name string
+			fit  behaviorSpecDataSource
+			have datasource.ReadRequest
+			want datasource.ReadResponse
 		}{
 			{
-				"Scenarios are registered under the spec_lock_id of the whole spec",
+				"Scenarios are part of the spec_lock_id of the whole spec",
 				behaviorSpecDataSource{},
 				getReadRequest(t, config, happyPath),
 				getReadResponse(t, state(happyIR), happyPath),
-				func(t *testing.T, c *coordinator.FileCoordinator) { assertSpec(t, c, specLockID(happyIR), happyIR) },
 			},
 			{
-				"A scenario without given registers an empty given",
+				"A scenario without given hashes like an empty given",
 				behaviorSpecDataSource{},
 				getReadRequest(t, config, bare),
 				getReadResponse(t, state(bareIR), bare),
-				func(t *testing.T, c *coordinator.FileCoordinator) { assertSpec(t, c, specLockID(bareIR), bareIR) },
 			},
 			{
-				"No scenarios registers an empty spec",
+				"No scenarios hashes like an empty list",
 				behaviorSpecDataSource{},
 				getReadRequest(t, config, nil),
 				getReadResponse(t, state(nil), nil),
-				func(t *testing.T, c *coordinator.FileCoordinator) { assertSpec(t, c, specLockID(nil), nil) },
 			},
 		}
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) {
-				c := useCoordinator(t)
 				r := getReadResponseContainer(tc.have)
 				out := captureStdout(t, func() { tc.fit.Read(context.Background(), tc.have, &r) })
 				if diff := cmp.Diff(tc.want, r); diff != "" {
@@ -187,13 +178,11 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 				if out != "" {
 					t.Errorf("Read() wrote to stdout: %q", out)
 				}
-				tc.check(t, c)
 			})
 		}
 	})
 
 	t.Run("Unset optional attributes hash like their defaults", func(t *testing.T) {
-		useCoordinator(t)
 		config := map[string]string{"domain": "refunds", "use_case": "IssueRefund"}
 		policy := tftypes.NewValue(getSecurityPolicyType(), map[string]tftypes.Value{
 			"authentication": tftypes.NewValue(tftypes.String, "jwt"),
@@ -249,7 +238,6 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 		}
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) {
-				c := useCoordinator(t)
 				policy := getSecurityPolicyValueWith(getRulesValue(tc.rules...))
 				req := datasource.ReadRequest{
 					Config: tfsdk.Config{
@@ -271,15 +259,11 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 				if !strings.Contains(d.Detail(), tc.detail) {
 					t.Errorf("expected the detail to contain %q, got %q", tc.detail, d.Detail())
 				}
-				if len(c.Specs) != 0 {
-					t.Errorf("expected no spec registered, got %v", c.Specs)
-				}
 			})
 		}
 	})
 
 	t.Run("Invariants are hashed and evaluated, but a false invariant does not fail the read", func(t *testing.T) {
-		c := useCoordinator(t)
 		invariants := map[string]string{"amount_positive": "amount > 0", "id_set": `payment_id != ""`}
 		// zero leaves payment_id unset and sets amount to 0, so neither invariant holds.
 		scenarios := []scenario{{id: "zero", when: map[string]string{"amount": "0", "reason": "not an input"}, then: map[string]string{"status": "rejected"}}}
@@ -322,7 +306,6 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 		if got != want {
 			t.Errorf("spec_lock_id = %s; want %s", got, want)
 		}
-		assertSpec(t, c, want, scenariosIR)
 	})
 
 	t.Run("An invariant that can't be evaluated fails the read", func(t *testing.T) {
@@ -364,7 +347,6 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 		}
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) {
-				c := useCoordinator(t)
 				scenarios := []scenario{{id: "overflows", when: tc.when, then: map[string]string{"status": "rejected"}}}
 				req := datasource.ReadRequest{
 					Config: tfsdk.Config{
@@ -385,9 +367,6 @@ func TestBehaviorSpecDataSourceRead(t *testing.T) {
 				}
 				if !strings.Contains(d.Detail(), tc.detail) {
 					t.Errorf("expected the detail to contain %q, got %q", tc.detail, d.Detail())
-				}
-				if len(c.Specs) != 0 {
-					t.Errorf("expected no spec registered, got %v", c.Specs)
 				}
 			})
 		}
@@ -552,26 +531,6 @@ func TestBehaviorSpecDataSourceValidateConfig(t *testing.T) {
 }
 
 // *** Test Helper Functions *** //
-
-// useCoordinator swaps in a fresh global coordinator for the test.
-func useCoordinator(t *testing.T) *coordinator.FileCoordinator {
-	t.Helper()
-	prior := coordinator.Global
-	coordinator.Global = coordinator.New()
-	t.Cleanup(func() { coordinator.Global = prior })
-	return coordinator.Global
-}
-
-func assertSpec(t *testing.T, c *coordinator.FileCoordinator, lockID string, want []ir.Scenario) {
-	t.Helper()
-	got, ok := c.GetSpec(lockID)
-	if !ok {
-		t.Fatalf("expected a spec registered under %s, got %v", lockID, c.Specs)
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("registered spec mismatch (-want +got):\n%s", diff)
-	}
-}
 
 // captureStdout returns everything fn writes to os.Stdout.
 func captureStdout(t *testing.T, fn func()) string {

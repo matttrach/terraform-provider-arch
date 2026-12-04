@@ -13,7 +13,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
-	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/lockid"
 )
@@ -125,14 +124,10 @@ func TestEdgeScenariosDataSourceRead(t *testing.T) {
 		}
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) {
-				c := useCoordinator(t)
 				r := getReadResponseContainer(tc.have)
 				tc.fit.Read(context.Background(), tc.have, &r)
 				if diff := cmp.Diff(tc.want, r); diff != "" {
 					t.Errorf("Read() mismatch (-want +got):\n%s", diff)
-				}
-				if len(c.Specs) != 0 {
-					t.Errorf("expected Read not to register specs, got %v", c.Specs)
 				}
 			})
 		}
@@ -175,15 +170,6 @@ func TestEdgeScenariosDataSourceRead(t *testing.T) {
 }
 
 // *** Test Helper Functions *** //
-
-// useCoordinator swaps in a fresh global coordinator for the test.
-func useCoordinator(t *testing.T) *coordinator.FileCoordinator {
-	t.Helper()
-	prior := coordinator.Global
-	coordinator.Global = coordinator.New()
-	t.Cleanup(func() { coordinator.Global = prior })
-	return coordinator.Global
-}
 
 // getObjectValue builds a data source object. A missing string key is null (an unset computed value in config).
 func getObjectValue(data map[string]string, scenarios []scenario) tftypes.Value {
