@@ -397,7 +397,7 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 
 | Resource                                                          | Key inputs                                          | Generates                                                              |
 | ----------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
-| [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`                                    | `domain/<domain>/<Name>.go` (`.ts` for TypeScript)                     |
+| [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`, `fields`                          | `domain/<domain>/<Name>.go` struct with JSON tags and `New<Name>` (`.ts` class with `toJSON`/`fromJSON`) |
 | [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | `domain/<domain>/<Name>.go` empty interface (`.ts` for TypeScript); *(planned)* methods, contract tests, fakes |
 | [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies`, optional `edge_lock_id` + `edge_scenarios` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
 | [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`                    | `adapters/<Name>.go` struct asserting it implements the port (`.ts` class that `implements` it for TypeScript); *(planned)* HTTP/RPC/SQL behavior |
@@ -415,7 +415,7 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 
 - ✅ Provider schema for all 5 resources and 2 data sources
 - ✅ HCL → IR translation for every resource
-- ✅ `arch_entity` generates domain structs through the full shadow staging pipeline
+- ✅ `arch_entity` generates domain structs through the full shadow staging pipeline, with typed fields (scalars, time, lists, maps and references to other entities), a constructor, and JSON round-tripping in TypeScript
 - ✅ `arch_port` generates an empty port interface in its domain, which use cases reference
 - ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`. TypeScript port imports are type-only imports from `../domain/<domain>/<Port>`.
 - ✅ `arch_adapter` generates an adapter in `adapters/` that the compiler checks against its port: a Go struct with a `var _ Port = (*Adapter)(nil)` assertion, or a TypeScript class that `implements` the port
