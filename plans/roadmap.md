@@ -19,7 +19,7 @@
 | Topic | Decision |
 |---|---|
 | Versioning | **SemVer within 0.x until 1.0.0.** A new feature or a breaking change means a **minor** bump (0.N.0). A bug fix means a **patch** (0.N.M). Every breaking change is called out in CHANGELOG with upgrade notes. From M7 on, schema changes come with state upgraders. |
-| Releases | A `v*` tag creates a **GitHub release** with zipped binaries, SHA256SUMS and the manifest. There's **no GPG signing and no Terraform Registry publishing** for now. Milestones that only touch examples or CI don't cut a release. |
+| Releases | Merging the release-please pull request (see `RELEASING.md`) tags `v*` and creates a **GitHub release** with zipped binaries, SHA256SUMS and the manifest. There's **no GPG signing and no Terraform Registry publishing** for now. Milestones that only touch examples or CI don't cut a release. |
 | Language parity | Core-model features cover **Go and TypeScript**. Adapter kinds and entry-point kinds are **TypeScript-only** for 1.0. |
 | Network | `apply` may need network access (npm/go module downloads in staging). |
 | E2E | Runs in an AWS account **with a Route53 hosted zone**, shared with other workloads, so everything is scoped by name, path and tag. Auth is GitHub OIDC. Triggers are manual, nightly and release tags. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
@@ -189,6 +189,13 @@ flowchart LR
 - `lambda_s3_event` entry kind and the `aws_dynamodb_repository` kind.
 - Infra: table + bucket notification.
 - **E2E:** an upload creates a record.
+- **As built:**
+  - Step expressions accept string map literals (`{'key': value}`), so a use case can build a record from its inputs.
+  - `aws_dynamodb_repository`: `Put(item)`, `Get(key) -> optional map(string)` and `List() -> list(map(string))` on a table of string attributes, with the hash key from the `key` setting (default `id`). It signs DynamoDB JSON requests with SigV4 via `node:crypto`, honours `AWS_ENDPOINT_URL_DYNAMODB`, and reads the table from `<NAME>_TABLE`. The generated spec runs against a fake endpoint.
+  - `lambda_s3_event` entry: runs the use case once per record with `bucket` and the URL-decoded `key`. A `UseCaseError` is logged and the record skipped; other errors are collected and the handler throws `N of M records failed`, so Lambda retries the event. Its inputs aren't validated against the use case yet.
+  - Example `composition_root_lambda_s3_event` and acceptance test `TestCompositionRootLambdaS3Event` (fake DynamoDB, signed `PutItem`, a skipped record, a failed record).
+  - bird_photography: `PhotoTable` port, `PhotoRecords` adapter, `ProcessPhoto` use case and the `Processor` composition root. Infra: the `<name>-photos` table, the processor function (not public), and a bucket notification for `uploads/*.jpg|jpeg`.
+  - E2E: after the upload, the photo's record appears in the table (polled for up to 150 seconds).
 
 ### M21: Image metadata → `v0.16.0`
 - `image_metadata` kind (exifr): IPTC/XMP/EXIF extraction with fallbacks, species slug, `photoId = sha1(key)[0:12]`.
@@ -264,9 +271,9 @@ flowchart LR
 | M15 Lambda HTTP entry point | v0.11.0 | Merged |
 | M16 E2E harness | none | Merged |
 | M17 Adapter-kind framework | v0.12.0 | Merged |
-| M18 S3 presign kind | v0.13.0 | In review |
-| M19 Cognito auth kind | v0.14.0 | In review |
-| M20 S3 events and DynamoDB | v0.15.0 | Not started |
+| M18 S3 presign kind | v0.13.0 | Merged |
+| M19 Cognito auth kind | v0.14.0 | Merged |
+| M20 S3 events and DynamoDB | v0.15.0 | In review |
 | M21 Image metadata | v0.16.0 | Not started |
 | M22 Image transforms | v0.17.0 | Not started |
 | M23 Static-site build trigger | v0.18.0 | Not started |
