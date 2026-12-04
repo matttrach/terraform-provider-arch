@@ -282,3 +282,53 @@ func TestValidateAWSDynamoDBRepository(t *testing.T) {
 		t.Errorf("List returns %s, want list(map(string))", got)
 	}
 }
+
+func TestValidateAWSS3ImageMetadata(t *testing.T) {
+	kind, ok := Get(AWSS3ImageMetadata)
+	if !ok {
+		t.Fatalf("Get(%q) not found", AWSS3ImageMetadata)
+	}
+	tests := []struct {
+		name   string
+		config map[string]string
+		want   []string // substrings of the error; nil for none
+	}{
+		{name: "empty config uses defaults", config: nil},
+		{name: "custom fallback slug", config: map[string]string{"fallback_slug": "wild-bird-2"}},
+		{name: "uppercase slug", config: map[string]string{"fallback_slug": "Bird"}, want: []string{"fallback_slug", "lowercase"}},
+		{name: "slug with a trailing dash", config: map[string]string{"fallback_slug": "bird-"}, want: []string{"fallback_slug"}},
+		{name: "slug with a quote", config: map[string]string{"fallback_slug": `bird"`}, want: []string{"fallback_slug"}},
+		{name: "empty slug", config: map[string]string{"fallback_slug": ""}, want: []string{"fallback_slug"}},
+		{name: "too long slug", config: map[string]string{"fallback_slug": strings.Repeat("a", 65)}, want: []string{"fallback_slug", "64"}},
+		{name: "unknown setting", config: map[string]string{"bucket": "x"}, want: []string{"bucket"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := kind.Validate(tc.config)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() = nil, want an error containing %v", tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Validate() = %q, want it to contain %q", err, w)
+				}
+			}
+		})
+	}
+	if diff := cmp.Diff(map[string]string{"fallback_slug": "bird"}, kind.Resolve(nil)); diff != "" {
+		t.Errorf("Resolve(nil) mismatch (-want +got):\n%s", diff)
+	}
+	if env := kind.Environment("PhotoMetadata"); len(env) != 0 {
+		t.Errorf("Environment() = %v, want none: the bucket comes with each call", env)
+	}
+	if len(kind.Methods) != 1 || kind.Methods[0].Name != "Describe" || len(kind.Methods[0].Params) != 2 ||
+		kind.Methods[0].ReturnsOptional || kind.Methods[0].Returns.String() != "map(string)" {
+		t.Errorf("unexpected methods %+v", kind.Methods)
+	}
+}

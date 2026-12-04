@@ -259,6 +259,34 @@ resource "arch_adapter" "photo_records" {
   config = { key = "photo_id" }
 }
 
+# ImageMetadata describes an uploaded original from the metadata embedded in it. The
+# aws_s3_image_metadata kind implements Describe, so the port declares it with the kind's
+# signature.
+resource "arch_port" "image_metadata" {
+  name   = "ImageMetadata"
+  domain = "photos"
+  methods = [
+    {
+      name    = "Describe"
+      params  = [{ name = "bucket", type = "string" }, { name = "key", type = "string" }]
+      returns = "map(string)"
+    },
+  ]
+  depends_on = [arch_project.this]
+}
+
+# PhotoMetadata reads each original from S3 and describes it: its photo_id (from the key), title,
+# species, species_slug and keywords (from IPTC, else XMP, else EXIF, else the file name), and
+# the camera details. It reads no variables of its own; the bucket comes with the event.
+resource "arch_adapter" "photo_metadata" {
+  name   = "PhotoMetadata"
+  domain = arch_port.image_metadata.domain
+  port   = arch_port.image_metadata.name
+  type   = "s3"
+  kind   = "aws_s3_image_metadata"
+  config = { fallback_slug = "bird" }
+}
+
 data "arch_behavior_spec" "process_photo" {
   domain   = arch_port.photo_table.domain
   use_case = "ProcessPhoto"
@@ -273,7 +301,7 @@ data "arch_behavior_spec" "process_photo" {
       key    = { type = "string", required = true }
     }
     outputs = {
-      photo_id = { type = "string" }
+      photo = { type = "map(string)" }
     }
   }
   invariants = {
@@ -283,7 +311,13 @@ data "arch_behavior_spec" "process_photo" {
     {
       id   = "core_recorded"
       when = { bucket = "originals", key = "uploads/horned-lark.jpg" }
-      then = { expect_success = "true", photo_id = "uploads/horned-lark.jpg" }
+      then = { expect_success = "true" }
+    },
+    {
+      id    = "core_unreadable"
+      given = { metadata = "error" }
+      when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
+      then  = { expect_error = "metadata" }
     },
     {
       id   = "core_outside_uploads"
@@ -293,8 +327,8 @@ data "arch_behavior_spec" "process_photo" {
   ]
 }
 
-# ProcessPhoto records an uploaded original in the photo table. For now the photo's ID is its
-# key.
+# ProcessPhoto describes an uploaded original from its metadata and records the description in
+# the photo table, keyed by its photo_id.
 resource "arch_use_case" "process_photo" {
   name         = data.arch_behavior_spec.process_photo.use_case
   domain       = data.arch_behavior_spec.process_photo.domain
@@ -303,18 +337,27 @@ resource "arch_use_case" "process_photo" {
   contract     = data.arch_behavior_spec.process_photo.contract
   invariants   = data.arch_behavior_spec.process_photo.invariants
   dependencies = {
+    images = { port = arch_port.image_metadata.name, method = "Describe" }
     photos = { port = arch_port.photo_table.name, method = "Put" }
   }
-  ports = { PhotoTable = arch_port.photo_table.methods }
+  ports = {
+    ImageMetadata = arch_port.image_metadata.methods
+    PhotoTable    = arch_port.photo_table.methods
+  }
   steps = [
+    {
+      name = "metadata"
+      call = "images"
+      args = { bucket = "bucket", key = "key" }
+    },
     {
       name = "recorded"
       call = "photos"
-      args = { item = "{'photo_id': key, 'source_key': key, 'bucket': bucket}" }
+      args = { item = "metadata" }
     },
   ]
   result = {
-    photo_id = "key"
+    photo = "metadata"
   }
 }
 
@@ -324,8 +367,11 @@ resource "arch_composition_root" "processor" {
   name = "Processor"
   use_cases = [
     {
-      name     = arch_use_case.process_photo.name
-      bindings = { photos = arch_adapter.photo_records.name }
+      name = arch_use_case.process_photo.name
+      bindings = {
+        images = arch_adapter.photo_metadata.name
+        photos = arch_adapter.photo_records.name
+      }
     },
   ]
   entry = { kind = "lambda_s3_event", use_case = arch_use_case.process_photo.name }
@@ -354,6 +400,8 @@ locals {
       fragments = concat(
         arch_port.photo_table.fragments,
         arch_adapter.photo_records.fragments,
+        arch_port.image_metadata.fragments,
+        arch_adapter.photo_metadata.fragments,
         arch_use_case.process_photo.fragments,
         arch_composition_root.processor.fragments,
       )

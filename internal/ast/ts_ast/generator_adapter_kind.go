@@ -31,6 +31,8 @@ var kindRenderers = map[string]kindRenderer{
 		specImports: []valueImport{{Name: "generateKeyPairSync", ModuleSpecifier: "node:crypto"}, {Name: "sign", ModuleSpecifier: "node:crypto"}}},
 	kinds.AWSDynamoDBRepository: {class: dynamoDBRepositoryClass, spec: dynamoDBRepositorySpec,
 		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
+	kinds.AWSS3ImageMetadata: {class: s3ImageMetadataClass, spec: s3ImageMetadataSpec,
+		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
 }
 
 // resolveKind looks up the adapter's kind and renderer, checks its config, and returns the config

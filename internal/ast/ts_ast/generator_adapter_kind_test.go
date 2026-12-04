@@ -428,3 +428,86 @@ func TestGenerateAdapterDynamoDBRepository(t *testing.T) {
 		}
 	})
 }
+
+func TestGenerateAdapterS3ImageMetadata(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	port := ir.Port{Name: "ImageMetadata", Domain: "catalog", Methods: []ir.Method{
+		method(t, "Describe", "map(string)", false, [2]string{"bucket", "string"}, [2]string{"key", "string"}),
+	}}
+	adapter := ir.Adapter{Name: "PhotoMetadata", Port: port.Name, Domain: port.Domain, Type: "s3", Kind: kinds.AWSS3ImageMetadata,
+		Config: map[string]string{"fallback_slug": "bird"}}
+	root := kindTarget(t, port, adapter)
+	src := readFile(t, filepath.Join(root, "adapters", "PhotoMetadata.ts"))
+	spec := func(t *testing.T) string {
+		t.Helper()
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/PhotoMetadata.spec.ts")
+		cmd.Dir = root
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	t.Run("Generates a working adapter", func(t *testing.T) {
+		for _, want := range []string{
+			`import { createHash, createHmac } from "node:crypto";`,
+			"export class PhotoMetadata extends UnimplementedImageMetadata {",
+			"override async describe(bucket: string, key: string): Promise<Record<string, string>> {",
+			`species_slug: slug === "" ? "bird" : slug,`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		if diagnostics := typeCheckDiagnostics(t, root); diagnostics != "" {
+			t.Errorf("expected no diagnostics, got:\n%s\n%s", diagnostics, src)
+		}
+	})
+
+	t.Run("The generated spec passes", func(t *testing.T) {
+		if out := spec(t); !strings.Contains(out, "# pass 10") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 10 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "PhotoMetadata.spec.ts")))
+		}
+	})
+
+	for name, mutation := range map[string][2]string{
+		"The spec catches a wrong signing key":       {`"s3", "aws4_request"]`, `"s3", "aws4_request_"]`},
+		"The spec catches XMP read before IPTC":      {`PhotoMetadata.#clean(iptc.get(5)?.[0]) ?? PhotoMetadata.#xmpText(xmp, "dc:title")`, `PhotoMetadata.#xmpText(xmp, "dc:title") ?? PhotoMetadata.#clean(iptc.get(5)?.[0])`},
+		"The spec catches duplicate keywords":        {`[...new Set([species, ...found.keywords])]`, `[species, ...found.keywords]`},
+		"The spec catches a missing slug fallback":   {`slug === "" ? "bird" : slug`, `slug`},
+		"The spec catches an unencoded key":          {`encodeURIComponent(part).replace(`, `part.replace(`},
+		"The spec catches a title kept with its ext": {`dot > 0 ? file.slice(0, dot) : file`, `file`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broken := strings.Replace(src, mutation[0], mutation[1], 1)
+			if broken == src {
+				t.Fatalf("%q was not found", mutation[0])
+			}
+			writeTarget(t, root, map[string]string{"adapters/PhotoMetadata.ts": broken})
+			defer writeTarget(t, root, map[string]string{"adapters/PhotoMetadata.ts": src})
+			if out := spec(t); strings.Contains(out, "# fail 0") {
+				t.Errorf("expected a failing test, got:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("Rejects an invalid config", func(t *testing.T) {
+		bad := adapter
+		bad.Config = map[string]string{"fallback_slug": `bird"; evil(); "`}
+		if err := ts_ast.GenerateAdapter(writeTS(t, ""), bad); err == nil || !strings.Contains(err.Error(), "fallback_slug") {
+			t.Errorf("expected a fallback_slug error, got %v", err)
+		}
+	})
+
+	t.Run("A port that declares a method differently fails the type check", func(t *testing.T) {
+		wrong := port
+		wrong.Methods = []ir.Method{method(t, "Describe", "string", false, [2]string{"bucket", "string"}, [2]string{"key", "string"})}
+		if diagnostics := typeCheckDiagnostics(t, kindTarget(t, wrong, adapter)); !strings.Contains(diagnostics, "TS2416") {
+			t.Errorf("expected TS2416, got:\n%s", diagnostics)
+		}
+	})
+}
