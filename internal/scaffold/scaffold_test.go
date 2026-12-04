@@ -33,7 +33,7 @@ func TestFiles_TypeScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPaths := []string{"package.json", "tsconfig.json", "test/globals.ts", "test/globals.d.ts", "test/load.spec.ts"}
+	wantPaths := []string{"package.json", "tsconfig.json", "test/globals.ts", "test/describe.d.ts", "test/load.spec.ts"}
 	if got := paths(files); strings.Join(got, ",") != strings.Join(wantPaths, ",") {
 		t.Fatalf("paths: got %v, want %v", got, wantPaths)
 	}
