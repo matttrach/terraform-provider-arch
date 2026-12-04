@@ -1,0 +1,168 @@
+// Copyright matttrach 2026
+
+//go:build e2e
+
+// Package e2e deploys the bird_photography use-case to the AWS test account and checks the
+// running application. It needs AWS credentials and the E2E_* variables the e2e workflow sets
+// (see docs/e2e-bootstrap.md), so it only builds with -tags e2e: `make teste2e`.
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gruntwork-io/terratest/modules/random"
+	"github.com/gruntwork-io/terratest/modules/retry"
+	"github.com/gruntwork-io/terratest/modules/terraform"
+	util "github.com/matttrach/terraform-provider-arch/test"
+)
+
+const (
+	useCase = "bird_photography"
+	// namePrefix and the tag keys must match .github/workflows/scripts/e2e-sweep.sh and the
+	// permissions boundary in docs/e2e-bootstrap/policies/boundary.json.tftpl.
+	namePrefix   = "arch-e2e-"
+	tagKey       = "arch-e2e"
+	runIDTag     = "arch-e2e-run-id"
+	createdAtTag = "arch-e2e-created-at"
+	defaultPath  = "/arch-e2e/"
+)
+
+// TestBirdPhotography applies the bird_photography use-case, which generates the application
+// and deploys it, then checks the deployed application and destroys everything.
+// Later milestones add their checks as subtests after "health".
+func TestBirdPhotography(t *testing.T) {
+	region := requireEnv(t, "AWS_REGION")
+	boundary := requireEnv(t, "E2E_PERMISSIONS_BOUNDARY_ARN")
+	iamPath := os.Getenv("E2E_IAM_PATH")
+	if iamPath == "" {
+		iamPath = defaultPath
+	}
+	id := runID()
+	name := namePrefix + id
+
+	repoRoot, err := util.GetRepoRoot(t)
+	if err != nil {
+		t.Fatalf("Error getting git root directory: %v", err)
+	}
+	testDir := filepath.Join(repoRoot, "test", "data", id)
+	if err := util.Setup(t, id, filepath.Join("test", "data")); err != nil {
+		t.Fatalf("Error creating test data directories: %s", err)
+	}
+
+	// The variables go in a file rather than -var flags, so the workflow's destroy step can
+	// reuse them when the test dies before destroying.
+	varFile := filepath.Join(testDir, "terraform.tfvars.json")
+	vars := map[string]interface{}{
+		"target_path":          filepath.Join(testDir, "target"),
+		"name":                 name,
+		"aws_region":           region,
+		"iam_path":             iamPath,
+		"permissions_boundary": boundary,
+		"tags": map[string]string{
+			tagKey:       "true",
+			runIDTag:     id,
+			createdAtTag: strconv.FormatInt(time.Now().Unix(), 10),
+		},
+	}
+	if err := writeJSON(varFile, vars); err != nil {
+		t.Fatalf("Error writing %s: %s", varFile, err)
+	}
+
+	options := util.GetTerraformOptions(t, repoRoot, useCase, testDir, nil)
+	options.VarFiles = []string{varFile}
+	// IAM is eventually consistent: a role created in the same apply can't be assumed yet.
+	options.RetryableTerraformErrors[".*cannot be assumed by Lambda.*"] = "IAM role not propagated yet."
+	options.RetryableTerraformErrors[".*role defined for the function cannot be assumed.*"] = "IAM role not propagated yet."
+	options.MaxRetries = 3
+	options.TimeBetweenRetries = 15 * time.Second
+
+	// util.TearDown deletes the state even when the destroy fails, which would orphan the
+	// resources. Here the state is kept for the workflow's destroy step and the sweeper.
+	defer func() {
+		t.Log("Test complete, destroying...")
+		if _, err := terraform.DestroyE(t, options); err != nil {
+			t.Errorf("Error destroying %s, keeping %s for a retry: %s", useCase, testDir, err)
+			return
+		}
+		if err := os.RemoveAll(testDir); err != nil {
+			t.Logf("Failed to delete test data directory: %v", err)
+		}
+		_ = os.Remove(filepath.Join(options.TerraformDir, ".terraform.lock.hcl"))
+	}()
+
+	if _, err := terraform.InitAndApplyE(t, options); err != nil {
+		t.Fatalf("Error applying %s: %s", useCase, err)
+	}
+
+	functionURL, err := terraform.OutputE(t, options, "function_url")
+	if err != nil {
+		t.Fatalf("Error reading the function_url output: %s", err)
+	}
+
+	t.Run("health", func(t *testing.T) {
+		assertStatus(t, strings.TrimRight(functionURL, "/")+"/health", http.StatusOK)
+	})
+
+	// M18+ add their checks here (photo upload, sign-in, catalogue, custom domain, ...).
+
+	t.Run("idempotent", func(t *testing.T) {
+		util.AssertEmptyPlan(t, options)
+	})
+}
+
+// runID is E2E_RUN_ID in CI. Locally it is a random id, prefixed so the sweeper and the AWS
+// console tell local runs apart. It is lowercase, since it ends up in S3 bucket names.
+func runID() string {
+	if id := os.Getenv("E2E_RUN_ID"); id != "" {
+		return strings.ToLower(id)
+	}
+	return "local-" + strings.ToLower(random.UniqueId())
+}
+
+func requireEnv(t *testing.T, key string) string {
+	t.Helper()
+	value := os.Getenv(key)
+	if value == "" {
+		t.Fatalf("%s must be set; see docs/e2e-bootstrap.md", key)
+	}
+	return value
+}
+
+func writeJSON(path string, value interface{}) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0600)
+}
+
+// assertStatus GETs url until it answers with want. A new function URL can answer 403 or
+// fail DNS for a little while after it is created.
+func assertStatus(t *testing.T, url string, want int) {
+	t.Helper()
+	client := &http.Client{Timeout: 10 * time.Second}
+	_, err := retry.DoWithRetryE(t, "GET "+url, 30, 10*time.Second, func() (string, error) {
+		resp, err := client.Get(url)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if resp.StatusCode != want {
+			return "", fmt.Errorf("got status %d, want %d: %s", resp.StatusCode, want, body)
+		}
+		return string(body), nil
+	})
+	if err != nil {
+		t.Errorf("GET %s: %s", url, err)
+	}
+}

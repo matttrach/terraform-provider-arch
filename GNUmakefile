@@ -30,7 +30,7 @@ install: build
 
 testcompile:
 	@if [ -d "./test" ] && [ -f "./test/go.mod" ]; then \
-		(cd ./test && go test -run=^$$ ./...); \
+		(cd ./test && go test -tags e2e -run=^$$ ./...); \
 	fi
 
 compile: build testcompile
@@ -52,6 +52,14 @@ testacc: build
 # Reserved for the AWS relay tier (//go:build relay), which arrives with the pipeline_aws use-case.
 testaccrelay: build
 	@echo "No relay tests yet: the relay tier arrives with the pipeline_aws use-case."
+
+# End-to-end tests (//go:build e2e): deploy examples/use-cases/bird_photography to the AWS test
+# account and destroy it. Needs AWS credentials and the E2E_* variables (docs/e2e-bootstrap.md).
+teste2e: build
+	export REPO_ROOT="$(CURDIR)"; \
+	pushd ./test; \
+	go test -tags e2e ./e2e/... -v -count=1 -p=1 -timeout=70m; \
+	rc=$$?; popd; exit $$rc
 
 testracc: buildrace
 	export REPO_ROOT="../../../."; \
@@ -77,4 +85,4 @@ acc: testacc
 
 test-all: test testacc
 
-.PHONY: default fmt lint generate sidecar build buildrace install testcompile compile dt test testacc testaccrelay testracc et rt unit acc test-all
+.PHONY: default fmt lint generate sidecar build buildrace install testcompile compile dt test testacc testaccrelay teste2e testracc et rt unit acc test-all
