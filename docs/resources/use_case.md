@@ -3,12 +3,12 @@
 page_title: "arch_use_case Resource - arch"
 subcategory: ""
 description: |-
-  Generates a use case from a behavior spec and synthesizes a test with one case per scenario: the core scenarios, then the edge_scenarios, which are bound to spec_lock_id by edge_lock_id. In Go it also generates a New<Name> constructor that takes the dependencies, so the composition root can inject them. When contract has inputs or invariants is set, it generates a <Name>Input type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario.
+  Generates a use case from a behavior spec and synthesizes a test with one case per scenario: the core scenarios, then the edge_scenarios, which are bound to spec_lock_id by edge_lock_id. In Go it also generates a New<Name> constructor that takes the dependencies, so the composition root can inject them. When contract has inputs or invariants is set, it generates a <Name>Input type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario. With steps or result, it also generates an Execute (Go) or execute (TypeScript) method that validates the input, runs the steps and returns the outputs.
 ---
 
 # arch_use_case (Resource)
 
-Generates a use case from a behavior spec and synthesizes a test with one case per scenario: the core `scenarios`, then the `edge_scenarios`, which are bound to `spec_lock_id` by `edge_lock_id`. In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. When `contract` has inputs or `invariants` is set, it generates a `<Name>Input` type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario.
+Generates a use case from a behavior spec and synthesizes a test with one case per scenario: the core `scenarios`, then the `edge_scenarios`, which are bound to `spec_lock_id` by `edge_lock_id`. In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. When `contract` has inputs or `invariants` is set, it generates a `<Name>Input` type with one field per input, one predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each invariant against each scenario. With `steps` or `result`, it also generates an `Execute` (Go) or `execute` (TypeScript) method that validates the input, runs the steps and returns the outputs.
 
 ## Example Usage
 
@@ -45,6 +45,14 @@ data "arch_behavior_spec" "issue_refund" {
 resource "arch_port" "payment_reader" {
   name   = "PaymentReader"
   domain = "refunds"
+  methods = [
+    {
+      name             = "GetByID"
+      params           = [{ name = "payment_id", type = "string" }]
+      returns          = "string"
+      returns_optional = true
+    }
+  ]
 }
 
 data "arch_edge_scenarios" "issue_refund" {
@@ -68,6 +76,11 @@ data "arch_edge_scenarios" "issue_refund" {
 # the predicate against each scenario.
 # The edge scenarios are optional. When set, edge_lock_id must match them, and
 # their tests are added after the core scenario tests.
+# Steps and result generate Execute (execute in TypeScript): it validates the
+# input, fails large refunds, gets the payment (failing with not_found when
+# there is none) and returns an IssueRefundOutput. Failures are an
+# IssueRefundError with a kind and a message. ports passes the methods of each
+# port the steps call, so each call is checked.
 resource "arch_use_case" "issue_refund" {
   name           = "IssueRefund"
   domain         = data.arch_behavior_spec.issue_refund.domain
@@ -79,6 +92,25 @@ resource "arch_use_case" "issue_refund" {
   invariants     = data.arch_behavior_spec.issue_refund.invariants
   dependencies = {
     payments = { port = "PaymentReader", method = "GetByID" }
+  }
+  ports = {
+    PaymentReader = arch_port.payment_reader.methods
+  }
+  steps = [
+    {
+      name = "large"
+      when = "amount > 10000"
+      fail = { kind = "forbidden", message = "refunds over 10000 need approval" }
+    },
+    {
+      name       = "payment"
+      call       = "payments"
+      args       = { payment_id = "payment_id" }
+      if_missing = { kind = "not_found", message = "no such payment" }
+    }
+  ]
+  result = {
+    status = "payment"
   }
   depends_on = [arch_port.payment_reader]
 }
@@ -95,13 +127,16 @@ resource "arch_use_case" "issue_refund" {
 
 ### Optional
 
-- `contract` (Attributes) The input and output contracts passed from the behavior spec. Each input becomes a field of the generated `<Name>Input` type; inputs must be snake_case and of type `string`, `uuid`, `int`, `number` or `bool`. Outputs are not used yet. (see [below for nested schema](#nestedatt--contract))
+- `contract` (Attributes) The input and output contracts passed from the behavior spec. Each input becomes a field of the generated `<Name>Input` type; inputs must be snake_case and of type `string`, `uuid`, `int`, `number` or `bool`. Outputs are the values `result` returns; their types are those of inputs, or the name of an entity, `time`, `list(<type>)` or `map(<type>)`. (see [below for nested schema](#nestedatt--contract))
 - `dependencies` (Attributes Map) Port dependencies for this use case. (see [below for nested schema](#nestedatt--dependencies))
 - `edge_lock_id` (String) The `edge_lock_id` of the `arch_edge_scenarios` data source that holds `edge_scenarios`. It must be the lock ID of `spec_lock_id` and `edge_scenarios`, so edge scenarios that were changed, or that extend a different behavior spec, are rejected. Requires `edge_scenarios`.
 - `edge_scenarios` (Attributes List) Defensive given/when/then scenarios passed from the `arch_edge_scenarios` data source. They are tested after the core `scenarios`, in the same test, and invariants are evaluated on them too. No two scenarios, core or edge, may share an id or have the same `given` and `when`. Requires `edge_lock_id`. (see [below for nested schema](#nestedatt--edge_scenarios))
 - `invariants` (Map of String) The domain invariants passed from the behavior spec: a map from a snake_case name to a CEL expression over the contract inputs that returns a bool. Each one becomes a predicate method of `<Name>Input`, and `Validate()` (Go) or `validate()` (TypeScript) fails when any of them is false. The provider evaluates each invariant on each scenario's `when` values and generates a test that checks the generated code gets the same results.
 - `module` (String) The module that owns the domain's ports, when they live in another repository: a Go import path (ports are imported from `<module>/domain/<domain>`) or an npm package name (imported from `<module>/domain/<domain>/<port>`). Defaults to the target itself. The target must resolve the module on its own, e.g. with a `replace` directive or `go.work` (Go) or a workspace or `file:` dependency (TypeScript); the provider never edits `go.mod` or `package.json`.
+- `ports` (Map of List of Object) The methods of the ports the steps call, by port name, so the provider can check each call: pass each port's methods as they are, e.g. `{ PhotoStore = arch_port.photo_store.methods }`.
+- `result` (Map of String) The value of each contract output, by output name: an expression over the inputs and the step results, of the output's type. It must cover every output. Setting `steps` or `result` generates `Execute` (Go) or `execute` (TypeScript), a `<Name>Error` with a kind and a message, and, when the contract has outputs, a `<Name>Output` holding them.
 - `scenarios` (Attributes List) Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. (see [below for nested schema](#nestedatt--scenarios))
+- `steps` (Attributes List) The steps of the generated `Execute` (Go) or `execute` (TypeScript), run in order. A call step calls the method of a dependency and binds its result, if any, to the step name; a fail step fails when its condition holds. Expressions are CEL over the contract inputs and the results of earlier steps: any value can be passed whole by naming it alone, and string, int, double and bool values can be used in CEL. Fields of entities can't be selected, and calls can't be conditional. (see [below for nested schema](#nestedatt--steps))
 
 ### Read-Only
 
@@ -179,6 +214,40 @@ Required:
 Optional:
 
 - `given` (Map of String)
+
+
+<a id="nestedatt--steps"></a>
+### Nested Schema for `steps`
+
+Required:
+
+- `name` (String) The step name, in lower `snake_case`, unique and not the name of an input. Later expressions refer to the result of a call step by this name.
+
+Optional:
+
+- `args` (Map of String) The arguments of the call, by parameter name: one expression per parameter of the method, of the parameter's type.
+- `call` (String) The dependency whose method the step calls. Its port must be in `ports`. Exactly one of `call` and `fail` is set.
+- `fail` (Attributes) How the step fails when `when` holds. (see [below for nested schema](#nestedatt--steps--fail))
+- `if_missing` (Attributes) How the step fails when the method returns no result. Required when the method's result is optional (`returns_optional`), and not allowed otherwise. (see [below for nested schema](#nestedatt--steps--if_missing))
+- `when` (String) The condition of a fail step, a CEL expression returning a bool. Required with `fail` and not allowed with `call`.
+
+<a id="nestedatt--steps--fail"></a>
+### Nested Schema for `steps.fail`
+
+Required:
+
+- `kind` (String) The kind of failure, which callers branch on: one of `invalid_input`, `unauthorized`, `forbidden`, `not_found`, `conflict`.
+- `message` (String) The error message, a plain string.
+
+
+<a id="nestedatt--steps--if_missing"></a>
+### Nested Schema for `steps.if_missing`
+
+Required:
+
+- `kind` (String) The kind of failure, which callers branch on: one of `invalid_input`, `unauthorized`, `forbidden`, `not_found`, `conflict`.
+- `message` (String) The error message, a plain string.
+
 
 
 <a id="nestedatt--fragments"></a>

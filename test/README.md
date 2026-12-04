@@ -80,6 +80,7 @@ test/
 | `TestEntityFields` (`entity/fields`) | `entity_fields` | go, typescript | none: `arch_project` scaffolds the target |
 | `TestEntityConstraints` (`entity/constraints`) | `entity_constraints` | go, typescript | none: `arch_project` scaffolds the target |
 | `TestPortMethods` (`port/methods`) | `port_methods` | go, typescript | none: `arch_project` scaffolds the target |
+| `TestUseCaseSteps` (`use_case/steps`) | `use_case_steps` | go, typescript | none: `arch_project` scaffolds the target |
 | `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
 | `TestMultiRepoAliases` (`multi_repo/aliases`) | `multi_repo` | go, typescript | `go_target`, `ts_target` |
 | `TestMultiRepoMonorepo` (`multi_repo/monorepo`) | `multi_repo` | go | `go_target` |

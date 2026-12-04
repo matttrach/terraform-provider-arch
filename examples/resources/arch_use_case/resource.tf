@@ -30,6 +30,14 @@ data "arch_behavior_spec" "issue_refund" {
 resource "arch_port" "payment_reader" {
   name   = "PaymentReader"
   domain = "refunds"
+  methods = [
+    {
+      name             = "GetByID"
+      params           = [{ name = "payment_id", type = "string" }]
+      returns          = "string"
+      returns_optional = true
+    }
+  ]
 }
 
 data "arch_edge_scenarios" "issue_refund" {
@@ -53,6 +61,11 @@ data "arch_edge_scenarios" "issue_refund" {
 # the predicate against each scenario.
 # The edge scenarios are optional. When set, edge_lock_id must match them, and
 # their tests are added after the core scenario tests.
+# Steps and result generate Execute (execute in TypeScript): it validates the
+# input, fails large refunds, gets the payment (failing with not_found when
+# there is none) and returns an IssueRefundOutput. Failures are an
+# IssueRefundError with a kind and a message. ports passes the methods of each
+# port the steps call, so each call is checked.
 resource "arch_use_case" "issue_refund" {
   name           = "IssueRefund"
   domain         = data.arch_behavior_spec.issue_refund.domain
@@ -64,6 +77,25 @@ resource "arch_use_case" "issue_refund" {
   invariants     = data.arch_behavior_spec.issue_refund.invariants
   dependencies = {
     payments = { port = "PaymentReader", method = "GetByID" }
+  }
+  ports = {
+    PaymentReader = arch_port.payment_reader.methods
+  }
+  steps = [
+    {
+      name = "large"
+      when = "amount > 10000"
+      fail = { kind = "forbidden", message = "refunds over 10000 need approval" }
+    },
+    {
+      name       = "payment"
+      call       = "payments"
+      args       = { payment_id = "payment_id" }
+      if_missing = { kind = "not_found", message = "no such payment" }
+    }
+  ]
+  result = {
+    status = "payment"
   }
   depends_on = [arch_port.payment_reader]
 }

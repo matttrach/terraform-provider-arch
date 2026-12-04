@@ -406,7 +406,7 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 | ----------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
 | [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`, `kind`, `fields`, `constraints`   | `domain/<domain>/<Name>.go` struct with JSON tags and `New<Name>` (`.ts` class with `toJSON`/`fromJSON`) |
 | [`arch_port`](docs/resources/port.md)                             | `name`, `domain`, optional `methods`                | `domain/<domain>/<Name>.go` interface plus `Unimplemented<Name>` (`.ts` for TypeScript), and `Fake<Name>` in `domain/<domain>/<domain>test/` when it has methods; *(planned)* contract tests |
-| [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies`, optional `edge_lock_id` + `edge_scenarios` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
+| [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies`, optional `edge_lock_id` + `edge_scenarios`, `contract` + `invariants`, `ports` + `steps` + `result` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript), with a generated `Execute` when it has steps |
 | [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`                    | `adapters/<Name>.go` struct embedding `Unimplemented<Port>` and asserting it implements the port (`.ts` class extending it for TypeScript); *(planned)* HTTP/RPC/SQL behavior |
 | [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases` (`name`, `bindings`)            | `cmd/<name>/main.go` wiring adapters into use case constructors (`app/<Name>.ts` for TypeScript); *(planned)* decorators |
 
@@ -441,13 +441,15 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 - ✅ `security_policy.rules` on `arch_behavior_spec` are CEL expressions that are type-checked and evaluated against the policy before anything is generated
 - ✅ Domain invariants written in CEL are compiled into generated code: `arch_use_case` turns the spec's contract inputs and `invariants` into a `<Name>Input` type with one predicate per invariant and a validate method, plus a test that checks each predicate against each scenario, using the results CEL gives in the provider
 - ✅ Edge scenarios reach the generated code: `arch_use_case` checks `edge_lock_id` against its `edge_scenarios` and generates their tests in the same test function (`describe` block for TypeScript) as the core scenarios. Duplicate IDs and duplicate or contradictory scenarios are rejected before anything is generated.
+- ✅ Use cases have behavior: `steps` and `result` generate `Execute` (Go) or `execute` (TypeScript), which validates the input, calls the ports' methods, fails with a typed `<Name>Error` (`invalid_input`, `unauthorized`, `forbidden`, `not_found`, `conflict`) and returns a `<Name>Output`. Each call is checked at plan time against the methods passed in `ports`
 - ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
 
 ### Known limitations
 
 - `arch_composition_root` doesn't generate decorators yet, and the Go `main` only builds the use cases.
-- Use cases don't call their ports' methods yet, and adapters implement none of them: every adapter method fails as not implemented, and `type` only affects the Go adapter's doc comment.
-- Invariants support a subset of CEL (literals, inputs, logical and comparison operators, arithmetic, `size`, `startsWith`, `endsWith`, `contains`, and `in` over a list literal), and only over `string`, `uuid`, `int`, `number` and `bool` inputs. The generated use case doesn't call the validate method yet.
+- Adapters implement none of their ports' methods yet: every adapter method fails as not implemented, and `type` only affects the Go adapter's doc comment.
+- Steps run in order and can't be conditional or loop. Expressions can pass any value whole, but can't select the fields of an entity, and only string, int, double and bool values can be used in CEL.
+- Invariants support a subset of CEL (literals, inputs, logical and comparison operators, arithmetic, `size`, `startsWith`, `endsWith`, `contains`, and `in` over a list literal), and only over `string`, `uuid`, `int`, `number` and `bool` inputs. A generated `Execute` calls the validate method first.
 - Edge scenario tests are generated in the same test symbol as the core scenarios, so they can't yet be run or removed on their own. Separating them is planned.
 - The dependency rule only follows relative TypeScript imports; `tsconfig.json` path aliases aren't resolved.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)

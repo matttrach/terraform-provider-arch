@@ -1,3 +1,15 @@
+## 0.8.0 (Unreleased)
+
+FEATURES:
+
+* `arch_use_case`: new `steps` and `result` attributes generate `Execute` (Go) or `execute` (TypeScript). It validates the input, runs the steps in order and returns the contract outputs. A call step calls the method of a dependency, passes `args` (one CEL expression per parameter, of the parameter's type) and binds the result to the step name. A fail step fails when its `when` condition holds. `result` maps each contract output to an expression.
+* `arch_use_case`: new `ports` attribute takes the methods of each port the steps call, as `arch_port.<name>.methods`, so every call, argument and result is checked at plan time.
+* `arch_use_case`: failures are a generated `<Name>Error` with a `kind` (`invalid_input`, `unauthorized`, `forbidden`, `not_found` or `conflict`) and a message. An invalid input fails with `invalid_input`, a call to a method whose result is optional must set `if_missing`, and errors of the dependencies are returned as they are. A contract with outputs gets a `<Name>Output` holding them.
+
+BUG FIXES:
+
+* `arch_project`: TypeScript projects declared the `describe`/`it` globals in `test/globals.d.ts`, which TypeScript skips beside `test/globals.ts`, so generated use case specs failed the type check. The declarations are now in `test/describe.d.ts`.
+
 ## 0.7.0 (Unreleased)
 
 NOTES:
