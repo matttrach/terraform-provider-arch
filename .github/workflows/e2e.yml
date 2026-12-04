@@ -5,8 +5,11 @@ name: E2E
 # It spends real money, so it never runs on pull requests. It runs nightly from main, on
 # release tags, and on demand. Manual and tag runs wait for a reviewer in the 'e2e'
 # environment; nightly runs use the 'e2e-nightly' environment, which has no reviewers.
+# Releases call it from the release workflow (workflow_call), since the tags release-please
+# creates don't trigger workflows; those runs use the 'e2e' environment too.
 on:
   workflow_dispatch:
+  workflow_call:
   schedule:
     - cron: "17 7 * * *"
   push:

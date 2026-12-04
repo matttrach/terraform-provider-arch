@@ -1,24 +1,57 @@
 # Terraform Provider release workflow.
 name: Release
 
-# This GitHub action creates a release when a tag that matches the pattern
-# "v*" (e.g. v0.1.0) is created.
+# On every push to main, release-please opens or updates a release pull request from the
+# Conventional Commit titles of the pull requests merged since the last release: it bumps the
+# version in .release-please-manifest.json and version.txt, and adds the changes to
+# CHANGELOG.md. Merging that pull request makes release-please tag the release and create its
+# GitHub release as a draft. GoReleaser then attaches the provider's builds to the draft and
+# publishes it (the repository has immutable releases, so files can't be added after publishing),
+# and the e2e workflow runs against it. See RELEASING.md.
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+  workflow_dispatch:
 
-# Releases need permissions to read and write the repository contents.
-# GitHub considers creating releases and uploading assets as writing contents.
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  goreleaser:
+  release-please:
+    name: Release Please
     runs-on: ubuntu-latest
+    # One release-please run at a time. Only this job, so a release's e2e run waiting for a
+    # reviewer doesn't hold up the release pull request.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    permissions:
+      contents: write # to tag and create the release
+      pull-requests: write # to open and update the release pull request
+    outputs:
+      release_created: ${{ steps.release-please.outputs.release_created || steps.release-please.outputs['.--release_created'] }}
+      tag_name: ${{ steps.release-please.outputs.tag_name || steps.release-please.outputs['.--tag_name'] }}
+    steps:
+      - name: Release Please
+        id: release-please
+        # https://github.com/googleapis/release-please-action/releases
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          target-branch: ${{ github.ref_name }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  goreleaser:
+    name: GoReleaser
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to upload the builds to the release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
           # Allow goreleaser to access older tag information.
           fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -31,6 +64,9 @@ jobs:
       - run: make sidecar
       # Releases are not GPG signed and are not published to the Terraform
       # Registry yet; the GitHub release carries the zips, SHA256SUMS and manifest.
+      # release-please already created the release as a draft with its notes.
+      # goreleaser uploads the files to that draft, keeps the notes, and publishes it
+      # (use_existing_draft in .goreleaser.yml).
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -38,3 +74,17 @@ jobs:
         env:
           # GitHub sets the GITHUB_TOKEN secret automatically.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # A tag created with the GITHUB_TOKEN doesn't trigger other workflows, so the e2e workflow's
+  # tag trigger never sees release-please's tags. It runs from here instead, on the release
+  # commit, and waits for a reviewer in the 'e2e' environment.
+  e2e:
+    name: E2E
+    needs:
+      - release-please
+      - goreleaser
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      id-token: write # to assume the AWS role through GitHub OIDC
+    uses: ./.github/workflows/e2e.yml

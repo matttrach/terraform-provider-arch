@@ -59,5 +59,10 @@ release:
       name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
   # If you want to manually examine the release before its live, uncomment this line:
   # draft: true
+  # The repository has immutable releases, so files can't be added to a published release.
+  # release-please creates the release as a draft (with its tag and notes); goreleaser uploads
+  # the files to that draft and then publishes it, keeping the notes.
+  use_existing_draft: true
+  mode: keep-existing
 changelog:
   disable: true
