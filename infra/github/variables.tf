@@ -1,3 +1,5 @@
+# Copyright matttrach 2026
+
 variable "owner" {
   type        = string
   description = "User or organization that owns the repository."

@@ -1,3 +1,5 @@
+# Copyright matttrach 2026
+
 variable "name" {
   type        = string
   description = "Name of the repository, without the owner."

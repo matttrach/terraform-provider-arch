@@ -1,3 +1,5 @@
+# Copyright matttrach 2026
+
 locals {
   bootstrap = jsondecode(file(var.bootstrap_output_path))
 

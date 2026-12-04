@@ -1,3 +1,5 @@
+# Copyright matttrach 2026
+
 output "html_url" {
   description = "URL of the repository."
   value       = module.repository.html_url

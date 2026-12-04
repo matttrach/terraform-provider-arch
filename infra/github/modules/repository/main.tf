@@ -1,3 +1,5 @@
+# Copyright matttrach 2026
+
 locals {
   # One entry per allowed ref of each environment, keyed "<environment>/<branch|tag>/<pattern>".
   deployment_policies = merge([
