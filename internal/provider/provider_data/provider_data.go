@@ -1,4 +1,4 @@
-// Copyright (c) matttrach
+// Copyright matttrach 2026
 
 // Package provider_data holds the payload the provider hands to resources and
 // data sources in Configure. It is its own package so the per-resource

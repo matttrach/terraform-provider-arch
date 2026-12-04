@@ -1,4 +1,4 @@
-// Copyright (c) matttrach
+// Copyright matttrach 2026
 
 // Command pdftext extracts plain text from a PDF using only the Go standard library.
 //

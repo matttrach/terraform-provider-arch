@@ -1,4 +1,4 @@
-// Copyright (c) matttrach
+// Copyright matttrach 2026
 
 package code_client_test
 

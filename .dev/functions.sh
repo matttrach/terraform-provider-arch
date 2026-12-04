@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (c) matttrach
+# Copyright matttrach 2026
 
 #
 # Helper: functions.sh

@@ -1,4 +1,4 @@
-// Copyright (c) matttrach
+// Copyright matttrach 2026
 
 // Package code_client writes generated code fragments into source files
 // behind a small interface so resources can be unit-tested with an in-memory

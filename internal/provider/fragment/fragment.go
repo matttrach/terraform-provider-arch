@@ -1,4 +1,4 @@
-// Copyright (c) matttrach
+// Copyright matttrach 2026
 
 // Package fragment holds the `id` and `fragments` attributes shared by every
 // resource that owns parts of files in the target repository. A fragment is a
