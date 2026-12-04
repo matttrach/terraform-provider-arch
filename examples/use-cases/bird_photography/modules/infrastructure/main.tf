@@ -11,11 +11,18 @@ locals {
       # gives each one its value.
       variables = { for key, name in var.uploads.environment : name => local.settings[key] }
     }
+    processor = {
+      bundle    = var.processor
+      variables = { for key, name in var.processor.environment : name => local.settings[key] }
+    }
   }
+  # The functions browsers call through a public function URL. S3 invokes the processor.
+  public_functions = { for key, function in local.functions : key => function if key != "processor" }
   settings = {
     bucket       = aws_s3_bucket.originals.bucket
     user_pool_id = aws_cognito_user_pool.uploaders.id
     client_id    = aws_cognito_user_pool_client.uploaders.id
+    table        = aws_dynamodb_table.photos.name
   }
 }
 
@@ -171,7 +178,7 @@ resource "aws_lambda_function" "function" {
 }
 
 resource "aws_lambda_function_url" "function" {
-  for_each           = local.functions
+  for_each           = local.public_functions
   function_name      = aws_lambda_function.function[each.key].function_name
   authorization_type = "NONE"
 
@@ -187,7 +194,7 @@ resource "aws_lambda_function_url" "function" {
 # A public function URL needs both permissions: invoking the URL, and invoking the function
 # through it.
 resource "aws_lambda_permission" "url" {
-  for_each               = local.functions
+  for_each               = local.public_functions
   statement_id           = "FunctionURLAllowPublicAccess"
   action                 = "lambda:InvokeFunctionUrl"
   function_name          = aws_lambda_function.function[each.key].function_name
@@ -196,10 +203,68 @@ resource "aws_lambda_permission" "url" {
 }
 
 resource "aws_lambda_permission" "invoke" {
-  for_each                 = local.functions
+  for_each                 = local.public_functions
   statement_id             = "FunctionURLAllowInvokeAction"
   action                   = "lambda:InvokeFunction"
   function_name            = aws_lambda_function.function[each.key].function_name
   principal                = "*"
   invoked_via_function_url = true
+}
+
+# The photo table holds a record of each photo, by photo_id.
+resource "aws_dynamodb_table" "photos" {
+  name         = "${var.name}-photos"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "photo_id"
+
+  attribute {
+    name = "photo_id"
+    type = "S"
+  }
+}
+
+# The processor writes the record of each original.
+data "aws_iam_policy_document" "processor" {
+  statement {
+    actions   = ["dynamodb:PutItem"]
+    resources = [aws_dynamodb_table.photos.arn]
+  }
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.originals.arn}/uploads/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "processor" {
+  name   = "process-originals"
+  role   = aws_iam_role.function["processor"].id
+  policy = data.aws_iam_policy_document.processor.json
+}
+
+# The originals bucket invokes the processor for each JPEG uploaded under uploads/.
+resource "aws_lambda_permission" "originals" {
+  statement_id   = "AllowOriginalsNotification"
+  action         = "lambda:InvokeFunction"
+  function_name  = aws_lambda_function.function["processor"].function_name
+  principal      = "s3.amazonaws.com"
+  source_arn     = aws_s3_bucket.originals.arn
+  source_account = data.aws_caller_identity.current.account_id
+}
+
+data "aws_caller_identity" "current" {}
+
+resource "aws_s3_bucket_notification" "originals" {
+  bucket = aws_s3_bucket.originals.id
+
+  dynamic "lambda_function" {
+    for_each = toset([".jpg", ".jpeg", ".JPG", ".JPEG"])
+    content {
+      lambda_function_arn = aws_lambda_function.function["processor"].arn
+      events              = ["s3:ObjectCreated:*"]
+      filter_prefix       = "uploads/"
+      filter_suffix       = lambda_function.value
+    }
+  }
+
+  depends_on = [aws_lambda_permission.originals]
 }
