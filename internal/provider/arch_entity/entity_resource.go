@@ -12,17 +12,20 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	schemavalidator "github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/names"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
 )
 
 var (
-	_ resource.Resource              = &entityResource{}
-	_ resource.ResourceWithConfigure = &entityResource{}
+	_ resource.Resource               = &entityResource{}
+	_ resource.ResourceWithConfigure  = &entityResource{}
+	_ resource.ResourceWithModifyPlan = &entityResource{}
 )
 
 func NewEntityResource() resource.Resource {
@@ -41,6 +44,7 @@ type entityResourceModel struct {
 	Name      types.String `tfsdk:"name"`
 	Domain    types.String `tfsdk:"domain"`
 	Fragments types.List   `tfsdk:"fragments"`
+	Drift     types.List   `tfsdk:"drift"`
 }
 
 func (r *entityResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -53,6 +57,7 @@ func (r *entityResource) Schema(ctx context.Context, req resource.SchemaRequest,
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
+				Validators:          []schemavalidator.String{names.ExportedIdentifier()},
 				MarkdownDescription: "The name of the entity.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
@@ -60,6 +65,7 @@ func (r *entityResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				},
 			},
 			"domain": schema.StringAttribute{
+				Validators:          []schemavalidator.String{names.PackageName()},
 				MarkdownDescription: "The domain this entity belongs to.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
@@ -67,6 +73,7 @@ func (r *entityResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				},
 			},
 			"fragments": fragment.ListAttribute(),
+			"drift":     fragment.DriftAttribute(),
 		},
 	}
 }
@@ -117,7 +124,7 @@ func (r *entityResource) Read(ctx context.Context, req resource.ReadRequest, res
 	}
 
 	refs := r.refs(r.entityIR(data))
-	fragments, found, diags := fragment.Locate(ctx, r.codeClient, r.targetPath, refs)
+	fragments, drift, found, diags := fragment.Refresh(ctx, r.codeClient, r.targetPath, refs, data.Fragments)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -128,6 +135,7 @@ func (r *entityResource) Read(ctx context.Context, req resource.ReadRequest, res
 	}
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
+	data.Drift = drift
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -245,6 +253,7 @@ func (r *entityResource) generate(ctx context.Context, data *entityResourceModel
 
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
+	data.Drift = fragment.NoDrift()
 }
 
 func (r *entityResource) entityIR(data entityResourceModel) ir.Entity {
@@ -266,4 +275,9 @@ func (r *entityResource) entityPath(entity ir.Entity) string {
 		ext = "ts"
 	}
 	return filepath.Join("domain", entity.Domain, fmt.Sprintf("%s.%s", entity.Name, ext))
+}
+
+// ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
+func (r *entityResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	fragment.ModifyPlan(ctx, req, resp)
 }

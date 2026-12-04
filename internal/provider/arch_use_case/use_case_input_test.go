@@ -443,6 +443,7 @@ func getConfigValue(t *testing.T, in useCaseInput, scenarios []scenario, overrid
 		"invariants":     getStringMapValue(in.invariants),
 		"dependencies":   getDependenciesValue(nil),
 		"fragments":      tftypes.NewValue(tftypes.List{ElementType: getFragmentType()}, nil),
+		"drift":          tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
 	}
 	for k, v := range overrides {
 		values[k] = v

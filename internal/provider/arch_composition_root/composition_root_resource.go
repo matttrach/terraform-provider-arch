@@ -13,18 +13,21 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	schemavalidator "github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/names"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
 	"github.com/matttrach/terraform-provider-arch/internal/validator"
 )
 
 var (
-	_ resource.Resource              = &compositionRootResource{}
-	_ resource.ResourceWithConfigure = &compositionRootResource{}
+	_ resource.Resource               = &compositionRootResource{}
+	_ resource.ResourceWithConfigure  = &compositionRootResource{}
+	_ resource.ResourceWithModifyPlan = &compositionRootResource{}
 )
 
 func NewCompositionRootResource() resource.Resource {
@@ -48,6 +51,7 @@ type compositionRootResourceModel struct {
 	Name      types.String `tfsdk:"name"`
 	UseCases  types.List   `tfsdk:"use_cases"`
 	Fragments types.List   `tfsdk:"fragments"`
+	Drift     types.List   `tfsdk:"drift"`
 }
 
 func (r *compositionRootResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -64,6 +68,7 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
+				Validators:          []schemavalidator.String{names.ExportedIdentifier()},
 				MarkdownDescription: "The name of the composition root, an exported identifier such as `RefundsAPI`.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
@@ -76,6 +81,7 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"name": schema.StringAttribute{
+							Validators:          []schemavalidator.String{names.ExportedIdentifier()},
 							MarkdownDescription: "The name of the use case, usually `arch_use_case.<x>.name`.",
 							Required:            true,
 						},
@@ -89,6 +95,7 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 				},
 			},
 			"fragments": fragment.ListAttribute(),
+			"drift":     fragment.DriftAttribute(),
 		},
 	}
 }
@@ -139,7 +146,7 @@ func (r *compositionRootResource) Read(ctx context.Context, req resource.ReadReq
 	}
 
 	refs := r.refs(data.Name.ValueString())
-	fragments, found, diags := fragment.Locate(ctx, r.codeClient, r.targetPath, refs)
+	fragments, drift, found, diags := fragment.Refresh(ctx, r.codeClient, r.targetPath, refs, data.Fragments)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -150,6 +157,7 @@ func (r *compositionRootResource) Read(ctx context.Context, req resource.ReadReq
 	}
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
+	data.Drift = drift
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -275,6 +283,7 @@ func (r *compositionRootResource) generate(ctx context.Context, data *compositio
 
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
+	data.Drift = fragment.NoDrift()
 }
 
 // compositionRootIR converts the model, keeping the configured use case order.
@@ -312,4 +321,9 @@ func (r *compositionRootResource) rootPath(name string) string {
 		return filepath.Join("app", name+".ts")
 	}
 	return filepath.Join("cmd", strings.ToLower(name), "main.go")
+}
+
+// ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
+func (r *compositionRootResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	fragment.ModifyPlan(ctx, req, resp)
 }

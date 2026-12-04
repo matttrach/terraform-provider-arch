@@ -12,10 +12,12 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	schemavalidator "github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/names"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
 	"github.com/matttrach/terraform-provider-arch/internal/validator"
@@ -24,6 +26,7 @@ import (
 var (
 	_ resource.Resource                   = &useCaseResource{}
 	_ resource.ResourceWithConfigure      = &useCaseResource{}
+	_ resource.ResourceWithModifyPlan     = &useCaseResource{}
 	_ resource.ResourceWithValidateConfig = &useCaseResource{}
 )
 
@@ -65,6 +68,7 @@ type useCaseResourceModel struct {
 	Invariants    types.Map                  `tfsdk:"invariants"`
 	Dependencies  map[string]dependencyModel `tfsdk:"dependencies"`
 	Fragments     types.List                 `tfsdk:"fragments"`
+	Drift         types.List                 `tfsdk:"drift"`
 }
 
 func (r *useCaseResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -82,6 +86,7 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
+				Validators:          []schemavalidator.String{names.ExportedIdentifier()},
 				MarkdownDescription: "The name of the use case.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
@@ -89,6 +94,7 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"domain": schema.StringAttribute{
+				Validators:          []schemavalidator.String{names.PackageName()},
 				MarkdownDescription: "The domain whose ports the use case depends on. In Go it is imported as `<module>/domain/<domain>`, where `<module>` is `module` if set, otherwise read from the target's `go.mod`.",
 				Required:            true,
 			},
@@ -119,10 +125,12 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"port": schema.StringAttribute{
-							Required: true,
+							Validators: []schemavalidator.String{names.ExportedIdentifier()},
+							Required:   true,
 						},
 						"method": schema.StringAttribute{
-							Required: true,
+							Validators: []schemavalidator.String{names.ExportedIdentifier()},
+							Required:   true,
 						},
 						"key": schema.StringAttribute{
 							Optional: true,
@@ -131,6 +139,7 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"fragments": fragment.ListAttribute(),
+			"drift":     fragment.DriftAttribute(),
 		},
 	}
 }
@@ -181,7 +190,7 @@ func (r *useCaseResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 
 	refs := r.refs(data.Name.ValueString(), ownedFromModel(ctx, &data))
-	fragments, found, diags := fragment.Locate(ctx, r.codeClient, r.targetPath, refs)
+	fragments, drift, found, diags := fragment.Refresh(ctx, r.codeClient, r.targetPath, refs, data.Fragments)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -192,6 +201,7 @@ func (r *useCaseResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
+	data.Drift = drift
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -359,6 +369,7 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
+	data.Drift = fragment.NoDrift()
 }
 
 // owned says which optional fragments a use case owns.
@@ -447,4 +458,9 @@ func scenariosFromModel(ctx context.Context, list types.List, diags *diag.Diagno
 		scenarios = append(scenarios, scenario)
 	}
 	return scenarios
+}
+
+// ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
+func (r *useCaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	fragment.ModifyPlan(ctx, req, resp)
 }

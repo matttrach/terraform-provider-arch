@@ -7,10 +7,32 @@
 package code_client
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
+
+// Digest is the hex SHA-256 of lines start..end (1-based, inclusive) of src. Carriage returns
+// are dropped first so a checkout with CRLF line endings hashes like one with LF. A range past
+// the end of src is clamped.
+func Digest(src []byte, start int, end int) string {
+	lines := strings.Split(strings.ReplaceAll(string(src), "\r", ""), "\n")
+	if start < 1 {
+		start = 1
+	}
+	if end > len(lines) {
+		end = len(lines)
+	}
+	var span string
+	if start <= end {
+		span = strings.Join(lines[start-1:end], "\n")
+	}
+	sum := sha256.Sum256([]byte(span))
+	return hex.EncodeToString(sum[:])
+}
 
 // ErrSymbolNotFound is returned by Locate when the file or the symbol does not exist.
 var ErrSymbolNotFound = errors.New("symbol not found")
@@ -86,6 +108,9 @@ type CodeClient interface {
 	// Locate returns the 1-based, inclusive line span of symbol in the file at path,
 	// or ErrSymbolNotFound when the file or symbol is missing.
 	Locate(path string, symbol string) (start int, end int, err error)
+	// Inspect is Locate plus the Digest of the symbol's lines, so callers can tell whether the
+	// fragment was edited since it was generated.
+	Inspect(path string, symbol string) (start int, end int, digest string, err error)
 	// Remove deletes symbol from the file at path, deleting the file once nothing is left.
 	// A missing file or symbol is not an error.
 	Remove(path string, symbol string) error

@@ -5,14 +5,17 @@ package arch_entity
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	cc "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 	wc "github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
@@ -291,6 +294,55 @@ func TestEntityResourceDelete(t *testing.T) {
 	})
 }
 
+func TestEntityResourceDrift(t *testing.T) {
+	ctx := context.Background()
+	state := map[string]string{"id": userGoID, "name": "User", "domain": "billing"}
+	fragments := getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "3", "end_line": "12"}})
+
+	fit := newFit("go", nil, seed{userGoPath, "User", 3, 12})
+	code, _ := memoryClients(t, fit)
+	code.Tamper(filepath.Join(defaultTarget, userGoPath), "User")
+
+	// Read reports the edited fragment and keeps the recorded digest.
+	req := getReadRequest(t, state, fragments)
+	read := getReadResponseContainer(req)
+	fit.Read(ctx, req, &read)
+	if read.Diagnostics.HasError() {
+		t.Fatal(read.Diagnostics)
+	}
+	var drift []string
+	read.State.GetAttribute(ctx, path.Root("drift"), &drift)
+	if len(drift) != 1 || drift[0] != userGoID {
+		t.Fatalf("expected %s to drift, got %v", userGoID, drift)
+	}
+	var got types.List
+	read.State.GetAttribute(ctx, path.Root("fragments"), &got)
+	var want types.List
+	req.State.GetAttribute(ctx, path.Root("fragments"), &want)
+	if !got.Equal(want) {
+		t.Errorf("expected the recorded fragments to be kept, got %v", got)
+	}
+
+	// ModifyPlan turns the drift into an update.
+	plan := tfsdk.Plan{Raw: read.State.Raw.Copy(), Schema: read.State.Schema}
+	mp := resource.ModifyPlanResponse{Plan: plan}
+	fit.ModifyPlan(ctx, resource.ModifyPlanRequest{State: read.State, Plan: plan}, &mp)
+	if mp.Diagnostics.WarningsCount() != 1 {
+		t.Errorf("expected one warning, got %v", mp.Diagnostics)
+	}
+	mp.Plan.GetAttribute(ctx, path.Root("fragments"), &got)
+	if !got.IsUnknown() {
+		t.Errorf("expected fragments to be planned unknown, got %v", got)
+	}
+
+	// Update regenerates the fragment and clears the drift.
+	update := getUpdateResponseContainer()
+	fit.Update(ctx, resource.UpdateRequest{State: read.State, Plan: mp.Plan}, &update)
+	if diff := cmp.Diff(getUpdateResponse(t, state, fragments), update); diff != "" {
+		t.Errorf("Update() mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // *** Test Helper Functions *** //
 
 // seed is a fragment already present in the memory code client, relative to defaultTarget.
@@ -356,6 +408,7 @@ func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Valu
 		}
 	}
 	values["fragments"] = fragments
+	values["drift"] = driftValue(fragments, plan)
 	return tftypes.NewValue(getAttributeTypes(), values)
 }
 
@@ -381,6 +434,7 @@ func getFragmentsValue(t *testing.T, fragments []map[string]string) tftypes.Valu
 			"symbol":     tftypes.NewValue(tftypes.String, f["symbol"]),
 			"start_line": tftypes.NewValue(tftypes.Number, start),
 			"end_line":   tftypes.NewValue(tftypes.Number, end),
+			"sha256":     tftypes.NewValue(tftypes.String, fragmentDigest(f)),
 		}))
 	}
 	return tftypes.NewValue(listType, elems)
@@ -463,6 +517,7 @@ func getFragmentType() tftypes.Object {
 		"symbol":     tftypes.String,
 		"start_line": tftypes.Number,
 		"end_line":   tftypes.Number,
+		"sha256":     tftypes.String,
 	}}
 }
 
@@ -472,6 +527,7 @@ func getAttributeTypes() tftypes.Object {
 		"name":      tftypes.String,
 		"domain":    tftypes.String,
 		"fragments": tftypes.List{ElementType: getFragmentType()},
+		"drift":     tftypes.List{ElementType: tftypes.String},
 	}}
 }
 
