@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 
@@ -236,6 +237,9 @@ func TestCommit_ReplacesFileWithDirectoryAndBack(t *testing.T) {
 
 // A permission change alone is committed.
 func TestCommit_AppliesModeChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no executable bit; chmod only toggles read-only")
+	}
 	origDir, sw := stage(t, map[string]string{"run.sh": "#!/bin/sh\n"})
 	if err := os.Chmod(filepath.Join(sw.StagingPath, "run.sh"), 0755); err != nil {
 		t.Fatal(err)

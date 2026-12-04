@@ -5,6 +5,7 @@ package coordinator_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -104,6 +105,9 @@ func TestStagingWorkspace_CommitAppliesChanges(t *testing.T) {
 	write(origDir, "dir/keep2.txt", "stay", 0644)
 	write(origDir, "dir/nested/old.txt", "bye", 0644)
 	if err := os.Symlink("keep.txt", filepath.Join(origDir, "link")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("creating symlinks on Windows needs Developer Mode or admin rights: %v", err)
+		}
 		t.Fatal(err)
 	}
 
