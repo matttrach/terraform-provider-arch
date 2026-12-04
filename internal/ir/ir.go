@@ -286,18 +286,26 @@ const (
 	// EntryLambdaHTTP runs one use case as an AWS Lambda handler behind a Function URL (or an API
 	// Gateway HTTP API): a JSON request body in, a JSON response with an HTTP status out.
 	EntryLambdaHTTP = "lambda_http"
+	// EntryLambdaS3Event runs one use case as an AWS Lambda handler for Amazon S3 event
+	// notifications: once for each record, with the record's bucket and object as the input.
+	EntryLambdaS3Event = "lambda_s3_event"
 )
 
 // EntryKinds lists the entry kinds.
-var EntryKinds = []string{EntryCLI, EntryLambdaHTTP}
+var EntryKinds = []string{EntryCLI, EntryLambdaHTTP, EntryLambdaS3Event}
+
+// EntryIsLambda reports whether an entry of the given kind runs on AWS Lambda, so it is bundled.
+func EntryIsLambda(kind string) bool {
+	return kind == EntryLambdaHTTP || kind == EntryLambdaS3Event
+}
 
 // EntrySymbol names the function an entry of the given kind generates: main for cli, handler for
-// lambda_http. It is "" for an unknown kind.
+// the Lambda entries. It is "" for an unknown kind.
 func EntrySymbol(kind string) string {
 	switch kind {
 	case EntryCLI:
 		return "main"
-	case EntryLambdaHTTP:
+	case EntryLambdaHTTP, EntryLambdaS3Event:
 		return "handler"
 	}
 	return ""
