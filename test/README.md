@@ -1,11 +1,12 @@
 # Testing Guide
 
-terraform-provider-arch has two test tiers. Neither uses `terraform-plugin-testing`, and no test builds HCL with string interpolation.
+terraform-provider-arch has three test tiers. None uses `terraform-plugin-testing`, and no test builds HCL with string interpolation.
 
 | Tier | Location | What runs | Command |
 |---|---|---|---|
 | **Unit** | `internal/provider/<resource>/<resource>_test.go` | The framework methods, called in-process with memory clients injected | `make test`, or `make dt t=TestName` |
 | **Acceptance** | `test/<resource>/<case>/<case>_test.go` (this module) | A real `terraform` binary applies `examples/use-cases/<name>` to a copy of a fixture | `make testacc`, or `make et t=TestName` |
+| **E2E** | `test/e2e/` (`//go:build e2e`) | A real `terraform` binary generates `examples/use-cases/bird_photography` and deploys it to the AWS test account | `make teste2e`, or the E2E workflow |
 
 ## Requirements
 
@@ -107,6 +108,17 @@ The cross repo test copies `go_target` twice: once as the billing repository, wh
 1. Add or reuse a use-case in `examples/use-cases/<name>` (`main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`, `backend.tf`, `README.md`). It must take `target_path` and `language` variables.
 2. Copy an existing `<case>_test.go` into `test/<resource>/<case>/`, and change the use-case, language, fixture and the generated files it expects.
 3. Run it with `make et t=TestName`.
+
+## E2E tier
+
+`TestBirdPhotography` (`test/e2e/health_test.go`) applies `examples/use-cases/bird_photography` from an empty target directory. The arch provider generates the application, `terraform_data` bundles it with esbuild, and the AWS provider deploys it to Lambda behind a public function URL. The test checks that `GET <function_url>/health` responds 200 and that a second plan is empty, then destroys everything. Later milestones add their checks as subtests.
+
+It needs credentials for the AWS test account and the variables the E2E workflow sets: `AWS_REGION`, `E2E_PERMISSIONS_BOUNDARY_ARN`, and optionally `E2E_IAM_PATH` and `E2E_RUN_ID`. Without them it fails at once, before creating anything. [docs/e2e-bootstrap.md](../docs/e2e-bootstrap.md) sets up the account and GitHub.
+
+- `make teste2e` runs it locally, with a `local-<random>` run id.
+- [.github/workflows/e2e.yml](../.github/workflows/e2e.yml) runs it nightly from `main`, on `v*` tags and on demand, never on pull requests. It assumes the e2e role through GitHub OIDC, retries the destroy if the test left state behind, and sweeps resources tagged `arch-e2e=true` that are older than six hours.
+- Every AWS resource is named `arch-e2e-<run id>-*` and tagged with the run id, through the AWS providers' `default_tags`.
+- When the destroy fails, the test keeps `test/data/<run id>` (the state and `terraform.tfvars.json`) for the workflow's destroy step.
 
 ### Relay tier (reserved)
 

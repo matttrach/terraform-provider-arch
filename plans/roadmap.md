@@ -140,6 +140,12 @@ flowchart LR
   - Infra: Lambda + Function URL + IAM.
   - `terraform_data` does the build/zip.
 - **Done when:** e2e `GET /health` returns 200, and the workflow destroys everything afterwards.
+- **As built:**
+  - `docs/e2e-bootstrap.md` and `docs/e2e-bootstrap/` (Terraform, or the equivalent AWS CLI commands): GitHub OIDC provider, the `/arch-e2e-ci/arch-e2e-github` role, which only the `e2e` and `e2e-nightly` environments can assume, the permissions boundary it shares with every role a run creates, a budget alarm and account-wide S3 Block Public Access. State for the runs stays local on the runner.
+  - `.github/workflows/e2e.yml`: nightly, `v*` tags and manual, one run at a time; builds before getting credentials, runs `make teste2e`, retries the destroy from leftover state, then `e2e-sweep.sh` deletes `arch-e2e=true` resources older than six hours.
+  - `test/e2e` (`//go:build e2e`): `TestBirdPhotography` writes `terraform.tfvars.json` (name, region, tags, IAM path, boundary), applies, checks `/health` and an empty plan, and keeps its state when the destroy fails.
+  - `bird_photography`: the application module (arch only, plus `terraform_data` and `archive_file`) generates a `Health` use case with no inputs and an `Api` composition root with a `lambda_http` entry, bundles it when a fragment's SHA-256 changes, removes `dist/` on destroy and zips the bundle. The infrastructure module deploys it: IAM role with the boundary, log group, `nodejs24.x` arm64 Lambda, function URL with both public permissions.
+  - Verified locally without AWS: the application module applies, its zip's handler answers `200 {"status":"ok"}`, the second plan is empty and destroy leaves the target empty. The AWS half runs on the first E2E dispatch after merge.
 
 ### M17: Adapter-kind framework → `v0.12.0`
 - A kind registry, with each kind's config schema validated at plan time.
@@ -237,7 +243,7 @@ flowchart LR
 | M13 Executable BDD | v0.9.0 | Merged |
 | M14 Composition root wiring | v0.10.0 | In review |
 | M15 Lambda HTTP entry point | v0.11.0 | In review |
-| M16 E2E harness | none | Not started |
+| M16 E2E harness | none | In review |
 | M17 Adapter-kind framework | v0.12.0 | Not started |
 | M18 S3 presign kind | v0.13.0 | Not started |
 | M19 Cognito auth kind | v0.14.0 | Not started |
