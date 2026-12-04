@@ -45,6 +45,7 @@ func renderEntry(root ir.CompositionRoot) (string, []string) {
 
 // camelKeysTS is a nested function turning the snake_case keys of JSON input into property names.
 const camelKeysTS = `    // camelKeys turns the snake_case keys of the JSON input into the input's property names.
+    // Keys that are not lower snake_case, such as "Content-Type", are kept as they are.
     function camelKeys(value: unknown): unknown {
         if (Array.isArray(value)) {
             return value.map(camelKeys);
@@ -53,14 +54,18 @@ const camelKeysTS = `    // camelKeys turns the snake_case keys of the JSON inpu
             return value;
         }
         return Object.fromEntries(
-            Object.entries(value).map(([k, v]) => [k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase()), camelKeys(v)]),
+            Object.entries(value).map(([k, v]) => [
+                /^[a-z][a-z0-9_]*$/.test(k) ? k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase()) : k,
+                camelKeys(v),
+            ]),
         );
     }
 
 `
 
 // snakeKeysTS is a nested function turning property names into snake_case JSON keys.
-const snakeKeysTS = `    // snakeKeys turns the output's property names into snake_case JSON keys.
+const snakeKeysTS = `    // snakeKeys turns the output's property names into snake_case JSON keys. Keys that are
+    // not lower camelCase, such as "X-Amz-Signature", are kept as they are.
     function snakeKeys(value: unknown): unknown {
         if (Array.isArray(value)) {
             return value.map(snakeKeys);
@@ -69,7 +74,10 @@ const snakeKeysTS = `    // snakeKeys turns the output's property names into sna
             return value;
         }
         return Object.fromEntries(
-            Object.entries(value).map(([k, v]) => [k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase()), snakeKeys(v)]),
+            Object.entries(value).map(([k, v]) => [
+                /^[a-z][a-zA-Z0-9]*$/.test(k) ? k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase()) : k,
+                snakeKeys(v),
+            ]),
         );
     }
 
