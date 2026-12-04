@@ -200,6 +200,13 @@ flowchart LR
 ### M21: Image metadata → `v0.16.0`
 - `image_metadata` kind (exifr): IPTC/XMP/EXIF extraction with fallbacks, species slug, `photoId = sha1(key)[0:12]`.
 - **E2E:** the record has `species = "Horned Lark"`.
+- **As built:**
+  - The kind is `aws_s3_image_metadata`, and it reads the metadata itself instead of with exifr: like the other kinds, it uses only `node:crypto`. That moves the npm runtime dependency mechanism to M22 (sharp).
+  - `Describe(bucket, key) -> map(string)`: a signed S3 GetObject (honours `AWS_ENDPOINT_URL_S3`), then the IPTC (Photoshop APP13), XMP and EXIF segments and the SOF size of the JPEG. The record has `photo_id` (`sha1(key)[0:12]`), `source_key`, `title`, `description`, `species` (the first keyword), `species_slug`, `keywords` (JSON), `taken_at` and, when present, `camera`, `lens`, `width` and `height`. Each value falls back IPTC → XMP → EXIF → the file name. Malformed metadata keeps what was read before it. Setting `fallback_slug` (default `bird`); no environment variables, since the bucket is a parameter.
+  - The helpers are private static methods of the adapter class, because turning the kind off only regenerates the class.
+  - Example `adapter_s3_image_metadata` and acceptance test `TestAdapterS3ImageMetadata`.
+  - bird_photography: the `ImageMetadata` port and `PhotoMetadata` adapter. `ProcessPhoto` describes the photo and puts the whole description (step expressions can't select map keys), and returns it as `photo`.
+  - E2E: the uploaded JPEG carries an IPTC title and keywords; the record under `sha1(key)[0:12]` has the title, `species = "Horned Lark"`, `species_slug = "horned-lark"`, the keywords and the size.
 
 ### M22: Image transforms → `v0.17.0`
 - `image_transform` kind (sharp): 3 WebP variants (thumb, medium, full), rotate, keep ICC, strip GPS.
@@ -273,8 +280,8 @@ flowchart LR
 | M17 Adapter-kind framework | v0.12.0 | Merged |
 | M18 S3 presign kind | v0.13.0 | Merged |
 | M19 Cognito auth kind | v0.14.0 | Merged |
-| M20 S3 events and DynamoDB | v0.15.0 | In review |
-| M21 Image metadata | v0.16.0 | Not started |
+| M20 S3 events and DynamoDB | v0.15.0 | Merged |
+| M21 Image metadata | v0.16.0 | In review |
 | M22 Image transforms | v0.17.0 | Not started |
 | M23 Static-site build trigger | v0.18.0 | Not started |
 | M24 Whole-file templates | v0.19.0 | Not started |
