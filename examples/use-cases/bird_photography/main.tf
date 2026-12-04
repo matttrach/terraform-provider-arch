@@ -35,4 +35,5 @@ module "infrastructure" {
   permissions_boundary = var.permissions_boundary
   api                  = module.application.api
   uploads              = module.application.uploads
+  uploader             = var.uploader
 }

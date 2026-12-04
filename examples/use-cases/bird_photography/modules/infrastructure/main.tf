@@ -7,14 +7,59 @@ locals {
     }
     uploads = {
       bundle = var.uploads
-      # The upload signer's adapter names the variables it reads by key; the infrastructure
+      # The upload signer's adapters name the variables they read by key; the infrastructure
       # gives each one its value.
       variables = { for key, name in var.uploads.environment : name => local.settings[key] }
     }
   }
   settings = {
-    bucket = aws_s3_bucket.originals.bucket
+    bucket       = aws_s3_bucket.originals.bucket
+    user_pool_id = aws_cognito_user_pool.uploaders.id
+    client_id    = aws_cognito_user_pool_client.uploaders.id
   }
+}
+
+# The uploaders' user pool holds the photographers who may upload. Nobody signs themselves up:
+# an administrator creates each uploader.
+resource "aws_cognito_user_pool" "uploaders" {
+  name                = "${var.name}-uploaders"
+  deletion_protection = "INACTIVE"
+  user_pool_tier      = "LITE"
+
+  admin_create_user_config {
+    allow_admin_create_user_only = true
+  }
+
+  password_policy {
+    minimum_length                   = 12
+    require_lowercase                = true
+    require_uppercase                = true
+    require_numbers                  = true
+    require_symbols                  = true
+    temporary_password_validity_days = 7
+  }
+}
+
+# The upload page signs in from the browser, so the client has no secret. The e2e test signs in
+# with the password flow; the page uses SRP.
+resource "aws_cognito_user_pool_client" "uploaders" {
+  name         = "${var.name}-uploaders"
+  user_pool_id = aws_cognito_user_pool.uploaders.id
+  explicit_auth_flows = [
+    "ALLOW_USER_PASSWORD_AUTH",
+    "ALLOW_USER_SRP_AUTH",
+    "ALLOW_REFRESH_TOKEN_AUTH",
+  ]
+  prevent_user_existence_errors = "ENABLED"
+}
+
+# The uploader, if one is given, with a permanent password and no invitation message.
+resource "aws_cognito_user" "uploader" {
+  count          = var.uploader == null ? 0 : 1
+  user_pool_id   = aws_cognito_user_pool.uploaders.id
+  username       = var.uploader.username
+  password       = var.uploader.password
+  message_action = "SUPPRESS"
 }
 
 data "aws_iam_policy_document" "lambda_trust" {
@@ -130,11 +175,11 @@ resource "aws_lambda_function_url" "function" {
   function_name      = aws_lambda_function.function[each.key].function_name
   authorization_type = "NONE"
 
-  # The website's pages call the functions from another origin.
+  # The website's pages call the functions from another origin, with the uploader's ID token.
   cors {
     allow_origins = ["*"]
     allow_methods = ["GET", "POST"]
-    allow_headers = ["content-type"]
+    allow_headers = ["authorization", "content-type"]
     max_age       = 3600
   }
 }

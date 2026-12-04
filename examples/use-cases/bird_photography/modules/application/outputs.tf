@@ -8,11 +8,14 @@ output "api" {
 }
 
 output "uploads" {
-  description = "The upload signer's Lambda bundle, and the environment variables its adapter reads, by key (bucket)."
+  description = "The upload signer's Lambda bundle, and the environment variables its adapters read, by key (bucket, user_pool_id, client_id)."
   value = {
-    zip_path    = data.archive_file.bundle["uploads"].output_path
-    zip_sha256  = data.archive_file.bundle["uploads"].output_base64sha256
-    handler     = arch_composition_root.uploads.bundle.handler
-    environment = arch_adapter.originals_upload.environment
+    zip_path   = data.archive_file.bundle["uploads"].output_path
+    zip_sha256 = data.archive_file.bundle["uploads"].output_base64sha256
+    handler    = arch_composition_root.uploads.bundle.handler
+    environment = merge(
+      arch_adapter.originals_upload.environment,
+      arch_adapter.uploader_auth.environment,
+    )
   }
 }

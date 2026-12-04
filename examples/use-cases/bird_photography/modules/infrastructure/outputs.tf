@@ -15,3 +15,15 @@ output "originals_bucket" {
   description = "The name of the bucket originals are uploaded to."
   value       = aws_s3_bucket.originals.bucket
 }
+
+output "user_pool_id" {
+  description = "The ID of the uploaders' Cognito user pool."
+  value       = aws_cognito_user_pool.uploaders.id
+}
+
+output "user_pool_client_id" {
+  description = "The ID of the user pool's client that uploaders sign in with."
+  value       = aws_cognito_user_pool_client.uploaders.id
+  # Signing in works only once the uploader exists.
+  depends_on = [aws_cognito_user.uploader]
+}

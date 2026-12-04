@@ -83,11 +83,38 @@ resource "arch_adapter" "originals_upload" {
   }
 }
 
+# TokenVerifier verifies the photographer's sign-in. The aws_cognito_auth kind implements Verify,
+# so the port declares it with the kind's signature.
+resource "arch_port" "token_verifier" {
+  name   = "TokenVerifier"
+  domain = "uploads"
+  methods = [
+    {
+      name             = "Verify"
+      params           = [{ name = "token", type = "string" }]
+      returns          = "map(string)"
+      returns_optional = true
+    },
+  ]
+  depends_on = [arch_project.this]
+}
+
+# UploaderAuth verifies the ID tokens of the uploaders' Cognito user pool, which the
+# infrastructure names in the variables of its environment output.
+resource "arch_adapter" "uploader_auth" {
+  name   = "UploaderAuth"
+  domain = arch_port.token_verifier.domain
+  port   = arch_port.token_verifier.name
+  type   = "cognito"
+  kind   = "aws_cognito_auth"
+  config = { token_use = "id" }
+}
+
 data "arch_behavior_spec" "request_upload" {
   domain   = arch_port.upload_signer.domain
   use_case = "RequestUpload"
   security_policy = {
-    authentication = "none"
+    authentication = "jwt_bearer"
     tenant_scoped  = false
     audit_log      = false
   }
@@ -177,7 +204,8 @@ resource "arch_use_case" "request_upload" {
 }
 
 # Uploads serves RequestUpload from its own Lambda function, since a lambda_http entry serves one
-# use case. Both of its dependencies are bound to OriginalsUpload.
+# use case. Both of its dependencies are bound to OriginalsUpload. Only a signed-in uploader may
+# ask: UploaderAuth verifies the request's bearer token, and the entry responds 401 without one.
 resource "arch_composition_root" "uploads" {
   name = "Uploads"
   use_cases = [
@@ -189,7 +217,11 @@ resource "arch_composition_root" "uploads" {
       }
     },
   ]
-  entry = { kind = "lambda_http", use_case = arch_use_case.request_upload.name }
+  entry = {
+    kind     = "lambda_http"
+    use_case = arch_use_case.request_upload.name
+    auth     = arch_adapter.uploader_auth.name
+  }
 }
 
 locals {
@@ -204,6 +236,8 @@ locals {
       fragments = concat(
         arch_port.upload_signer.fragments,
         arch_adapter.originals_upload.fragments,
+        arch_port.token_verifier.fragments,
+        arch_adapter.uploader_auth.fragments,
         arch_use_case.request_upload.fragments,
         arch_composition_root.uploads.fragments,
       )

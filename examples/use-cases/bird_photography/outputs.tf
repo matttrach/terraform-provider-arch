@@ -4,11 +4,21 @@ output "function_url" {
 }
 
 output "uploads_url" {
-  description = "The public URL of the upload signer's Lambda function. POST {\"file_name\", \"content_type\"} answers the url and fields of a presigned POST form."
+  description = "The public URL of the upload signer's Lambda function. POST {\"file_name\", \"content_type\"} with an uploader's ID token as a bearer token answers the url and fields of a presigned POST form."
   value       = module.infrastructure.uploads_url
 }
 
 output "originals_bucket" {
   description = "The name of the bucket originals are uploaded to."
   value       = module.infrastructure.originals_bucket
+}
+
+output "user_pool_id" {
+  description = "The ID of the uploaders' Cognito user pool."
+  value       = module.infrastructure.user_pool_id
+}
+
+output "user_pool_client_id" {
+  description = "The ID of the client uploaders sign in with. POSTs to uploads_url need its ID token as a bearer token."
+  value       = module.infrastructure.user_pool_client_id
 }

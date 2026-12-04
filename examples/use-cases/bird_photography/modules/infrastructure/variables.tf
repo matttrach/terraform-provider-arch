@@ -30,5 +30,15 @@ variable "uploads" {
     handler     = string
     environment = map(string)
   })
-  description = "The upload signer's Lambda bundle, and the environment variables its adapter reads, by key, from the application module."
+  description = "The upload signer's Lambda bundle, and the environment variables its adapters read, by key, from the application module."
+}
+
+variable "uploader" {
+  type = object({
+    username = string
+    password = string
+  })
+  description = "An uploader to create in the user pool, with a permanent password. Null for none."
+  default     = null
+  sensitive   = true
 }
