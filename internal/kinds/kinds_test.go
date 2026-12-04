@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
 func TestNames(t *testing.T) {
@@ -177,5 +179,52 @@ func TestValidateAWSS3Presign(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"image/jpeg", "image/png"}, ContentTypes("image/jpeg, image/png")); diff != "" {
 		t.Errorf("ContentTypes() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestValidateAWSCognitoAuth(t *testing.T) {
+	kind, ok := Get(AWSCognitoAuth)
+	if !ok {
+		t.Fatalf("Get(%q) not found", AWSCognitoAuth)
+	}
+	tests := []struct {
+		name   string
+		config map[string]string
+		want   []string // substrings of the error; nil for none
+	}{
+		{name: "empty config uses defaults", config: nil},
+		{name: "access tokens", config: map[string]string{"token_use": "access"}},
+		{name: "unknown token use", config: map[string]string{"token_use": "refresh"}, want: []string{"token_use", `"id"`, `"access"`}},
+		{name: "unknown setting", config: map[string]string{"audience": "x"}, want: []string{"audience"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := kind.Validate(tc.config)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() = nil, want an error containing %v", tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Validate() = %q, want it to contain %q", err, w)
+				}
+			}
+		})
+	}
+	if diff := cmp.Diff(map[string]string{"token_use": "id"}, kind.Resolve(nil)); diff != "" {
+		t.Errorf("Resolve(nil) mismatch (-want +got):\n%s", diff)
+	}
+	want := map[string]string{"user_pool_id": "UPLOADER_AUTH_USER_POOL_ID", "client_id": "UPLOADER_AUTH_CLIENT_ID"}
+	if diff := cmp.Diff(want, kind.Environment("UploaderAuth")); diff != "" {
+		t.Errorf("Environment() mismatch (-want +got):\n%s", diff)
+	}
+	if len(kind.Methods) != 1 || kind.Methods[0].Name != "Verify" || !kind.Methods[0].ReturnsOptional ||
+		kind.Methods[0].Returns == nil || kind.Methods[0].Returns.Kind != ir.KindMap {
+		t.Errorf("unexpected methods %+v", kind.Methods)
 	}
 }

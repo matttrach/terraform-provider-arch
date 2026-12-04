@@ -13,11 +13,12 @@ import (
 // kindRenderer renders the TypeScript of one adapter kind: the adapter class and the describe
 // block of its spec. Both get the adapter, its config with the kind's defaults applied, and the
 // environment variable read for each of the kind's env keys. imports are the value imports the
-// class needs besides its base class.
+// class needs besides its base class, and specImports those the spec needs besides the adapter.
 type kindRenderer struct {
-	class   func(adapter ir.Adapter, base string, config, env map[string]string) string
-	spec    func(adapter ir.Adapter, config, env map[string]string) string
-	imports []valueImport
+	class       func(adapter ir.Adapter, base string, config, env map[string]string) string
+	spec        func(adapter ir.Adapter, config, env map[string]string) string
+	imports     []valueImport
+	specImports []valueImport
 }
 
 // kindRenderers has a renderer for every kind in internal/kinds.
@@ -25,6 +26,9 @@ var kindRenderers = map[string]kindRenderer{
 	kinds.HTTPJSON: {class: httpJSONClass, spec: httpJSONSpec},
 	kinds.AWSS3Presign: {class: s3PresignClass, spec: s3PresignSpec,
 		imports: []valueImport{{Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
+	kinds.AWSCognitoAuth: {class: cognitoAuthClass, spec: cognitoAuthSpec,
+		imports:     []valueImport{{Name: "createPublicKey", ModuleSpecifier: "node:crypto"}, {Name: "verify", ModuleSpecifier: "node:crypto"}},
+		specImports: []valueImport{{Name: "generateKeyPairSync", ModuleSpecifier: "node:crypto"}, {Name: "sign", ModuleSpecifier: "node:crypto"}}},
 }
 
 // resolveKind looks up the adapter's kind and renderer, checks its config, and returns the config
@@ -66,7 +70,7 @@ func GenerateAdapterTest(filepath string, adapter ir.Adapter) error {
 	if err != nil {
 		return err
 	}
-	imports := []valueImport{{Name: adapter.Name, ModuleSpecifier: "./" + adapter.Name + ".ts"}}
+	imports := append([]valueImport{{Name: adapter.Name, ModuleSpecifier: "./" + adapter.Name + ".ts"}}, renderer.specImports...)
 	return appendWithImports(filepath, renderer.spec(adapter, config, env), imports, nil)
 }
 
