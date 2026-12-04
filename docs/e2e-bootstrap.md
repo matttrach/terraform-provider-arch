@@ -318,7 +318,7 @@ covers that window.
 
 | Environment | Reviewers | Deployment refs | Used by |
 | --- | --- | --- | --- |
-| `e2e` | Required (you) | branch `main`, tags `v*` | Manual runs and release tags |
+| `e2e` | Required (you) | branch `main`, tags `v*` | Manual runs, releases (the release workflow calls it on `main`) and pushed `v*` tags |
 | `e2e-nightly` | None | branch `main` | The nightly schedule |
 
 The nightly environment has no reviewers because nobody approves a 07:17 UTC run. It is still

@@ -1,11 +1,13 @@
-## 0.14.0 (Unreleased)
+# Changelog
+
+## 0.14.0
 
 FEATURES:
 
 * `arch_adapter`: new kind `aws_cognito_auth` verifies the JSON Web Tokens of an Amazon Cognito user pool. It implements `Verify(token)`, which returns the token's claims as strings (other values as JSON), or nothing when the token isn't valid. A valid token is signed with RS256 by one of the user pool's public keys, which it fetches from the pool's JWKS URL and caches, refetching at most once a minute for an unknown key ID. Its issuer is the user pool, its `token_use` is the configured one, its audience (`aud` for ID tokens, `client_id` for access tokens) is the client, and it hasn't expired. It verifies with `node:crypto`, with no AWS SDK or JWT library. The user pool and client come from `<NAME>_USER_POOL_ID` and `<NAME>_CLIENT_ID` (`environment` is `{ user_pool_id = "<NAME>_USER_POOL_ID", client_id = "<NAME>_CLIENT_ID" }`). The config key `token_use` is `id` (the default) or `access`. Missing variables, or keys that can't be fetched, reject. The generated spec runs offline against keys it generates.
 * `arch_composition_root`: new optional `entry.auth` attribute names an adapter that guards a `lambda_http` entry. Before reading the input, the handler takes the bearer token from the `Authorization` header and calls the adapter's `verify(token)`. A missing token, or one it doesn't verify, responds 401 with the kind `unauthorized`. The adapter must implement a `Verify(token) -> optional map(string)` method, as the `aws_cognito_auth` kind does. Other entry kinds reject `auth`.
 
-## 0.13.0 (Unreleased)
+## 0.13.0
 
 FEATURES:
 
@@ -15,7 +17,7 @@ BUG FIXES:
 
 * `arch_composition_root`: the JSON keys of `cli` and `lambda_http` entries are only converted when they look like identifiers: lower snake_case keys of the input become camelCase, and lower camelCase keys of the output become snake_case. Other keys, such as the `Content-Type` and `X-Amz-Signature` fields of a presigned POST form in a `map(string)` output, are kept as they are. Before, every key was converted, which mangled them.
 
-## 0.12.0 (Unreleased)
+## 0.12.0
 
 FEATURES:
 
@@ -29,7 +31,7 @@ NOTES:
 * Adapter kinds are TypeScript only: a Go provider rejects `kind`. More kinds (AWS SDK clients, image processing) are planned.
 * Kind adapters use Node's types, so the project's dependencies must be installed (`arch_project`'s `install = true`).
 
-## 0.11.0 (Unreleased)
+## 0.11.0
 
 FEATURES:
 
@@ -41,7 +43,7 @@ NOTES:
 
 * The bundle is an ES module targeting Node.js 24, for the `nodejs24.x` runtime. The `dist/` directory isn't managed by Terraform.
 
-## 0.10.0 (Unreleased)
+## 0.10.0
 
 FEATURES:
 
@@ -58,7 +60,7 @@ NOTES:
 * The cli entry uses Node's types, so the project's dependencies must be installed (`arch_project`'s `install = true`).
 * Input and output keys, including map keys, are converted between snake_case and camelCase. Time inputs arrive in the use case as the strings given in the JSON.
 
-## 0.9.0 (Unreleased)
+## 0.9.0
 
 FEATURES:
 
@@ -71,7 +73,7 @@ NOTES:
 * A TypeScript use case whose ports come from another package (`module`) keeps the scenario tests that only record each scenario, as Node can't import the `.ts` fakes of a dependency.
 * Re-checking `spec_lock_id` against the scenarios when they change is planned for a later release.
 
-## 0.8.0 (Unreleased)
+## 0.8.0
 
 FEATURES:
 
@@ -83,7 +85,7 @@ BUG FIXES:
 
 * `arch_project`: TypeScript projects declared the `describe`/`it` globals in `test/globals.d.ts`, which TypeScript skips beside `test/globals.ts`, so generated use case specs failed the type check. The declarations are now in `test/describe.d.ts`.
 
-## 0.7.0 (Unreleased)
+## 0.7.0
 
 NOTES:
 
