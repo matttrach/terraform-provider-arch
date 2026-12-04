@@ -225,37 +225,6 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     return { removed: true, empty: isEmpty(sourceFile) };
   },
 
-  GenerateEntity: (params: { filePath: string; entity: any }) => {
-    const sourceFile = ensureFile(params.filePath);
-    const { Name: name, Domain: domain } = params.entity;
-
-    let classDecl = sourceFile.getClass(name);
-    if (!classDecl) {
-      classDecl = sourceFile.addClass({
-        name,
-        isExported: true,
-      });
-    }
-
-    if (!classDecl.getProperty("id")) {
-      classDecl.addProperty({
-        name: "id",
-        type: "string",
-      });
-    }
-
-    // Strict mode requires id to be assigned, so the constructor takes it.
-    if (classDecl.getConstructors().length === 0) {
-      classDecl.addConstructor({
-        parameters: [{ name: "id", type: "string" }],
-        statements: "this.id = id;",
-      });
-    }
-
-    sourceFile.saveSync();
-    return { success: true };
-  },
-
   GeneratePort: (params: { filePath: string; port: any }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name: name } = params.port;

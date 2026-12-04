@@ -23,11 +23,12 @@ import (
 )
 
 var (
-	_ resource.Resource                 = &entityResource{}
-	_ resource.ResourceWithConfigure    = &entityResource{}
-	_ resource.ResourceWithModifyPlan   = &entityResource{}
-	_ resource.ResourceWithImportState  = &entityResource{}
-	_ resource.ResourceWithUpgradeState = &entityResource{}
+	_ resource.Resource                   = &entityResource{}
+	_ resource.ResourceWithConfigure      = &entityResource{}
+	_ resource.ResourceWithModifyPlan     = &entityResource{}
+	_ resource.ResourceWithImportState    = &entityResource{}
+	_ resource.ResourceWithUpgradeState   = &entityResource{}
+	_ resource.ResourceWithValidateConfig = &entityResource{}
 )
 
 func NewEntityResource() resource.Resource {
@@ -45,6 +46,7 @@ type entityResourceModel struct {
 	ID        types.String `tfsdk:"id"`
 	Name      types.String `tfsdk:"name"`
 	Domain    types.String `tfsdk:"domain"`
+	Fields    types.List   `tfsdk:"fields"`
 	Fragments types.List   `tfsdk:"fragments"`
 	Drift     types.List   `tfsdk:"drift"`
 }
@@ -75,6 +77,7 @@ func (r *entityResource) Schema(ctx context.Context, req resource.SchemaRequest,
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
+			"fields":    fieldsAttribute(),
 			"fragments": fragment.ListAttribute(),
 			"drift":     fragment.DriftAttribute(),
 		},
@@ -213,6 +216,12 @@ func (r *entityResource) defaultClients() {
 // staging copy, records the fragments, and commits it back.
 func (r *entityResource) generate(ctx context.Context, data *entityResourceModel, diags *diag.Diagnostics) {
 	entityIR := r.entityIR(*data)
+	fields, d := parseFields(ctx, entityIR.Name, data.Fields)
+	diags.Append(d...)
+	if diags.HasError() {
+		return
+	}
+	entityIR.Fields = fields
 
 	if r.targetPath == "" {
 		diags.AddError("Configuration Error", "target_path is not set")
@@ -259,6 +268,8 @@ func (r *entityResource) generate(ctx context.Context, data *entityResourceModel
 	data.Drift = fragment.NoDrift()
 }
 
+// entityIR is the entity without its fields, which are parsed by generate; it is enough to name
+// the entity's fragments.
 func (r *entityResource) entityIR(data entityResourceModel) ir.Entity {
 	return ir.Entity{
 		Name:   data.Name.ValueString(),
@@ -266,9 +277,13 @@ func (r *entityResource) entityIR(data entityResourceModel) ir.Entity {
 	}
 }
 
-// refs are the fragments the entity owns; the first is the primary one named by `id`.
+// refs are the fragments the entity owns, its EntitySymbols; the first is the primary one named by `id`.
 func (r *entityResource) refs(entity ir.Entity) []fragment.Ref {
-	return []fragment.Ref{{Path: r.entityPath(entity), Symbol: entity.Name}}
+	var refs []fragment.Ref
+	for _, symbol := range code_client.EntitySymbols(r.language, entity.Name) {
+		refs = append(refs, fragment.Ref{Path: r.entityPath(entity), Symbol: symbol})
+	}
+	return refs
 }
 
 // entityPath is the entity's file, relative to the target root.

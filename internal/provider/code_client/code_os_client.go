@@ -28,10 +28,19 @@ func (c *OsCodeClient) WriteEntity(path string, language string, entity ir.Entit
 		}
 		return nil
 	}
-	return editGoFile(path, entity.Domain, func(e *go_ast.Editor) {
-		e.RemoveSymbol(entity.Name)
-		e.GenerateEntity(entity)
-	})
+	var genErr error
+	if err := editGoFile(path, entity.Domain, func(e *go_ast.Editor) {
+		for _, symbol := range EntitySymbols(language, entity.Name) {
+			e.RemoveSymbol(symbol)
+		}
+		genErr = e.GenerateEntity(entity)
+	}); err != nil {
+		return err
+	}
+	if genErr != nil {
+		return fmt.Errorf("AST error: %w", genErr)
+	}
+	return nil
 }
 
 func (c *OsCodeClient) WritePort(path string, language string, port ir.Port) error {

@@ -489,8 +489,10 @@ func TestOsCodeClient_Remove(t *testing.T) {
 		if err := client.WriteEntity(path, "go", ir.Entity{Name: "User", Domain: "billing"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := client.Remove(path, "User"); err != nil {
-			t.Fatalf("remove: %v", err)
+		for _, symbol := range c.EntitySymbols("go", "User") {
+			if err := client.Remove(path, symbol); err != nil {
+				t.Fatalf("remove %s: %v", symbol, err)
+			}
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("expected %s to be deleted, got err=%v", path, err)
@@ -694,8 +696,10 @@ func TestOsCodeClient_TypeScriptRemove(t *testing.T) {
 		if err := client.WriteEntity(path, "typescript", ir.Entity{Name: "User", Domain: "billing"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := client.Remove(path, "User"); err != nil {
-			t.Fatalf("remove: %v", err)
+		for _, symbol := range c.EntitySymbols("typescript", "User") {
+			if err := client.Remove(path, symbol); err != nil {
+				t.Fatalf("remove %s: %v", symbol, err)
+			}
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("expected %s to be deleted, got err=%v", path, err)

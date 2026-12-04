@@ -14,18 +14,6 @@ import (
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
-// GenerateEntity synthesizes a domain entity struct with a zero-dependency domain aggregate pattern.
-func (e *Editor) GenerateEntity(entity ir.Entity) {
-	fields := []*dst.Field{
-		{
-			Names: []*dst.Ident{{Name: "ID"}},
-			Type:  &dst.Ident{Name: "string"},
-			Tag:   &dst.BasicLit{Kind: token.STRING, Value: "`json:\"id\"`"},
-		},
-	}
-	e.AddStruct(entity.Name, fields)
-}
-
 // GeneratePort synthesizes a narrow consumer-specific interface (Port).
 func (e *Editor) GeneratePort(port ir.Port) {
 	// MVP: Generate an empty interface to be populated by the use case later.

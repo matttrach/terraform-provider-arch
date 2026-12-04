@@ -26,6 +26,8 @@ type MemoryCodeClient struct {
 	Fragments map[string]LineRange
 	// Order holds the symbols of each path in insertion order.
 	Order map[string][]string
+	// Entities holds a copy of the last entity written to each path.
+	Entities map[string]ir.Entity
 	// UseCases holds a copy of the last use case written to each path.
 	UseCases map[string]ir.UseCase
 	// Adapters holds the last adapter written to each path.
@@ -40,8 +42,14 @@ type MemoryCodeClient struct {
 
 var _ CodeClient = &MemoryCodeClient{} // make sure the MemoryCodeClient implements the CodeClient
 
-func (c *MemoryCodeClient) WriteEntity(path string, _ string, entity ir.Entity) error {
-	c.add(path, entity.Name)
+func (c *MemoryCodeClient) WriteEntity(path string, language string, entity ir.Entity) error {
+	if c.Entities == nil {
+		c.Entities = make(map[string]ir.Entity)
+	}
+	c.Entities[path] = ir.Entity{Name: entity.Name, Domain: entity.Domain, Fields: slices.Clone(entity.Fields)}
+	for _, symbol := range EntitySymbols(language, entity.Name) {
+		c.add(path, symbol)
+	}
 	return nil
 }
 
