@@ -50,3 +50,6 @@ plans/current.md
 
 # Source documents for plans/ (summarized there, not committed)
 /*.pdf
+
+# Output of the e2e AWS bootstrap, read by infra/github (holds the AWS account id)
+/bootstrap-output.json
