@@ -49,7 +49,8 @@ func edgeScenariosAttribute() schema.ListNestedAttribute {
 	return schema.ListNestedAttribute{
 		MarkdownDescription: "Defensive given/when/then scenarios passed from the `arch_edge_scenarios` data source. They are " +
 			"tested after the core `scenarios`, in the same test, and invariants are evaluated on them too. No two scenarios, " +
-			"core or edge, may share an id or have the same `given` and `when`. Requires `edge_lock_id`.",
+			"core or edge, may share an id or have the same `given` and `when`. With `steps`, they run `Execute` like the core " +
+			"`scenarios`, with the same `given`, `when` and `then` keys. Requires `edge_lock_id`.",
 		Optional:     true,
 		NestedObject: scenarioObject(),
 	}

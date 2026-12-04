@@ -149,6 +149,12 @@ func (e *InvariantEnv) Values(when map[string]string) (map[string]any, error) {
 	return values, nil
 }
 
+// ParseValue converts a scenario's string value into a value of the scalar type t: a string,
+// int64, float64 or bool.
+func ParseValue(t ir.ValueType, s string) (any, error) {
+	return convert(t, s, true)
+}
+
 func convert(t ir.ValueType, s string, set bool) (any, error) {
 	switch t {
 	case ir.TypeInt:

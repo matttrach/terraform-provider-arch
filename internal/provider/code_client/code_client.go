@@ -78,6 +78,17 @@ func HasInputTest(uc *ir.UseCase) bool {
 	return len(uc.Invariants) > 0 && len(uc.InvariantCases) > 0
 }
 
+// RunsExecute reports whether the scenario test of a use case runs its Execute against fakes of
+// the dependencies: it generates Execute and has scenario cases. A TypeScript test only does when
+// the ports are the target's own, since Node can't import the fakes of another package's .ts
+// files; otherwise the test only records the scenarios.
+func RunsExecute(language string, uc *ir.UseCase) bool {
+	if !uc.Execute || len(uc.ScenarioCases) == 0 {
+		return false
+	}
+	return language != "typescript" || uc.Module == ""
+}
+
 // HasOutput reports whether the use case gets a <Name>Output type (see ir.OutputName): it
 // generates Execute and has outputs. With Execute it always gets a <Name>Error (see ir.ErrorName).
 func HasOutput(uc *ir.UseCase) bool {

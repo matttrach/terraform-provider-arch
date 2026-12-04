@@ -52,6 +52,51 @@ type UseCase struct {
 	Steps []Step
 	// Results holds the value of each output, in Outputs order.
 	Results []Expr
+	// ScenarioCases holds each scenario compiled for Execute, in scenario order. They are only
+	// set with Execute, and make the scenario tests run Execute against fakes of the dependencies.
+	ScenarioCases []ScenarioCase
+}
+
+// Scenario given values with a meaning of their own; any other value is the result itself.
+const (
+	GivenPresent = "present" // the step's result is there: a zero value or an empty entity
+	GivenAbsent  = "absent"  // the step's optional result is missing
+	GivenError   = "error"   // the step's call fails
+)
+
+// Scenario then keys.
+const (
+	ThenExpectSuccess = "expect_success"
+	ThenExpectError   = "expect_error"
+)
+
+// ScenarioCase is a scenario compiled for a use case's Execute: the input values, what the
+// dependency of each call step returns, and the outcome Execute is expected to have.
+type ScenarioCase struct {
+	Scenario string
+	// Values holds a value for every input: a string, int64, float64 or bool matching its type.
+	// Inputs the scenario does not set hold their zero value.
+	Values map[string]any
+	// Stubs holds what the dependency of a call step returns, by step name. A call step without a
+	// stub gets a present result.
+	Stubs map[string]Stub
+	// ExpectKind is the kind of the failure Execute is expected to return; it is "" when Execute
+	// is expected to succeed or to return the error of ExpectStep.
+	ExpectKind string
+	// ExpectStep names the call step whose dependency error Execute is expected to return as is.
+	ExpectStep string
+	// Outputs holds the expected value of some scalar outputs, by output name, when Execute is
+	// expected to succeed: a string, int64, float64 or bool matching its type.
+	Outputs map[string]any
+}
+
+// Stub is what the dependency of a call step returns in a scenario. With neither Absent nor
+// Error, it returns Value, or a present result when Value is nil.
+type Stub struct {
+	Absent bool // the optional result is missing
+	Error  bool // the call fails
+	// Value is a scalar result: a string, int64, float64 or bool matching the result type.
+	Value any
 }
 
 // Output is one contract output of a use case.
