@@ -42,8 +42,8 @@ flowchart LR
 > - CloudFront, Cognito and ACM can't be scoped by name. The boundary grants none of them yet.
 >   The milestones that first use them add grants scoped by the `arch-e2e=true` tag.
 
-The maintainer's deployed copy, with its S3 backend, is in [infra/bootstrap/](../infra/bootstrap/).
-Keep it in sync with [docs/e2e-bootstrap/](e2e-bootstrap/). The two differ only in the backend.
+The Terraform configuration is in [infra/bootstrap/](../infra/bootstrap/). Its `backend.tf` keeps
+the maintainer's state in S3; remove it (Option A) to keep your state locally instead.
 [infra/github](../infra/github/) reads the bootstrap's outputs from that state and manages the
 GitHub environments and variables of Step 3.
 
@@ -69,12 +69,14 @@ commands do the same thing by hand.
 
 ### Option A: Terraform
 
-The configuration lives in [docs/e2e-bootstrap/](e2e-bootstrap/). Copy it out of the repository
-first, so its state never ends up in a commit:
+The configuration lives in [infra/bootstrap/](../infra/bootstrap/). Copy it out of the repository
+first, so its state never ends up in a commit, and remove its S3 backend, which only the
+maintainer's state uses:
 
 ```shell
-cp -R docs/e2e-bootstrap ~/arch-e2e-bootstrap
+cp -R infra/bootstrap ~/arch-e2e-bootstrap
 cd ~/arch-e2e-bootstrap
+rm -f backend.tf terraform.tfvars
 terraform init
 terraform apply \
   -var region=us-west-2 \
@@ -136,10 +138,10 @@ echo "$ACCOUNT_ID $HOSTED_ZONE_ID"
        -e 's|${region}|'"$AWS_REGION"'|g' \
        -e 's|${hosted_zone_id}|'"$HOSTED_ZONE_ID"'|g' \
        -e 's|${domain}|'"$E2E_DOMAIN"'|g' \
-       docs/e2e-bootstrap/policies/boundary.json.tftpl > /tmp/arch-e2e-boundary.json
+       infra/bootstrap/policies/boundary.json.tftpl > /tmp/arch-e2e-boundary.json
    sed -e 's|${oidc_provider_arn}|'"$OIDC_PROVIDER_ARN"'|g' \
        -e 's|${github_repository}|'"$GITHUB_REPOSITORY"'|g' \
-       docs/e2e-bootstrap/policies/trust.json.tftpl > /tmp/arch-e2e-trust.json
+       infra/bootstrap/policies/trust.json.tftpl > /tmp/arch-e2e-trust.json
    jq -e . /tmp/arch-e2e-boundary.json /tmp/arch-e2e-trust.json > /dev/null && echo valid
    ```
 
@@ -215,7 +217,7 @@ echo "$ACCOUNT_ID $HOSTED_ZONE_ID"
 
 ### Trust policy
 
-[trust.json.tftpl](e2e-bootstrap/policies/trust.json.tftpl) lets only jobs that run in the `e2e`
+[trust.json.tftpl](../infra/bootstrap/policies/trust.json.tftpl) lets only jobs that run in the `e2e`
 or `e2e-nightly` environment of the repository assume the role:
 
 ```json
@@ -254,7 +256,7 @@ branches can't get a token the role accepts.
 
 ### Permissions boundary
 
-[boundary.json.tftpl](e2e-bootstrap/policies/boundary.json.tftpl) is the role's only policy. It
+[boundary.json.tftpl](../infra/bootstrap/policies/boundary.json.tftpl) is the role's only policy. It
 is also the boundary of every role the e2e run creates, so those roles can't do more than the
 CI role can. It must stay under IAM's 6,144-character limit for managed policies (it is about
 4,000 without whitespace).

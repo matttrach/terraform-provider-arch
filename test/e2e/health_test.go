@@ -28,7 +28,7 @@ import (
 const (
 	useCase = "bird_photography"
 	// namePrefix and the tag keys must match .github/workflows/scripts/e2e-sweep.sh and the
-	// permissions boundary in docs/e2e-bootstrap/policies/boundary.json.tftpl.
+	// permissions boundary in infra/bootstrap/policies/boundary.json.tftpl.
 	namePrefix   = "arch-e2e-"
 	tagKey       = "arch-e2e"
 	runIDTag     = "arch-e2e-run-id"
