@@ -36,15 +36,16 @@ func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) error {
 // Ports are referenced from the <modulePath>/domain/<uc.Domain> package, which
 // is imported only when the use case has dependencies; modulePath is the import
 // path of the module owning the ports (the target's own or another repository's). Fields and constructor
-// parameters are ordered by dependency name so regeneration is deterministic.
-func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
+// parameters are ordered by dependency name so regeneration is deterministic. With uc.Execute, the
+// struct's Execute method follows it (see renderExecute).
+func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) error {
 	depNames := make([]string, 0, len(uc.Dependencies))
 	for depName := range uc.Dependencies {
 		depNames = append(depNames, depName)
 	}
 	sort.Strings(depNames)
 
-	if len(depNames) > 0 {
+	if len(depNames) > 0 || (uc.Execute && outputsUseRefs(uc)) {
 		e.EnsureImport(modulePath+"/domain/"+uc.Domain, uc.Domain)
 	}
 
@@ -60,6 +61,16 @@ func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
 		})
 	}
 	e.AddStruct(uc.Name, fields)
+
+	if uc.Execute {
+		src, imports, err := renderExecute(uc)
+		if err != nil {
+			return err
+		}
+		if err := e.appendSource(src, imports); err != nil {
+			return err
+		}
+	}
 
 	var params []*dst.Field
 	var elts []dst.Expr
@@ -92,6 +103,7 @@ func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) {
 	ctor.Decs.Before = dst.EmptyLine
 	ctor.Decs.Start.Append("// New" + uc.Name + " builds " + uc.Name + " from its dependencies.")
 	e.File.Decls = append(e.File.Decls, ctor)
+	return nil
 }
 
 // GenerateCompositionRoot synthesizes the main package that wires concrete adapters into

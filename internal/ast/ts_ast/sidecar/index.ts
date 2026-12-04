@@ -225,7 +225,7 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     return { removed: true, empty: isEmpty(sourceFile) };
   },
 
-  GenerateUseCase: (params: { filePath: string; uc: any }) => {
+  GenerateUseCase: (params: { filePath: string; uc: any; execute?: string }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name, Domain, Module, Dependencies } = params.uc;
 
@@ -255,6 +255,11 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       // by another package (Module). The import is type-only, so it is erased at runtime and needs no
       // file extension.
       ensureTypeImport(sourceFile, portName, portSpecifier(Module, Domain, portName));
+    }
+
+    // The execute method is rendered by the provider; it is added after the constructor.
+    if (params.execute && !classDecl.getMethod("execute")) {
+      classDecl.addMember(params.execute);
     }
 
     sourceFile.saveSync();

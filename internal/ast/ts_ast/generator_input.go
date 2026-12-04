@@ -245,9 +245,15 @@ var tsStringMethods = map[ir.Op]string{
 	ir.OpContains:   "includes",
 }
 
-// tsRenderer renders invariant expressions as TypeScript over this.
+// tsRenderer renders invariant expressions as TypeScript over this, and step expressions over
+// the execute method's input and step variables.
 type tsRenderer struct {
-	// err is set when an expression holds an operation the renderer doesn't know.
+	// recv holds the inputs: "this" when empty.
+	recv string
+	// vars maps each step bound so far to the variable holding its result.
+	vars map[string]string
+	// err is set when an expression holds an operation the renderer doesn't know, or a step
+	// that isn't bound.
 	err error
 }
 
@@ -285,7 +291,19 @@ func (r *tsRenderer) expr(e ir.Expr) (string, int) {
 		return s, tsPrecPrimary
 	case ir.OpInput:
 		name, _ := e.Value.(string)
-		return "this." + ir.TSName(name), tsPrecPrimary
+		recv := r.recv
+		if recv == "" {
+			recv = "this"
+		}
+		return recv + "." + ir.TSName(name), tsPrecPrimary
+	case ir.OpVar:
+		name, _ := e.Value.(string)
+		v, ok := r.vars[name]
+		if !ok {
+			r.err = fmt.Errorf("step %q is used before it returns a value", name)
+			return "undefined", tsPrecPrimary
+		}
+		return v, tsPrecPrimary
 	case ir.OpNot, ir.OpNeg:
 		token := "!"
 		if e.Op == ir.OpNeg {

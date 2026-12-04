@@ -195,6 +195,8 @@ type goRenderer struct {
 	// recv names the receiver whose fields the expressions read: in for use case inputs.
 	recv    string
 	imports map[string]bool
+	// vars holds the Go expression of each step result, by step name.
+	vars map[string]string
 	// err is set when an expression holds an operation the renderer doesn't know.
 	err error
 }
@@ -232,6 +234,18 @@ func (r *goRenderer) expr(e ir.Expr) (string, int) {
 	case ir.OpInput:
 		name, _ := e.Value.(string)
 		return r.recv + "." + ir.GoName(name), goPrecPrimary
+	case ir.OpVar:
+		name, _ := e.Value.(string)
+		v, ok := r.vars[name]
+		if !ok {
+			// Unreachable: the provider only lets expressions use earlier steps' results.
+			r.err = fmt.Errorf("step %q has no result here", name)
+			return "nil", goPrecPrimary
+		}
+		if strings.HasPrefix(v, "*") {
+			return v, goPrecUnary
+		}
+		return v, goPrecPrimary
 	case ir.OpNot, ir.OpNeg:
 		token := "!"
 		if e.Op == ir.OpNeg {

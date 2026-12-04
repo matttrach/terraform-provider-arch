@@ -42,9 +42,103 @@ type UseCase struct {
 	Invariants []Invariant
 	// InvariantCases are the expected invariant results for each scenario, in scenario order.
 	InvariantCases []InvariantCase
+	// Execute is set when the use case generates an Execute method (Go) or execute method
+	// (TypeScript) that runs Steps and returns Results, beside a <Name>Error type and, when there
+	// are Outputs, a <Name>Output type.
+	Execute bool
+	// Outputs are the contract outputs, sorted by name. They are only set with Execute.
+	Outputs []Output
+	// Steps are the steps Execute runs, in order.
+	Steps []Step
+	// Results holds the value of each output, in Outputs order.
+	Results []Expr
 }
 
-// ValueType is the type of an input or of an invariant expression.
+// Output is one contract output of a use case.
+type Output struct {
+	Name string // snake_case, as declared in the contract
+	Type FieldType
+}
+
+// Step is one step of a use case's Execute. A call step calls a method of a dependency and binds
+// its result, if any, to the step name; a fail step returns a Failure when its condition holds.
+type Step struct {
+	Name string // snake_case
+	// Call names the dependency a call step calls; it is "" for a fail step.
+	Call string
+	// Method is the signature of the dependency's method a call step calls.
+	Method Method
+	// Args holds the argument of each parameter of Method, in parameter order.
+	Args []Expr
+	// IfMissing is the failure a call step returns when its optional result is absent.
+	IfMissing *Failure
+	// When is the condition under which a fail step fails; its Type is TypeBool.
+	When *Expr
+	// Fail is the failure a fail step returns.
+	Fail *Failure
+}
+
+// Failure is an error a use case returns on purpose: a kind the caller can act on, such as
+// not_found, and a message.
+type Failure struct {
+	Kind    string
+	Message string
+}
+
+// Failure kinds a use case can return. Execute returns FailInvalidInput when an invariant does
+// not hold. An HTTP entry point maps them to the status codes 400, 401, 403, 404 and 409.
+const (
+	FailInvalidInput = "invalid_input"
+	FailUnauthorized = "unauthorized"
+	FailForbidden    = "forbidden"
+	FailNotFound     = "not_found"
+	FailConflict     = "conflict"
+)
+
+// FailureKinds lists the failure kinds, in the order the documentation gives them.
+var FailureKinds = []string{FailInvalidInput, FailUnauthorized, FailForbidden, FailNotFound, FailConflict}
+
+// ErrorName names the error type a use case's Execute returns for a Failure.
+func ErrorName(useCase string) string {
+	return useCase + "Error"
+}
+
+// OutputName names the type holding a use case's outputs.
+func OutputName(useCase string) string {
+	return useCase + "Output"
+}
+
+// StepVarName is the Go and TypeScript name of the local variable holding a step's result:
+// lower camelCase, with a trailing underscore for a reserved word or a name the generated
+// Execute uses itself.
+func StepVarName(step string) string {
+	name := MethodParamName(step)
+	switch name {
+	case "in", "input", "uc", "err", "out":
+		return name + "_"
+	}
+	return name
+}
+
+// TypeOf is the value type of a field type: the scalar value types for string, int, double and
+// bool, and the field type syntax, such as list(Photo), otherwise.
+func TypeOf(t FieldType) ValueType {
+	return ValueType(t.String())
+}
+
+// Scalar reports whether a value of type t can be used in a CEL expression: a string, int,
+// double or bool.
+func (t ValueType) Scalar() bool {
+	switch t {
+	case TypeString, TypeInt, TypeDouble, TypeBool:
+		return true
+	}
+	return false
+}
+
+// ValueType is the type of an input or of an invariant expression. Step results and outputs can
+// also have the type of any field, in the field type syntax (see TypeOf); such values can only be
+// passed whole, by an OpInput or OpVar expression.
 type ValueType string
 
 const (
@@ -83,6 +177,7 @@ type Op string
 const (
 	OpLiteral    Op = "literal"    // Value is a bool, int64, float64 or string
 	OpInput      Op = "input"      // Value is the input name
+	OpVar        Op = "var"        // Value is the name of the step whose result it is
 	OpNot        Op = "not"        // !Args[0]
 	OpNeg        Op = "neg"        // -Args[0]
 	OpAnd        Op = "and"        // Args[0] && Args[1]

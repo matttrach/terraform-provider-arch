@@ -270,6 +270,8 @@ func ValidateUseCaseInput(inputs map[string]string, invariants []string) error {
 type translator struct {
 	ast    *celast.AST
 	inputs map[string]ir.ValueType
+	// vars holds the type of each step result the expression can use; they become OpVar.
+	vars map[string]ir.ValueType
 }
 
 // unaryOps and binaryOps map the CEL overloads in the supported subset to their operation.
@@ -376,6 +378,9 @@ func (t *translator) literal(e celast.Expr) (ir.Expr, error) {
 
 func (t *translator) ident(e celast.Expr) (ir.Expr, error) {
 	name := e.AsIdent()
+	if typ, ok := t.vars[name]; ok {
+		return ir.Expr{Op: ir.OpVar, Type: typ, Value: name}, nil
+	}
 	typ, ok := t.inputs[name]
 	if !ok {
 		return ir.Expr{}, fmt.Errorf("identifier %s is not supported in invariants", name)

@@ -78,6 +78,12 @@ func HasInputTest(uc *ir.UseCase) bool {
 	return len(uc.Invariants) > 0 && len(uc.InvariantCases) > 0
 }
 
+// HasOutput reports whether the use case gets a <Name>Output type (see ir.OutputName): it
+// generates Execute and has outputs. With Execute it always gets a <Name>Error (see ir.ErrorName).
+func HasOutput(uc *ir.UseCase) bool {
+	return uc.Execute && len(uc.Outputs) > 0
+}
+
 // EntitySymbols names every symbol an entity owns: the `<Name>` struct and its `New<Name>`
 // constructor in Go; the `<Name>` class, which holds its constructor, in TypeScript. A constrained
 // entity also owns its `<Name>ValidationError` type.
@@ -111,7 +117,8 @@ type CodeClient interface {
 	WritePortFake(path string, language string, port ir.Port) error
 	// WriteUseCase upserts the use case's declarations (and its ConstructorSymbol, if any)
 	// in the file at path, creating it if needed. Its InputSymbol is written when HasInput,
-	// and removed otherwise.
+	// and removed otherwise; likewise its <Name>Output when HasOutput and its <Name>Error
+	// when uc.Execute.
 	WriteUseCase(path string, language string, uc *ir.UseCase) error
 	// WriteUseCaseTest upserts the use case's scenario tests in the file at path, creating it if needed.
 	// Its InputTestSymbol is written when HasInputTest, and removed otherwise.

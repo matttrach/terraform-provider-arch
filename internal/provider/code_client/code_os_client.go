@@ -115,12 +115,18 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 		if err := ensureDir(path); err != nil {
 			return err
 		}
-		if err := upsertTS(path, []string{uc.Name, InputSymbol(uc.Name)}, func() error {
+		symbols := []string{uc.Name, InputSymbol(uc.Name), ir.OutputName(uc.Name), ir.ErrorName(uc.Name)}
+		if err := upsertTS(path, symbols, func() error {
 			if err := ts_ast.GenerateUseCase(path, uc); err != nil {
 				return err
 			}
 			if HasInput(uc) {
-				return ts_ast.GenerateUseCaseInput(path, uc)
+				if err := ts_ast.GenerateUseCaseInput(path, uc); err != nil {
+					return err
+				}
+			}
+			if uc.Execute {
+				return ts_ast.GenerateUseCaseResults(path, uc)
 			}
 			return nil
 		}); err != nil {
@@ -141,9 +147,18 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 		e.RemoveSymbol(uc.Name)
 		e.RemoveSymbol(ConstructorSymbol(language, uc.Name))
 		e.RemoveSymbol(InputSymbol(uc.Name))
-		e.GenerateUseCase(uc, modulePath)
+		e.RemoveSymbol(ir.OutputName(uc.Name))
+		e.RemoveSymbol(ir.ErrorName(uc.Name))
+		if genErr = e.GenerateUseCase(uc, modulePath); genErr != nil {
+			return
+		}
 		if HasInput(uc) {
-			genErr = e.GenerateUseCaseInput(uc)
+			if genErr = e.GenerateUseCaseInput(uc); genErr != nil {
+				return
+			}
+		}
+		if uc.Execute {
+			genErr = e.GenerateUseCaseResults(uc)
 		}
 	}); err != nil {
 		return err

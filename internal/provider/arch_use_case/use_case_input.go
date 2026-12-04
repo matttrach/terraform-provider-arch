@@ -26,7 +26,7 @@ var (
 )
 
 // contractModel mirrors the contract object of the arch_behavior_spec data source. Outputs
-// are not used yet.
+// are used by result.
 type contractModel struct {
 	Inputs  types.Map `tfsdk:"inputs"`
 	Outputs types.Map `tfsdk:"outputs"`
@@ -45,7 +45,7 @@ func contractAttribute() schema.SingleNestedAttribute {
 	return schema.SingleNestedAttribute{
 		MarkdownDescription: "The input and output contracts passed from the behavior spec. Each input becomes a field of the " +
 			"generated `<Name>Input` type; inputs must be snake_case and of type `string`, `uuid`, `int`, `number` or `bool`. " +
-			"Outputs are not used yet.",
+			"Outputs are the values `result` returns; their types are those of inputs, or the name of an entity, `time`, `list(<type>)` or `map(<type>)`.",
 		Optional: true,
 		Attributes: map[string]schema.Attribute{
 			"inputs": schema.MapNestedAttribute{
@@ -94,7 +94,8 @@ func invariantsAttribute() schema.MapAttribute {
 
 // ValidateConfig checks the scenarios when the scenario attributes are known, then compiles the
 // invariants and evaluates them on the scenarios when the contract and invariants are known too,
-// so errors are reported at plan time. Whether edge_scenarios and edge_lock_id are set together
+// and, once everything they depend on is known, the steps and the result, so errors are reported
+// at plan time. Whether edge_scenarios and edge_lock_id are set together
 // is checked even when their values are unknown.
 func (r *useCaseResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var contract types.Object
@@ -114,6 +115,18 @@ func (r *useCaseResource) ValidateConfig(ctx context.Context, req resource.Valid
 		return
 	}
 	compileInvariants(ctx, contract, invariants, scenarios, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	exec := executeConfig{contract: contract}
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, dependenciesPath, &exec.dependencies)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, portsPath, &exec.ports)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, stepsPath, &exec.steps)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, resultPath, &exec.result)...)
+	if resp.Diagnostics.HasError() || !exec.known(ctx) {
+		return
+	}
+	compileExecute(ctx, exec, &resp.Diagnostics)
 }
 
 // compileInvariants validates the contract inputs and invariants, compiles each invariant, and

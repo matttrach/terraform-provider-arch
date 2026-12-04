@@ -69,6 +69,9 @@ type useCaseResourceModel struct {
 	Contract      types.Object               `tfsdk:"contract"`
 	Invariants    types.Map                  `tfsdk:"invariants"`
 	Dependencies  map[string]dependencyModel `tfsdk:"dependencies"`
+	Ports         types.Map                  `tfsdk:"ports"`
+	Steps         types.List                 `tfsdk:"steps"`
+	Result        types.Map                  `tfsdk:"result"`
 	Fragments     types.List                 `tfsdk:"fragments"`
 	Drift         types.List                 `tfsdk:"drift"`
 }
@@ -85,7 +88,8 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. " +
 			"When `contract` has inputs or `invariants` is set, it generates a `<Name>Input` type with one field per input, one " +
 			"predicate method per invariant and a validate method, and, when there are scenarios too, a test that checks each " +
-			"invariant against each scenario.",
+			"invariant against each scenario. With `steps` or `result`, it also generates an `Execute` (Go) or `execute` " +
+			"(TypeScript) method that validates the input, runs the steps and returns the outputs.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
@@ -141,6 +145,9 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 					},
 				},
 			},
+			"ports":     portsAttribute(),
+			"steps":     stepsAttribute(),
+			"result":    resultAttribute(),
 			"fragments": fragment.ListAttribute(),
 			"drift":     fragment.DriftAttribute(),
 		},
@@ -250,7 +257,7 @@ func (r *useCaseResource) Delete(ctx context.Context, req resource.DeleteRequest
 	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
 
 	// Remove every fragment the use case can own, even if the state doesn't record it; a missing fragment is skipped.
-	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString(), owned{test: true, input: true, inputTest: true})); err != nil {
+	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString(), owned{test: true, input: true, inputTest: true, output: true, errorType: true})); err != nil {
 		resp.Diagnostics.AddError("Code Removal Error", err.Error())
 		return
 	}
@@ -317,6 +324,11 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 	if diags.HasError() {
 		return
 	}
+	exec := compileExecute(ctx, executeConfigFromModel(ctx, data, diags), diags)
+	if diags.HasError() {
+		return
+	}
+	ucIR.Execute, ucIR.Outputs, ucIR.Steps, ucIR.Results = exec.execute, exec.outputs, exec.steps, exec.results
 
 	staging, release, err := r.workspaceClient.Open(r.targetPath)
 	if err != nil {
@@ -354,6 +366,8 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 		test:      len(scenarios.all) > 0,
 		input:     code_client.HasInput(ucIR),
 		inputTest: code_client.HasInputTest(ucIR),
+		output:    code_client.HasOutput(ucIR),
+		errorType: ucIR.Execute,
 	})
 	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
 	diags.Append(d...)
@@ -380,16 +394,21 @@ type owned struct {
 	test      bool // the scenario test: the use case has core or edge scenarios
 	input     bool // <Name>Input: the use case has inputs or invariants
 	inputTest bool // the <Name>Input test: the use case has invariants and scenarios
+	output    bool // <Name>Output: the use case generates Execute and has outputs
+	errorType bool // <Name>Error: the use case generates Execute
 }
 
 // ownedFromModel derives the optional fragments a use case owns from its state.
 func ownedFromModel(ctx context.Context, data *useCaseResourceModel) owned {
 	withInvariants := !data.Invariants.IsNull() && !data.Invariants.IsUnknown() && len(data.Invariants.Elements()) > 0
 	withScenarios := hasScenarios(data.Scenarios) || hasScenarios(data.EdgeScenarios)
+	withExecute := executeConfig{steps: data.Steps, result: data.Result}.set()
 	return owned{
 		test:      withScenarios,
 		input:     withInvariants || hasInputs(ctx, data.Contract),
 		inputTest: withInvariants && withScenarios,
+		output:    withExecute && hasOutputs(ctx, data.Contract),
+		errorType: withExecute,
 	}
 }
 
@@ -403,6 +422,12 @@ func (r *useCaseResource) refs(name string, o owned) []fragment.Ref {
 	}
 	if o.input {
 		refs = append(refs, fragment.Ref{Path: ucFile, Symbol: code_client.InputSymbol(name)})
+	}
+	if o.output {
+		refs = append(refs, fragment.Ref{Path: ucFile, Symbol: ir.OutputName(name)})
+	}
+	if o.errorType {
+		refs = append(refs, fragment.Ref{Path: ucFile, Symbol: ir.ErrorName(name)})
 	}
 	if o.test {
 		refs = append(refs, fragment.Ref{Path: testFile, Symbol: r.testSymbol(name)})

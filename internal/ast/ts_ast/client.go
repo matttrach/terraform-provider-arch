@@ -141,10 +141,22 @@ func callSidecar(method string, params interface{}, result interface{}) error {
 	return nil
 }
 
+// GenerateUseCase adds the exported class of a use case, with a constructor taking each
+// dependency as a private readonly property, importing the ports type-only. With uc.Execute, the
+// class also gets its execute method (see renderExecute), unless it has one.
 func GenerateUseCase(filepath string, uc *ir.UseCase) error {
+	execute := ""
+	if uc.Execute {
+		src, err := renderExecute(uc)
+		if err != nil {
+			return err
+		}
+		execute = src
+	}
 	return callSidecar("GenerateUseCase", map[string]interface{}{
 		"filePath": filepath,
 		"uc":       uc,
+		"execute":  execute,
 	}, nil)
 }
 
