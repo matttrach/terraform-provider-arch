@@ -428,6 +428,7 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 - ✅ Fragment tracking: `Read` detects removed and hand-edited code (by SHA-256), the plan shows the drift, and apply restores it. `Delete` removes the generated code, prunes imports that only that code used, and deletes files left empty
 - ✅ Names and domains are validated at plan time
 - ✅ Every resource can be imported by its `id` (`<relpath>#<Symbol>`), and schemas are versioned with state upgraders
+- ✅ `arch_project` scaffolds an empty directory as a Go or TypeScript project, with dependency versions pinned in a version catalog, so a whole application can be built from nothing
 - ✅ Lock IDs cover the whole spec: `spec_lock_id` hashes the contract, security policy and scenarios, and `edge_lock_id` hashes its edge scenarios (see [Lock IDs](#lock-ids))
 - ✅ The dependency rule is enforced in shadow staging for Go and TypeScript: inner layers can't import outer ones
 - ✅ `security_policy.rules` on `arch_behavior_spec` are CEL expressions that are type-checked and evaluated against the policy before anything is generated

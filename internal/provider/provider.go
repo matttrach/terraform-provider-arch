@@ -19,6 +19,7 @@ import (
 	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_edge_scenarios"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_entity"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_port"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_project"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/arch_use_case"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 )
@@ -94,6 +95,7 @@ func (p *ArchProvider) Resources(ctx context.Context) []func() resource.Resource
 		arch_use_case.NewUseCaseResource,
 		arch_adapter.NewAdapterResource,
 		arch_composition_root.NewCompositionRootResource,
+		arch_project.NewProjectResource,
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -222,9 +223,26 @@ func inspect(client code_client.CodeClient, root string, refs []Ref) ([]Model, b
 // Remove deletes each ref under root. Missing fragments are skipped.
 func Remove(client code_client.CodeClient, root string, refs []Ref) error {
 	for _, ref := range refs {
-		if err := client.Remove(filepath.Join(root, ref.Path), ref.Symbol); err != nil {
+		file := filepath.Join(root, ref.Path)
+		if err := client.Remove(file, ref.Symbol); err != nil {
 			return fmt.Errorf("%s: %w", ref.ID(), err)
 		}
+		pruneEmptyDirs(root, filepath.Dir(file))
 	}
 	return nil
+}
+
+// pruneEmptyDirs removes dir and its parents, up to but not including root, while they are
+// empty, so removing the last file of a domain doesn't leave its directories behind.
+func pruneEmptyDirs(root string, dir string) {
+	root = filepath.Clean(root)
+	for dir = filepath.Clean(dir); dir != root && strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) > 0 {
+			return
+		}
+		if err := os.Remove(dir); err != nil {
+			return
+		}
+	}
 }

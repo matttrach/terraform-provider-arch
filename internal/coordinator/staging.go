@@ -38,6 +38,28 @@ type StagingWorkspace struct {
 // so Commit can write back only what changed. Dependency directories such as
 // node_modules are linked instead of copied, unless they contain the target.
 func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
+	return newStagingWorkspace(originalPath, BuildRoot)
+}
+
+// NewStagingWorkspaceAt stages the target directory on its own, as its own build root, instead
+// of searching for one above it. It is for a target that is becoming a project root, such as an
+// empty directory being scaffolded: its build root would otherwise be whatever module or
+// workspace happens to contain it. The target must exist.
+func NewStagingWorkspaceAt(originalPath string) (*StagingWorkspace, error) {
+	return newStagingWorkspace(originalPath, func(target string) (string, error) {
+		info, err := os.Stat(target)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("%s is not a directory", target)
+		}
+		return target, nil
+	})
+}
+
+// newStagingWorkspace stages the build root that buildRoot returns for the canonical target.
+func newStagingWorkspace(originalPath string, buildRoot func(target string) (string, error)) (*StagingWorkspace, error) {
 	absOriginal, err := filepath.Abs(originalPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve absolute path for %s: %w", originalPath, err)
@@ -46,7 +68,7 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve %s: %w", originalPath, err)
 	}
-	root, err := BuildRoot(target)
+	root, err := buildRoot(target)
 	if err != nil {
 		return nil, fmt.Errorf("failed to find the build root of %s: %w", originalPath, err)
 	}
