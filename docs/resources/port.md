@@ -3,21 +3,43 @@
 page_title: "arch_port Resource - arch"
 subcategory: ""
 description: |-
-  Generates narrow, consumer-specific interfaces (ISP) plus shared Liskov contract tests and test fakes.
+  Generates a narrow, consumer-specific interface (ISP) in domain/<domain>/<Name>.<go|ts>, beside an Unimplemented<Name> implementation whose methods all fail as not implemented. Adapters embed (Go) or extend (TypeScript) it, so they keep compiling as the port's methods change. A port with methods also gets an in-memory Fake<Name> test double in domain/<domain>/<domain>test/.
 ---
 
 # arch_port (Resource)
 
-Generates narrow, consumer-specific interfaces (ISP) plus shared Liskov contract tests and test fakes.
+Generates a narrow, consumer-specific interface (ISP) in `domain/<domain>/<Name>.<go|ts>`, beside an `Unimplemented<Name>` implementation whose methods all fail as not implemented. Adapters embed (Go) or extend (TypeScript) it, so they keep compiling as the port's methods change. A port with methods also gets an in-memory `Fake<Name>` test double in `domain/<domain>/<domain>test/`.
 
 ## Example Usage
 
 ```terraform
-# Writes an empty interface to domain/refunds/PaymentReader.go (.ts for TypeScript).
-# Method signatures are planned.
+# Writes the PaymentReader interface, and an UnimplementedPaymentReader whose methods fail as not
+# implemented, to domain/refunds/PaymentReader.go (.ts for TypeScript). Because the port has
+# methods, it also gets an in-memory FakePaymentReader in domain/refunds/refundstest/.
 resource "arch_port" "payment_reader" {
   name   = "PaymentReader"
   domain = "refunds"
+  methods = [
+    {
+      name             = "FindByID"
+      params           = [{ name = "id", type = "string" }]
+      returns          = arch_entity.payment.name
+      returns_optional = true
+    },
+    {
+      name    = "ListSince"
+      params  = [{ name = "since", type = "time" }]
+      returns = "list(${arch_entity.payment.name})"
+    },
+  ]
+}
+
+resource "arch_entity" "payment" {
+  name   = "Payment"
+  domain = "refunds"
+  fields = [
+    { name = "amount", type = "int", optional = false },
+  ]
 }
 ```
 
@@ -29,11 +51,38 @@ resource "arch_port" "payment_reader" {
 - `domain` (String) The domain this port belongs to.
 - `name` (String) The name of the port interface.
 
+### Optional
+
+- `methods` (Attributes List) The port's methods, in order. In Go each takes a `context.Context` first and returns an `error` last; in TypeScript each is `async` (returns a `Promise`) and its name is lower camelCase. A port with methods also gets an in-memory `Fake<Name>` test double in the `<domain>test` package. Changing the methods regenerates the port, its `Unimplemented<Name>` and its fake; adapters keep compiling because they embed (Go) or extend (TypeScript) `Unimplemented<Name>`. (see [below for nested schema](#nestedatt--methods))
+
 ### Read-Only
 
 - `drift` (List of String) The fragments (as `<relpath>#<Symbol>`) whose code no longer matches what was generated, because it was edited outside Terraform. When it is not empty, the next plan updates the resource and apply regenerates them.
 - `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
 - `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
+
+<a id="nestedatt--methods"></a>
+### Nested Schema for `methods`
+
+Required:
+
+- `name` (String) The method name, an exported identifier such as `FindByID`.
+
+Optional:
+
+- `params` (Attributes List) The method's parameters, in order, after the Go `context.Context`. (see [below for nested schema](#nestedatt--methods--params))
+- `returns` (String) The result type, besides the Go `error`: `string`, `int`, `double`, `bool`, `time`, `list(<type>)`, `map(<type>)` (string keys), or the name of an entity in the same domain, such as `Photo`. Interpolate the entity's name (`${arch_entity.photo.name}`) so it is created first. Omit it for a method that returns nothing else.
+- `returns_optional` (Boolean) Whether the result may be absent, such as a lookup that finds nothing: a pointer (or a nil collection) in Go and `T | undefined` in TypeScript. Requires `returns`. Defaults to `false`.
+
+<a id="nestedatt--methods--params"></a>
+### Nested Schema for `methods.params`
+
+Required:
+
+- `name` (String) The parameter name in lower `snake_case`; it is generated in lower camelCase.
+- `type` (String) The parameter type: `string`, `int`, `double`, `bool`, `time`, `list(<type>)`, `map(<type>)` (string keys), or the name of an entity in the same domain, such as `Photo`. Interpolate the entity's name (`${arch_entity.photo.name}`) so it is created first.
+
+
 
 <a id="nestedatt--fragments"></a>
 ### Nested Schema for `fragments`

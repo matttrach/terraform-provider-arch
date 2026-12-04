@@ -7,7 +7,7 @@
 The provider does **not** call an LLM. The same HCL always produces the same code, and nothing reaches your repository until its test suite passes in an isolated sandbox.
 
 > [!WARNING]
-> This project is **early-stage and experimental** (pre-`0.1.0`). The core pipeline works end to end for every resource, but the generated code is still skeletal (for example, ports have no methods yet). See [Project Status](#project-status) for details.
+> This project is **early-stage and experimental** (pre-`0.1.0`). The core pipeline works end to end for every resource, but the generated code is still skeletal (for example, use cases don't call their ports yet). See [Project Status](#project-status) for details.
 
 ---
 
@@ -219,12 +219,19 @@ resource "arch_use_case" "issue_refund" {
 }
 ```
 
-…produces the port in the target repository (`domain/refunds/PaymentReader.go`). Ports don't declare methods yet, so the interface is empty:
+…produces the port in the target repository (`domain/refunds/PaymentReader.go`). This port declares no methods, so the interface is empty. Beside it is an `UnimplementedPaymentReader`, which adapters embed so they keep compiling as the port gains methods. A port with `methods` also gets an in-memory `FakePaymentReader` test double in `domain/refunds/refundstest/` (see [`port_methods`](examples/use-cases/port_methods)):
 
 ```go
 package refunds
 
+// PaymentReader is a port of the refunds domain.
 type PaymentReader interface{}
+
+// UnimplementedPaymentReader implements PaymentReader with methods that fail as not implemented. Adapters embed it,
+// so they only define the methods they implement.
+type UnimplementedPaymentReader struct{}
+
+var _ PaymentReader = UnimplementedPaymentReader{}
 ```
 
 …the use case (`application/IssueRefund.go`). The import path is the module declared in the target's `go.mod` (here `example.com/mytarget`) followed by `domain/<domain>`. The dependency fields are unexported, so a `New<Name>` constructor lets the composition root inject them:
@@ -398,9 +405,9 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 | Resource                                                          | Key inputs                                          | Generates                                                              |
 | ----------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
 | [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`, `kind`, `fields`, `constraints`   | `domain/<domain>/<Name>.go` struct with JSON tags and `New<Name>` (`.ts` class with `toJSON`/`fromJSON`) |
-| [`arch_port`](docs/resources/port.md)                             | `name`, `domain`                                    | `domain/<domain>/<Name>.go` empty interface (`.ts` for TypeScript); *(planned)* methods, contract tests, fakes |
+| [`arch_port`](docs/resources/port.md)                             | `name`, `domain`, optional `methods`                | `domain/<domain>/<Name>.go` interface plus `Unimplemented<Name>` (`.ts` for TypeScript), and `Fake<Name>` in `domain/<domain>/<domain>test/` when it has methods; *(planned)* contract tests |
 | [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies`, optional `edge_lock_id` + `edge_scenarios` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript) |
-| [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`                    | `adapters/<Name>.go` struct asserting it implements the port (`.ts` class that `implements` it for TypeScript); *(planned)* HTTP/RPC/SQL behavior |
+| [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`                    | `adapters/<Name>.go` struct embedding `Unimplemented<Port>` and asserting it implements the port (`.ts` class extending it for TypeScript); *(planned)* HTTP/RPC/SQL behavior |
 | [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases` (`name`, `bindings`)            | `cmd/<name>/main.go` wiring adapters into use case constructors (`app/<Name>.ts` for TypeScript); *(planned)* decorators |
 
 Every resource exports an `id`, a `fragments` list and a `drift` list. Each fragment records the file, symbol, line range and SHA-256 of a piece of generated code. `Read` uses the fragments to detect removed or hand-edited code, and `Delete` uses them to remove exactly that code. Edited fragments are listed in `drift`; the next plan updates the resource (with a warning) and apply regenerates them.
@@ -416,9 +423,9 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 - ✅ Provider schema for all 5 resources and 2 data sources
 - ✅ HCL → IR translation for every resource
 - ✅ `arch_entity` generates domain structs through the full shadow staging pipeline, with typed fields (scalars, time, lists, maps and references to other entities), a constructor, JSON round-tripping in TypeScript, value objects, and CEL constraints checked by a generated `Validate`
-- ✅ `arch_port` generates an empty port interface in its domain, which use cases reference
+- ✅ `arch_port` generates a port interface in its domain, which use cases reference, with typed `methods` (Go methods take a `context.Context` and return an `error`; TypeScript methods are `async`). Beside it is an `Unimplemented<Port>` whose methods fail as not implemented, and a port with methods gets an in-memory `Fake<Port>` in `domain/<domain>/<domain>test/` that records calls and runs the handlers a test sets
 - ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`. TypeScript port imports are type-only imports from `../domain/<domain>/<Port>`.
-- ✅ `arch_adapter` generates an adapter in `adapters/` that the compiler checks against its port: a Go struct with a `var _ Port = (*Adapter)(nil)` assertion, or a TypeScript class that `implements` the port
+- ✅ `arch_adapter` generates an adapter in `adapters/` that the compiler checks against its port: a Go struct embedding `Unimplemented<Port>` with a `var _ Port = (*Adapter)(nil)` assertion, or a TypeScript class that extends `Unimplemented<Port>`. Adapters keep compiling as the port's methods change
 - ✅ `arch_composition_root` generates the wiring: `cmd/<name>/main.go` builds each use case with `application.New<UseCase>(&adapters.<Adapter>{}, ...)`, and for TypeScript `app/<Name>.ts` exports a `create<Name>()` factory. Each binding maps a use case dependency to an adapter, and the compiler rejects wrong or missing bindings.
 - ✅ Generated TypeScript is type-checked before `npm test` runs. The check uses the target's `tsconfig.json` if it has one and strict defaults if not, and it reports errors only in `domain/`, `application/`, `adapters/` and `app/`.
 - ✅ Per-path concurrency locking
@@ -439,7 +446,7 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 ### Known limitations
 
 - `arch_composition_root` doesn't generate decorators yet, and the Go `main` only builds the use cases.
-- Ports are generated as empty interfaces. Method signatures, contract tests and fakes aren't generated yet, so adapters are empty too, and `type` only affects the Go adapter's doc comment.
+- Use cases don't call their ports' methods yet, and adapters implement none of them: every adapter method fails as not implemented, and `type` only affects the Go adapter's doc comment.
 - Invariants support a subset of CEL (literals, inputs, logical and comparison operators, arithmetic, `size`, `startsWith`, `endsWith`, `contains`, and `in` over a list literal), and only over `string`, `uuid`, `int`, `number` and `bool` inputs. The generated use case doesn't call the validate method yet.
 - Edge scenario tests are generated in the same test symbol as the core scenarios, so they can't yet be run or removed on their own. Separating them is planned.
 - The dependency rule only follows relative TypeScript imports; `tsconfig.json` path aliases aren't resolved.
