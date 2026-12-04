@@ -4,6 +4,7 @@
 example.tf
 terraform.tfplan
 terraform.tfstate
+terraform.tfvars
 bin/
 dist/
 modules-dev/
@@ -51,5 +52,6 @@ plans/current.md
 # Source documents for plans/ (summarized there, not committed)
 /*.pdf
 
-# Output of the e2e AWS bootstrap, read by infra/github (holds the AWS account id)
+# Outputs of the e2e AWS bootstrap (they hold the AWS account id); infra/github reads its state instead
 /bootstrap-output.json
+/infra/bootstrap/outputs.json
