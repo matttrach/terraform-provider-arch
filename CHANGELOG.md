@@ -1,3 +1,10 @@
+## 0.14.0 (Unreleased)
+
+FEATURES:
+
+* `arch_adapter`: new kind `aws_cognito_auth` verifies the JSON Web Tokens of an Amazon Cognito user pool. It implements `Verify(token)`, which returns the token's claims as strings (other values as JSON), or nothing when the token isn't valid. A valid token is signed with RS256 by one of the user pool's public keys, which it fetches from the pool's JWKS URL and caches, refetching at most once a minute for an unknown key ID. Its issuer is the user pool, its `token_use` is the configured one, its audience (`aud` for ID tokens, `client_id` for access tokens) is the client, and it hasn't expired. It verifies with `node:crypto`, with no AWS SDK or JWT library. The user pool and client come from `<NAME>_USER_POOL_ID` and `<NAME>_CLIENT_ID` (`environment` is `{ user_pool_id = "<NAME>_USER_POOL_ID", client_id = "<NAME>_CLIENT_ID" }`). The config key `token_use` is `id` (the default) or `access`. Missing variables, or keys that can't be fetched, reject. The generated spec runs offline against keys it generates.
+* `arch_composition_root`: new optional `entry.auth` attribute names an adapter that guards a `lambda_http` entry. Before reading the input, the handler takes the bearer token from the `Authorization` header and calls the adapter's `verify(token)`. A missing token, or one it doesn't verify, responds 401 with the kind `unauthorized`. The adapter must implement a `Verify(token) -> optional map(string)` method, as the `aws_cognito_auth` kind does. Other entry kinds reject `auth`.
+
 ## 0.13.0 (Unreleased)
 
 FEATURES:
