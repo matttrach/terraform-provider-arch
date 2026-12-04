@@ -28,18 +28,18 @@ type presignedPost struct {
 	Fields map[string]string `json:"fields"`
 }
 
-// testUpload asks the upload signer for a presigned POST form, uploads a JPEG with it the way a
-// browser would, and checks that S3 accepts it, and that the signer and S3 reject what the form
-// doesn't allow.
-func testUpload(t *testing.T, uploadsURL string) {
+// testUpload asks the upload signer for a presigned POST form as the signed-in uploader whose ID
+// token is idToken, uploads a JPEG with it the way a browser would, and checks that S3 accepts
+// it, and that the signer and S3 reject what the form doesn't allow.
+func testUpload(t *testing.T, uploadsURL, idToken string) {
 	t.Run("rejects a file that is not a JPEG", func(t *testing.T) {
-		status, body := postJSON(t, uploadsURL, `{"file_name":"horned-lark.png","content_type":"image/png"}`)
+		status, body := postJSON(t, uploadsURL, idToken, `{"file_name":"horned-lark.png","content_type":"image/png"}`)
 		if status != http.StatusBadRequest || !strings.Contains(body, `"kind":"invalid_input"`) {
 			t.Errorf("Expected 400 invalid_input, got %d: %s", status, body)
 		}
 	})
 
-	status, body := postJSON(t, uploadsURL, `{"file_name":"horned-lark.jpg","content_type":"image/jpeg"}`)
+	status, body := postJSON(t, uploadsURL, idToken, `{"file_name":"horned-lark.jpg","content_type":"image/jpeg"}`)
 	if status != http.StatusOK {
 		t.Fatalf("Expected the upload signer to answer 200, got %d: %s", status, body)
 	}
@@ -76,13 +76,22 @@ func testUpload(t *testing.T, uploadsURL string) {
 	})
 }
 
-// postJSON POSTs body to url, retrying while a new function URL isn't answering yet.
-func postJSON(t *testing.T, url, body string) (int, string) {
+// postJSON POSTs body to url, with idToken as a bearer token unless it is empty, retrying while
+// a new function URL isn't answering yet.
+func postJSON(t *testing.T, url, idToken, body string) (int, string) {
 	t.Helper()
 	client := &http.Client{Timeout: 15 * time.Second}
 	var status int
 	out, err := retry.DoWithRetryE(t, "POST "+url, 30, 10*time.Second, func() (string, error) {
-		resp, err := client.Post(url, "application/json", strings.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if idToken != "" {
+			req.Header.Set("Authorization", "Bearer "+idToken)
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return "", err
 		}

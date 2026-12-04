@@ -31,6 +31,9 @@ const HTTPJSON = "http_json"
 // AWSS3Presign signs S3 presigned POSTs with node:crypto.
 const AWSS3Presign = "aws_s3_presign"
 
+// AWSCognitoAuth verifies Amazon Cognito JSON Web Tokens with node:crypto.
+const AWSCognitoAuth = "aws_cognito_auth"
+
 // Setting is one key of an adapter's `config`.
 type Setting struct {
 	Name        string
@@ -124,6 +127,28 @@ var registry = map[string]Kind{
 		Methods: []ir.Method{
 			{Name: "PostUrl", Returns: &stringType},
 			{Name: "PresignPost", Params: []ir.Param{{Name: "file_name", Type: stringType}, {Name: "content_type", Type: stringType}}, Returns: &stringMapType},
+		},
+	},
+	AWSCognitoAuth: {
+		Name: AWSCognitoAuth,
+		Description: "Verifies the JSON Web Tokens an Amazon Cognito user pool issues. `Verify(token)` resolves to the token's " +
+			"claims, each as a string (other values as JSON), or to nothing when the token is malformed, isn't signed " +
+			"with one of the user pool's keys (RS256), has expired, or isn't a `token_use` token of the user pool and " +
+			"app client. It fetches the user pool's public keys (JWKS) with `fetch` and caches them, and verifies with " +
+			"`node:crypto` and no AWS SDK, so it needs no AWS credentials. A `lambda_http` composition root's " +
+			"`entry.auth` names such an adapter to require a bearer token.",
+		Settings: []Setting{{
+			Name:        "token_use",
+			Description: "The kind of token to accept: `id` or `access`.",
+			Default:     "id",
+			Check:       oneOf("id", "access"),
+		}},
+		Env: []EnvVar{
+			{Key: "user_pool_id", Description: "The ID of the user pool, such as `us-west-2_aBc123`."},
+			{Key: "client_id", Description: "The ID of the user pool's app client the tokens are issued to."},
+		},
+		Methods: []ir.Method{
+			{Name: "Verify", Params: []ir.Param{{Name: "token", Type: stringType}}, Returns: &stringMapType, ReturnsOptional: true},
 		},
 	},
 }
@@ -239,6 +264,20 @@ func intBetween(lo, hi int64) func(string) error {
 			return fmt.Errorf("%d is not between %d and %d", n, lo, hi)
 		}
 		return nil
+	}
+}
+
+// oneOf accepts one of values.
+func oneOf(values ...string) func(string) error {
+	return func(v string) error {
+		if slices.Contains(values, v) {
+			return nil
+		}
+		quoted := make([]string, len(values))
+		for i, value := range values {
+			quoted[i] = strconv.Quote(value)
+		}
+		return fmt.Errorf("%q is not one of %s", v, strings.Join(quoted, ", "))
 	}
 }
 

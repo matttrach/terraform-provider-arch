@@ -253,3 +253,93 @@ func TestGenerateAdapterS3Presign(t *testing.T) {
 		}
 	})
 }
+
+func TestGenerateAdapterCognitoAuth(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	port := ir.Port{Name: "TokenVerifier", Domain: "uploads", Methods: []ir.Method{
+		method(t, "Verify", "map(string)", true, [2]string{"token", "string"}),
+	}}
+	adapter := ir.Adapter{Name: "UploaderAuth", Port: port.Name, Domain: port.Domain, Type: "cognito", Kind: kinds.AWSCognitoAuth}
+	root := kindTarget(t, port, adapter)
+	src := readFile(t, filepath.Join(root, "adapters", "UploaderAuth.ts"))
+	spec := func(t *testing.T) string {
+		t.Helper()
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/UploaderAuth.spec.ts")
+		cmd.Dir = root
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	t.Run("Generates a working adapter", func(t *testing.T) {
+		for _, want := range []string{
+			`import { createPublicKey, verify } from "node:crypto";`,
+			"export class UploaderAuth extends UnimplementedTokenVerifier {",
+			"override async verify(token: string): Promise<Record<string, string> | undefined> {",
+			`this.#require("UPLOADER_AUTH_USER_POOL_ID")`,
+			`this.#require("UPLOADER_AUTH_CLIENT_ID")`,
+			`claims["token_use"] !== "id"`,
+			`claims["aud"]`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		if diagnostics := typeCheckDiagnostics(t, root); diagnostics != "" {
+			t.Errorf("expected no diagnostics, got:\n%s\n%s", diagnostics, src)
+		}
+	})
+
+	t.Run("The generated spec passes", func(t *testing.T) {
+		if out := spec(t); !strings.Contains(out, "# pass 11") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 11 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "UploaderAuth.spec.ts")))
+		}
+	})
+
+	for name, mutation := range map[string][2]string{
+		"The spec catches a missing signature check": {"if (!verify(", "if (false && !verify("},
+		"The spec catches a missing expiry check":    {"claims[\"exp\"] * 1000 <= this.#now()", "false"},
+		"The spec catches a missing issuer check":    {"claims[\"iss\"] !== issuer", "false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broken := strings.Replace(src, mutation[0], mutation[1], 1)
+			if broken == src {
+				t.Fatalf("%q was not found", mutation[0])
+			}
+			writeTarget(t, root, map[string]string{"adapters/UploaderAuth.ts": broken})
+			defer writeTarget(t, root, map[string]string{"adapters/UploaderAuth.ts": src})
+			if out := spec(t); strings.Contains(out, "# fail 0") {
+				t.Errorf("expected a failing test, got:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("Access tokens check the client_id claim", func(t *testing.T) {
+		access := adapter
+		access.Config = map[string]string{"token_use": "access"}
+		accessRoot := kindTarget(t, port, access)
+		got := readFile(t, filepath.Join(accessRoot, "adapters", "UploaderAuth.ts"))
+		if !strings.Contains(got, `claims["token_use"] !== "access"`) || !strings.Contains(got, `claims["client_id"]`) {
+			t.Errorf("expected an access token check in:\n%s", got)
+		}
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/UploaderAuth.spec.ts")
+		cmd.Dir = accessRoot
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "# fail 0") {
+			t.Errorf("expected the spec to pass, got err=%v:\n%s", err, out)
+		}
+	})
+
+	t.Run("Rejects an invalid config", func(t *testing.T) {
+		bad := adapter
+		bad.Config = map[string]string{"token_use": `id"); evil("`}
+		if err := ts_ast.GenerateAdapter(writeTS(t, ""), bad); err == nil || !strings.Contains(err.Error(), "token_use") {
+			t.Errorf("expected a token_use error, got %v", err)
+		}
+	})
+}

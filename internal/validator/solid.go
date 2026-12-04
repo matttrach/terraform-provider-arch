@@ -93,6 +93,12 @@ func ValidateCompositionRoot(root *ir.CompositionRoot) error {
 			return fmt.Errorf("composition root %s runs use case %q, which it does not wire: add it to use_cases",
 				root.Name, root.Entry.UseCase)
 		}
+		if root.Entry.Auth != "" && root.Entry.Kind != ir.EntryLambdaHTTP {
+			return fmt.Errorf("composition root %s has entry auth, which only a %s entry supports", root.Name, ir.EntryLambdaHTTP)
+		}
+		if root.Entry.Auth != "" && !isExportedIdentifier(root.Entry.Auth) {
+			return fmt.Errorf("composition root %s has entry auth %q, which is not an exported identifier", root.Name, root.Entry.Auth)
+		}
 	}
 	return nil
 }

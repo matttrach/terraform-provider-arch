@@ -226,3 +226,87 @@ func TestGenerateCompositionRootLambdaHTTPEntry(t *testing.T) {
 		}
 	})
 }
+
+// gateTS is shaped like an adapter that verifies tokens, such as one of the aws_cognito_auth kind.
+const gateTS = `export class Gate {
+    async verify(token: string): Promise<Record<string, string> | undefined> {
+        return token === "good" ? { sub: "user-1" } : undefined;
+    }
+}
+`
+
+func TestGenerateCompositionRootLambdaHTTPAuth(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	root := t.TempDir()
+	writeTarget(t, root, map[string]string{
+		"package.json":         `{"type": "module"}`,
+		"tsconfig.json":        entryTSConfig(t),
+		"app/drive.mjs":        driveTS,
+		"application/Greet.ts": greetTS,
+		"application/Ping.ts":  pingTS,
+		"adapters/Gate.ts":     gateTS,
+	})
+	apiPath := filepath.Join(root, "app", "GuardedApi.ts")
+	api := ir.CompositionRoot{
+		Name:     "GuardedApi",
+		UseCases: []ir.UseCaseWiring{{Name: "Greet"}},
+		Entry:    &ir.Entry{Kind: ir.EntryLambdaHTTP, UseCase: "Greet", HasInput: true, HasOutput: true, Auth: "Gate"},
+	}
+	if err := ts_ast.GenerateCompositionRoot(apiPath, api); err != nil {
+		t.Fatal(err)
+	}
+	ping := ir.CompositionRoot{
+		Name:     "GuardedPing",
+		UseCases: []ir.UseCaseWiring{{Name: "Ping"}},
+		Entry:    &ir.Entry{Kind: ir.EntryLambdaHTTP, UseCase: "Ping", Auth: "Gate"},
+	}
+	if err := ts_ast.GenerateCompositionRoot(filepath.Join(root, "app", "GuardedPing.ts"), ping); err != nil {
+		t.Fatal(err)
+	}
+	src := readFile(t, apiPath)
+
+	t.Run("Generates handler", func(t *testing.T) {
+		for _, want := range []string{
+			`import { Gate } from "../adapters/Gate.ts";`,
+			"headers?: Record<string, string | undefined>;",
+			"await new Gate().verify(token)",
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		assertTypeChecks(t, root)
+	})
+
+	t.Run("Requires a valid bearer token", func(t *testing.T) {
+		json200 := map[string]string{"content-type": "application/json"}
+		unauthorized := httpResponse{401, json200, `{"kind":"unauthorized","message":"the request needs a valid bearer token"}`}
+		request := func(authorization string) map[string]any {
+			return map[string]any{"body": `{"name":"Ann","photo_id":"p1"}`, "headers": map[string]string{"authorization": authorization}}
+		}
+		got, _ := invoke(t, root, "GuardedApi.ts",
+			map[string]any{"body": `{"name":"Ann","photo_id":"p1"}`},
+			request("Bearer bad"),
+			request("good"),
+			request("Bearer good"),
+			request("bearer  good"),
+			map[string]any{"body": `{"name":""}`, "headers": map[string]string{"authorization": "Bearer good"}},
+		)
+		hello := httpResponse{200, json200, `{"message":"Hello, Ann","photo_id":"p1","at":"1970-01-01T00:00:00.000Z"}`}
+		want := []httpResponse{unauthorized, unauthorized, unauthorized, hello, hello,
+			{400, json200, `{"kind":"invalid_input","message":"name is empty"}`}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("responses mismatch (-want +got):\n%s", diff)
+		}
+
+		got, _ = invoke(t, root, "GuardedPing.ts", map[string]any{}, map[string]any{"headers": map[string]string{"authorization": "Bearer good"}})
+		if diff := cmp.Diff([]httpResponse{unauthorized, {StatusCode: 204, Headers: map[string]string{}}}, got); diff != "" {
+			t.Errorf("responses mismatch (-want +got):\n%s", diff)
+		}
+	})
+}

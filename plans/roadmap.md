@@ -175,6 +175,13 @@ flowchart LR
 - `aws_cognito_auth` kind (JWT verify) and auth on `lambda_http`.
 - Infra: user pool + client, and a test user created via `terraform_data`.
 - **E2E:** without a token → 401; with a token → upload succeeds.
+- **As built:**
+  - `aws_cognito_auth`: `Verify(token) -> optional map(string)`, RS256 JWT verification with `node:crypto` against the pool's JWKS (cached; an unknown `kid` refetches at most once a minute). Checks issuer, `token_use`, audience (`aud` for ID tokens, `client_id` for access tokens) and expiry. Setting `token_use` (`id` or `access`); environment `<NAME>_USER_POOL_ID` and `<NAME>_CLIENT_ID`. The generated spec signs tokens with keys it generates, offline.
+  - `entry.auth` on `lambda_http`: the handler reads `Authorization: Bearer <token>`, calls the adapter's `verify`, and responds 401 `unauthorized` without valid claims. The sidecar imports the adapter into the composition root. The validator rejects `auth` on other entry kinds.
+  - Example `adapter_cognito_auth` and acceptance test `TestAdapterCognitoAuth`.
+  - bird_photography: `TokenVerifier` port and `UploaderAuth` adapter guard the `Uploads` entry; `RequestUpload`'s spec says `jwt_bearer`. Infra: the `<name>-uploaders` user pool (admin-created users, Lite tier), a public client with the password and SRP flows, and the optional `uploader` user, created by `aws_cognito_user` rather than `terraform_data`. Function URL CORS allows `authorization`.
+  - Bootstrap: the permissions boundary allows `cognito-idp` on user pools tagged `arch-e2e=true`, so infra/bootstrap must be re-applied.
+  - E2E: no token → 401, a forged token → 401 (after a real JWKS fetch), then sign in with `InitiateAuth` (`USER_PASSWORD_AUTH`) and upload with the ID token.
 
 ## Phase E: Processing slice
 
@@ -258,7 +265,7 @@ flowchart LR
 | M16 E2E harness | none | Merged |
 | M17 Adapter-kind framework | v0.12.0 | Merged |
 | M18 S3 presign kind | v0.13.0 | In review |
-| M19 Cognito auth kind | v0.14.0 | Not started |
+| M19 Cognito auth kind | v0.14.0 | In review |
 | M20 S3 events and DynamoDB | v0.15.0 | Not started |
 | M21 Image metadata | v0.16.0 | Not started |
 | M22 Image transforms | v0.17.0 | Not started |

@@ -83,6 +83,9 @@ func TestAdapterResourceValidateConfig(t *testing.T) {
 			[]string{"Invalid Adapter Config"}},
 		{"aws_s3_presign rejects a leading slash in key_prefix", plan(withKind(kindData(defaultID, map[string]string{"key_prefix": "/uploads/"}), "aws_s3_presign")),
 			[]string{"Invalid Adapter Config"}},
+		{"aws_cognito_auth accepts access tokens", plan(withKind(kindData(defaultID, map[string]string{"token_use": "access"}), "aws_cognito_auth")), nil},
+		{"aws_cognito_auth rejects refresh tokens", plan(withKind(kindData(defaultID, map[string]string{"token_use": "refresh"}), "aws_cognito_auth")),
+			[]string{"Invalid Adapter Config"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -118,6 +121,11 @@ func TestAdapterResourceModifyPlanEnvironment(t *testing.T) {
 		{"A kind is rejected for Go", "go", kindData(defaultID, nil), types.MapNull(types.StringType), []string{"Configuration Error"}},
 		{"aws_s3_presign names its bucket variable after the adapter", "typescript", withKind(kindData(defaultID, nil), "aws_s3_presign"),
 			types.MapValueMust(types.StringType, map[string]attr.Value{"bucket": types.StringValue("PAYMENT_READER_SQL_BUCKET")}), nil},
+		{"aws_cognito_auth names its variables after the adapter", "typescript", withKind(kindData(defaultID, nil), "aws_cognito_auth"),
+			types.MapValueMust(types.StringType, map[string]attr.Value{
+				"user_pool_id": types.StringValue("PAYMENT_READER_SQL_USER_POOL_ID"),
+				"client_id":    types.StringValue("PAYMENT_READER_SQL_CLIENT_ID"),
+			}), nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

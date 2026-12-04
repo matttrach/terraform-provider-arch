@@ -54,6 +54,7 @@ type useCaseWiringModel struct {
 type entryModel struct {
 	Kind    types.String `tfsdk:"kind"`
 	UseCase types.String `tfsdk:"use_case"`
+	Auth    types.String `tfsdk:"auth"`
 }
 
 type compositionRootResourceModel struct {
@@ -133,6 +134,15 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 						Validators:          []schemavalidator.String{names.ExportedIdentifier()},
 						MarkdownDescription: "The use case to run, one of `use_cases`.",
 						Required:            true,
+					},
+					"auth": schema.StringAttribute{
+						Validators: []schemavalidator.String{names.ExportedIdentifier()},
+						MarkdownDescription: "The adapter that authenticates requests (`lambda_http` only), such as one of the " +
+							"`aws_cognito_auth` kind: its port declares `Verify(token string)` returning an optional " +
+							"`map(string)`. A request whose `Authorization` header isn't `Bearer <token>`, with a token the adapter " +
+							"verifies, responds 401 with kind `unauthorized` before the use case runs. The handler imports the " +
+							"adapter from `adapters/<auth>.ts` and constructs it with no arguments.",
+						Optional: true,
 					},
 				},
 			},
@@ -366,7 +376,7 @@ func compositionRootIR(ctx context.Context, data compositionRootResourceModel, d
 	if hasEntry(data) {
 		var entry entryModel
 		diags.Append(data.Entry.As(ctx, &entry, basetypes.ObjectAsOptions{})...)
-		root.Entry = &ir.Entry{Kind: entry.Kind.ValueString(), UseCase: entry.UseCase.ValueString()}
+		root.Entry = &ir.Entry{Kind: entry.Kind.ValueString(), UseCase: entry.UseCase.ValueString(), Auth: entry.Auth.ValueString()}
 	}
 	if data.UseCases.IsNull() || data.UseCases.IsUnknown() {
 		return root

@@ -34,3 +34,13 @@ variable "permissions_boundary" {
   description = "The ARN of the permissions boundary attached to every IAM role the deployment creates. Null for none."
   default     = null
 }
+
+variable "uploader" {
+  type = object({
+    username = string
+    password = string
+  })
+  description = "An uploader to create in the user pool, with a permanent password of at least 12 characters with a lowercase and an uppercase letter, a digit and a symbol. Null for none."
+  default     = null
+  sensitive   = true
+}

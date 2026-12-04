@@ -285,6 +285,38 @@ func TestCompositionRootResourceCreate(t *testing.T) {
 			},
 		},
 		{
+			"A lambda_http entry with auth writes it",
+			newFit("typescript", nil),
+			getEntryCreateRequest(t, []string{"lambda_http", "IssueRefund", "StaffAuth"}),
+			resource.CreateResponse{State: tfsdk.State{
+				Raw: getEntryObjectValue(t, rootTSID, rootName, defaultWirings, []string{"lambda_http", "IssueRefund", "StaffAuth"}, getFragmentsValue(t, []map[string]string{
+					{"path": rootTSPath, "symbol": "RefundsAPI", "start_line": "3", "end_line": "12"},
+					{"path": rootTSPath, "symbol": "createRefundsAPI", "start_line": "14", "end_line": "23"},
+					{"path": rootTSPath, "symbol": "handler", "start_line": "25", "end_line": "34"},
+				}), false),
+				Schema: getResourceSchema().Schema,
+			}},
+			func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				assertWorkflow(t, ws, true)
+				want := &ir.Entry{Kind: "lambda_http", UseCase: "IssueRefund", Auth: "StaffAuth"}
+				if diff := cmp.Diff(want, code.CompositionRoots[defaultTarget+"/"+rootTSPath].Entry); diff != "" {
+					t.Errorf("written entry mismatch (-want +got):\n%s", diff)
+				}
+			},
+		},
+		{
+			"Auth on a cli entry fails validation",
+			newFit("typescript", nil),
+			getEntryCreateRequest(t, []string{"cli", "IssueRefund", "StaffAuth"}),
+			withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
+				`composition root RefundsAPI has entry auth, which only a lambda_http entry supports`),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				if len(ws.Opened) != 0 {
+					t.Errorf("expected no staging workspace, got %v", ws.Opened)
+				}
+			},
+		},
+		{
 			"An entry for an unwired use case fails validation",
 			newFit("typescript", nil),
 			getEntryCreateRequest(t, []string{"cli", "GetRefund"}),
@@ -686,16 +718,22 @@ func getEntryType() tftypes.Object {
 	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
 		"kind":     tftypes.String,
 		"use_case": tftypes.String,
+		"auth":     tftypes.String,
 	}}
 }
 
-// getEntryValue builds an entry from {kind, use_case}; nil is null.
+// getEntryValue builds an entry from {kind, use_case} or {kind, use_case, auth}; nil is null.
 func getEntryValue(entry []string) tftypes.Value {
 	if entry == nil {
 		return tftypes.NewValue(getEntryType(), nil)
 	}
+	auth := tftypes.NewValue(tftypes.String, nil)
+	if len(entry) > 2 {
+		auth = tftypes.NewValue(tftypes.String, entry[2])
+	}
 	return tftypes.NewValue(getEntryType(), map[string]tftypes.Value{
 		"kind":     tftypes.NewValue(tftypes.String, entry[0]),
 		"use_case": tftypes.NewValue(tftypes.String, entry[1]),
+		"auth":     auth,
 	})
 }

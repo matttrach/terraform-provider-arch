@@ -48,6 +48,7 @@ func TestBirdPhotography(t *testing.T) {
 	}
 	id := runID()
 	name := namePrefix + id
+	signer := newUploader(t, id)
 
 	repoRoot, err := util.GetRepoRoot(t)
 	if err != nil {
@@ -72,6 +73,7 @@ func TestBirdPhotography(t *testing.T) {
 			runIDTag:     id,
 			createdAtTag: strconv.FormatInt(time.Now().Unix(), 10),
 		},
+		"uploader": signer,
 	}
 	if err := writeJSON(varFile, vars); err != nil {
 		t.Fatalf("Error writing %s: %s", varFile, err)
@@ -116,12 +118,31 @@ func TestBirdPhotography(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error reading the uploads_url output: %s", err)
 	}
+	clientID, err := terraform.OutputE(t, options, "user_pool_client_id")
+	if err != nil {
+		t.Fatalf("Error reading the user_pool_client_id output: %s", err)
+	}
 
 	t.Run("upload", func(t *testing.T) {
-		testUpload(t, uploadsURL)
+		t.Run("rejects a request without a token", func(t *testing.T) {
+			status, body := postJSON(t, uploadsURL, "", `{"file_name":"horned-lark.jpg","content_type":"image/jpeg"}`)
+			if status != http.StatusUnauthorized || !strings.Contains(body, `"kind":"unauthorized"`) {
+				t.Errorf("Expected 401 unauthorized, got %d: %s", status, body)
+			}
+		})
+		// The header names a key the user pool doesn't have, so the handler fetches the pool's
+		// keys and then rejects the token.
+		t.Run("rejects a forged token", func(t *testing.T) {
+			forged := "eyJhbGciOiJSUzI1NiIsImtpZCI6ImZvcmdlZCJ9.e30.c2ln"
+			status, body := postJSON(t, uploadsURL, forged, `{"file_name":"horned-lark.jpg","content_type":"image/jpeg"}`)
+			if status != http.StatusUnauthorized {
+				t.Errorf("Expected 401, got %d: %s", status, body)
+			}
+		})
+		testUpload(t, uploadsURL, signIn(t, region, clientID, signer))
 	})
 
-	// M19+ add their checks here (sign-in, catalogue, custom domain, ...).
+	// M20+ add their checks here (catalogue, custom domain, ...).
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)

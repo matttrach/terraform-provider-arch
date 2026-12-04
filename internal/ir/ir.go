@@ -324,6 +324,9 @@ type Entry struct {
 	UseCase   string
 	HasInput  bool
 	HasOutput bool
+	// Auth names the adapter that verifies a lambda_http request's bearer token; "" for none. Its
+	// verify(token) resolves to the token's claims, or to undefined when the token isn't valid.
+	Auth string
 }
 
 // UseCaseWiring names a use case and the adapter injected into each of its dependencies.
