@@ -74,6 +74,7 @@ test/
 | `TestUseCaseDependencyRule` (`use_case/dependency_rule`) | `use_case_basic` | go, typescript | `go_target`, `ts_target` |
 | `TestUseCaseInvariants` (`use_case/invariants`) | `use_case_invariants` | go, typescript | `go_target`, `ts_target` |
 | `TestUseCaseEdge` (`use_case/edge`) | `use_case_edge` | go, typescript | `go_target`, `ts_target` |
+| `TestUseCaseDrift` (`use_case/drift`) | `use_case_basic` | go, typescript | `go_target`, `ts_target` |
 | `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
 | `TestMultiRepoAliases` (`multi_repo/aliases`) | `multi_repo` | go, typescript | `go_target`, `ts_target` |
 | `TestMultiRepoMonorepo` (`multi_repo/monorepo`) | `multi_repo` | go | `go_target` |
