@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,9 @@ import (
 
 // HTTPJSON calls a JSON HTTP API with fetch.
 const HTTPJSON = "http_json"
+
+// AWSS3Presign signs S3 presigned POSTs with node:crypto.
+const AWSS3Presign = "aws_s3_presign"
 
 // Setting is one key of an adapter's `config`.
 type Setting struct {
@@ -52,7 +56,10 @@ type Kind struct {
 	Methods     []ir.Method // the port methods the kind implements
 }
 
-var stringType = ir.FieldType{Kind: ir.KindString}
+var (
+	stringType    = ir.FieldType{Kind: ir.KindString}
+	stringMapType = ir.FieldType{Kind: ir.KindMap, Elem: &stringType}
+)
 
 var registry = map[string]Kind{
 	HTTPJSON: {
@@ -73,6 +80,50 @@ var registry = map[string]Kind{
 		Methods: []ir.Method{
 			{Name: "Get", Params: []ir.Param{{Name: "path", Type: stringType}}, Returns: &stringType, ReturnsOptional: true},
 			{Name: "Post", Params: []ir.Param{{Name: "path", Type: stringType}, {Name: "body", Type: stringType}}, Returns: &stringType},
+		},
+	},
+	AWSS3Presign: {
+		Name: AWSS3Presign,
+		Description: "Signs S3 presigned POSTs, so a browser uploads a file straight to a bucket. `PostUrl()` resolves to " +
+			"the URL to POST the form to; `PresignPost(file_name, content_type)` resolves to the form's fields, with the key " +
+			"`<key_prefix><timestamp>-<file_name>` (the file name reduced to letters, digits, `.`, `_` and `-`). The POST " +
+			"is limited to one of `content_types` and to `max_bytes`, and `PresignPost` rejects any other content type. It " +
+			"signs with the AWS credentials and region of the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, " +
+			"`AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda sets, using `node:crypto` and no AWS SDK. The " +
+			"credentials need `s3:PutObject` on the bucket.",
+		Settings: []Setting{
+			{
+				Name:        "content_types",
+				Description: "The content types a POST may upload, separated by commas.",
+				Default:     "image/jpeg",
+				Check:       contentTypes,
+			},
+			{
+				Name:        "max_bytes",
+				Description: "The largest file a POST may upload, in bytes (1 to 5368709120).",
+				Default:     "26214400",
+				Check:       intBetween(1, 5368709120),
+			},
+			{
+				Name:        "expires_seconds",
+				Description: "How long a presigned POST is valid, in seconds (1 to 604800).",
+				Default:     "900",
+				Check:       intBetween(1, 604800),
+			},
+			{
+				Name:        "key_prefix",
+				Description: "The prefix of every key, such as a directory (letters, digits, `/`, `.`, `_` and `-`).",
+				Default:     "uploads/",
+				Check:       keyPrefix,
+			},
+		},
+		Env: []EnvVar{{
+			Key:         "bucket",
+			Description: "The name of the bucket the POST uploads to.",
+		}},
+		Methods: []ir.Method{
+			{Name: "PostUrl", Returns: &stringType},
+			{Name: "PresignPost", Params: []ir.Param{{Name: "file_name", Type: stringType}, {Name: "content_type", Type: stringType}}, Returns: &stringMapType},
 		},
 	},
 }
@@ -178,9 +229,9 @@ func (k Kind) settingNames() string {
 	return strings.Join(names, ", ")
 }
 
-func intBetween(lo, hi int) func(string) error {
+func intBetween(lo, hi int64) func(string) error {
 	return func(v string) error {
-		n, err := strconv.Atoi(v)
+		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
 			return fmt.Errorf("%q is not a whole number", v)
 		}
@@ -189,4 +240,37 @@ func intBetween(lo, hi int) func(string) error {
 		}
 		return nil
 	}
+}
+
+var (
+	contentTypePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$`)
+	keyPrefixPattern   = regexp.MustCompile(`^[A-Za-z0-9/._-]*$`)
+)
+
+// ContentTypes splits a content_types setting into its content types.
+func ContentTypes(v string) []string {
+	var types []string
+	for _, t := range strings.Split(v, ",") {
+		types = append(types, strings.TrimSpace(t))
+	}
+	return types
+}
+
+// contentTypes accepts a comma-separated list of lowercase content types, such as image/jpeg.
+func contentTypes(v string) error {
+	for _, t := range ContentTypes(v) {
+		if !contentTypePattern.MatchString(t) {
+			return fmt.Errorf("%q is not a lowercase content type, such as image/jpeg", t)
+		}
+	}
+	return nil
+}
+
+// keyPrefix accepts an S3 key prefix made of letters, digits, '/', '.', '_' and '-', which must
+// not start with '/'.
+func keyPrefix(v string) error {
+	if !keyPrefixPattern.MatchString(v) || strings.HasPrefix(v, "/") || len(v) > 512 {
+		return fmt.Errorf("%q must use only letters, digits, '/', '.', '_' and '-', not start with '/', and be at most 512 characters", v)
+	}
+	return nil
 }
