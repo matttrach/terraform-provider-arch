@@ -122,10 +122,6 @@ func TestBirdPhotography(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error reading the user_pool_client_id output: %s", err)
 	}
-	bucket, err := terraform.OutputE(t, options, "originals_bucket")
-	if err != nil {
-		t.Fatalf("Error reading the originals_bucket output: %s", err)
-	}
 	table, err := terraform.OutputE(t, options, "photos_table")
 	if err != nil {
 		t.Fatalf("Error reading the photos_table output: %s", err)
@@ -151,15 +147,16 @@ func TestBirdPhotography(t *testing.T) {
 		uploaded = testUpload(t, uploadsURL, signIn(t, region, clientID, signer))
 	})
 
-	// The originals bucket notifies the processor of the upload, which records it.
+	// The originals bucket notifies the processor of the upload, which describes it from its
+	// metadata and records it.
 	t.Run("processing", func(t *testing.T) {
 		if uploaded == "" {
 			t.Skip("Nothing was uploaded")
 		}
-		testProcessing(t, region, bucket, table, uploaded)
+		testProcessing(t, region, table, uploaded)
 	})
 
-	// M21+ add their checks here (catalogue, custom domain, ...).
+	// M22+ add their checks here (catalogue, custom domain, ...).
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)

@@ -145,7 +145,9 @@ func postForm(t *testing.T, form presignedPost, file []byte) (int, http.Header, 
 	return resp.StatusCode, resp.Header, string(body)
 }
 
-// testJPEG encodes a small gradient as a JPEG.
+// testJPEG encodes a small gradient as a JPEG, with the IPTC metadata a photographer's catalog
+// writes: the title testTitle and the keywords testKeywords, in a Photoshop APP13 segment right
+// after the start of image.
 func testJPEG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
@@ -158,5 +160,29 @@ func testJPEG(t *testing.T) []byte {
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
 		t.Fatal(err)
 	}
-	return buf.Bytes()
+	encoded := buf.Bytes()
+	var iim []byte
+	dataset := func(number byte, value string) {
+		iim = append(iim, 0x1c, 2, number, byte(len(value)>>8), byte(len(value)))
+		iim = append(iim, value...)
+	}
+	dataset(5, testTitle)
+	for _, keyword := range testKeywords {
+		dataset(25, keyword)
+	}
+	resource := append([]byte("Photoshop 3.0\x008BIM\x04\x04\x00\x00"), byte(len(iim)>>24), byte(len(iim)>>16), byte(len(iim)>>8), byte(len(iim)))
+	resource = append(resource, iim...)
+	if len(iim)%2 == 1 {
+		resource = append(resource, 0)
+	}
+	segment := append([]byte{0xff, 0xed, byte((len(resource) + 2) >> 8), byte(len(resource) + 2)}, resource...)
+	out := append([]byte{}, encoded[:2]...)
+	out = append(out, segment...)
+	return append(out, encoded[2:]...)
 }
+
+// testTitle and testKeywords are the IPTC metadata of the test JPEG. The processor takes the
+// species from the first keyword.
+const testTitle = "Horned Lark in Texas"
+
+var testKeywords = []string{"Horned Lark", "lark"}
