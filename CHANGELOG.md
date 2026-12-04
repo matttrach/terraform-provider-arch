@@ -1,3 +1,18 @@
+## 0.4.0 (Unreleased)
+
+FEATURES:
+
+* **New Resource:** `arch_project` scaffolds the provider's `target_path` as a new project, so code can be generated into an empty directory. Go gets a `go.mod`; TypeScript gets a `package.json` (with optional npm `workspaces`), a `tsconfig.json` and a `node:test` harness under `test/`, and `npm install` runs in staging unless `install = false`. Existing files are never overwritten, the new project's own suite must pass before anything is written, and destroy removes only the files it wrote that are unchanged, plus installed dependencies.
+* Version catalog: the Go version and npm dependency versions written into scaffolded projects are pinned in one place and reported in `arch_project.versions`.
+
+ENHANCEMENTS:
+
+* Destroying the last generated file in a directory also removes the directories it leaves empty, so a destroyed project or domain leaves no empty `domain/<domain>/` behind.
+
+NOTES:
+
+* Resources generating into a scaffolded project should `depends_on` its `arch_project`, so the project is created first and removed last.
+
 ## 0.3.0 (Unreleased)
 
 FEATURES:
