@@ -37,6 +37,10 @@ const AWSCognitoAuth = "aws_cognito_auth"
 // AWSDynamoDBRepository stores string maps in an Amazon DynamoDB table with fetch and node:crypto.
 const AWSDynamoDBRepository = "aws_dynamodb_repository"
 
+// AWSS3ImageMetadata reads the IPTC, XMP and EXIF metadata of JPEGs in Amazon S3 with fetch and
+// node:crypto.
+const AWSS3ImageMetadata = "aws_s3_image_metadata"
+
 // Setting is one key of an adapter's `config`.
 type Setting struct {
 	Name        string
@@ -178,6 +182,31 @@ var registry = map[string]Kind{
 			{Name: "List", Returns: &listOfStringMapType},
 		},
 	},
+	AWSS3ImageMetadata: {
+		Name: AWSS3ImageMetadata,
+		Description: "Reads the metadata of JPEG photos in Amazon S3. `Describe(bucket, key)` gets the object and resolves " +
+			"to a map of strings: `photo_id` (the first 12 hex digits of the SHA-1 of the key), `source_key`, `title` " +
+			"(IPTC Object Name, then XMP `dc:title`, then EXIF Image Description, then a title made from the file name), " +
+			"`description` (IPTC Caption, then XMP `dc:description`, then `Photograph of <title>`), `species` (the first " +
+			"keyword, else the title), `species_slug` (the species in lowercase with runs of other characters than " +
+			"`a-z` and `0-9` turned into `-`, else `fallback_slug`), `keywords` (a JSON array of the IPTC Keywords, else " +
+			"the XMP `dc:subject`, species first and without duplicates), `taken_at` (EXIF Date Time Original, else the " +
+			"current time) and, when the photo has them, `camera` (EXIF Make and Model), `lens` (EXIF Lens Model), " +
+			"`width` and `height`. A file that isn't a JPEG, or has no metadata, gets the fallbacks. It reads the " +
+			"metadata itself, with no image library, and calls S3 with `fetch`, signing with the AWS credentials and " +
+			"region of the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, " +
+			"`AWS_REGION`), which AWS Lambda sets, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_S3` overrides " +
+			"the endpoint, with path-style URLs. The credentials need `s3:GetObject` on the objects.",
+		Settings: []Setting{{
+			Name:        "fallback_slug",
+			Description: "The `species_slug` of a species with no letters or digits from `a-z` and `0-9` (lowercase words of `a-z` and `0-9` joined by `-`).",
+			Default:     "bird",
+			Check:       slug,
+		}},
+		Methods: []ir.Method{
+			{Name: "Describe", Params: []ir.Param{{Name: "bucket", Type: stringType}, {Name: "key", Type: stringType}}, Returns: &stringMapType},
+		},
+	},
 }
 
 // Names lists the kinds, sorted.
@@ -312,7 +341,16 @@ var (
 	contentTypePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$`)
 	keyPrefixPattern     = regexp.MustCompile(`^[A-Za-z0-9/._-]*$`)
 	attributeNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,254}$`)
+	slugPattern          = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
+
+// slug accepts lowercase words of a-z and 0-9 joined by single dashes, of at most 64 characters.
+func slug(v string) error {
+	if !slugPattern.MatchString(v) || len(v) > 64 {
+		return fmt.Errorf("%q must be lowercase words of a-z and 0-9 joined by '-', such as bird, of at most 64 characters", v)
+	}
+	return nil
+}
 
 // attributeName accepts a DynamoDB attribute name made of letters, digits, '_', '.' and '-', which
 // starts with a letter or '_', of at most 255 characters.
