@@ -1,4 +1,4 @@
-// Copyright (c) matttrach
+// Copyright matttrach 2026
 
 // Package lockid computes the SHA-256 lock IDs that tie generated code to its behavior specification.
 //

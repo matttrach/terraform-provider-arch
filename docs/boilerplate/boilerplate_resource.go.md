@@ -1,5 +1,5 @@
 ```Go
-// Copyright (c) matttrach
+// Copyright matttrach 2026
 
 package arch_boilerplate
 

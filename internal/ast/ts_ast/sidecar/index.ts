@@ -1,5 +1,5 @@
 /**
- * Copyright (c) matttrach
+ * Copyright matttrach 2026
  */
 
 import { DiagnosticCategory, ExpressionStatement, Node, Project, SourceFile, SyntaxKind, ts } from "ts-morph";

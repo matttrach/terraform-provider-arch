@@ -1,4 +1,4 @@
-// Copyright (c) matttrach
+// Copyright matttrach 2026
 
 // Package workspace_client wraps the transactional staging workflow
 // (lock, copy, verify, commit, cleanup) behind a small interface so resources
