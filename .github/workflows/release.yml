@@ -5,8 +5,9 @@ name: Release
 # Conventional Commit titles of the pull requests merged since the last release: it bumps the
 # version in .release-please-manifest.json and version.txt, and adds the changes to
 # CHANGELOG.md. Merging that pull request makes release-please tag the release and create its
-# GitHub release. GoReleaser then attaches the provider's builds to it, and the e2e workflow runs
-# against it. See RELEASING.md.
+# GitHub release as a draft. GoReleaser then attaches the provider's builds to the draft and
+# publishes it (the repository has immutable releases, so files can't be added after publishing),
+# and the e2e workflow runs against it. See RELEASING.md.
 on:
   push:
     branches:
@@ -63,8 +64,9 @@ jobs:
       - run: make sidecar
       # Releases are not GPG signed and are not published to the Terraform
       # Registry yet; the GitHub release carries the zips, SHA256SUMS and manifest.
-      # release-please already created the release with its notes, which goreleaser
-      # keeps, only adding the files.
+      # release-please already created the release as a draft with its notes.
+      # goreleaser uploads the files to that draft, keeps the notes, and publishes it
+      # (use_existing_draft in .goreleaser.yml).
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:

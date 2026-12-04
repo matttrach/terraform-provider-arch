@@ -23,10 +23,12 @@ flowchart LR
    changes since the last release to `CHANGELOG.md`.
 3. To release, merge the release pull request. Review its `CHANGELOG.md` entry first; you can edit
    it in the pull request before merging.
-4. release-please then tags the merge commit `vX.Y.Z` and creates the GitHub release with the
+4. release-please then tags the merge commit `vX.Y.Z` and creates a draft GitHub release with the
    changelog entry as its notes.
-5. In the same workflow run, GoReleaser builds the provider and uploads the zips, `SHA256SUMS` and
-   the registry manifest to that release. It keeps release-please's notes.
+5. In the same workflow run, GoReleaser builds the provider, uploads the zips, `SHA256SUMS` and
+   the registry manifest to that draft, and publishes it. It keeps release-please's notes. The
+   repository has immutable releases, so files can only be added while the release is a draft;
+   once published, a release and its tag can't change.
 6. Last, the workflow calls the e2e workflow on the release commit. It waits for a reviewer in the
    `e2e` environment; approve it in the run, or reject it to skip the AWS deploy.
 
@@ -57,3 +59,6 @@ To release a specific version instead, add a `Release-As: X.Y.Z` footer to a com
 - The `GITHUB_TOKEN` needs permission to create pull requests. `infra/github` sets it
   (`can_approve_pull_request_reviews`).
 - Releases aren't GPG signed or published to the Terraform Registry yet.
+- If GoReleaser fails, the release stays a draft. Fix the cause and re-run the failed job; it
+  finds the same draft again. Don't publish the draft by hand, since a published release can't
+  get its files afterwards.

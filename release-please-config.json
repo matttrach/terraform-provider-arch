@@ -3,6 +3,8 @@
   "release-type": "simple",
   "include-v-in-tag": true,
   "include-component-in-tag": false,
+  "draft": true,
+  "force-tag-creation": true,
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": false,
   "bootstrap-sha": "df6856f6a3fbcf806d74359fa69596f0481deb3a",
