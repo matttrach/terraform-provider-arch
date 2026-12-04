@@ -1,3 +1,17 @@
+## 0.12.0 (Unreleased)
+
+FEATURES:
+
+* `arch_adapter`: new `kind` and `config` attributes give a TypeScript adapter behavior. A kind implements a fixed set of methods, and the port must declare each of them with the kind's signature, as the generated methods are `override`s of `Unimplemented<Port>`. The port's other methods stay unimplemented. An unknown kind, or a config key or value the kind doesn't accept, fails at plan time.
+* `arch_adapter`: new kind `http_json` calls a JSON HTTP API with `fetch`. It implements `Get(path)`, which returns the body, or nothing on a 404, and `Post(path, body)`, which sends the body as JSON and returns the response body. Any other non-2xx status rejects. The base URL comes from the `<NAME>_BASE_URL` environment variable, read when a request is made. The config key `timeout_ms` (1 to 900000, default 10000) aborts slower requests.
+* `arch_adapter`: an adapter with a kind gets a generated spec, `adapters/<Name>.spec.ts`, which tests it against a fake `fetch`, so the provider's TDD verification runs it. Removing the kind removes the spec.
+* `arch_adapter`: new computed `environment` attribute maps each environment variable the kind reads, by key, to its name (for `http_json`, `{ base_url = "<NAME>_BASE_URL" }`). It is null without a kind, and can be passed to a Lambda function's environment.
+
+NOTES:
+
+* Adapter kinds are TypeScript only: a Go provider rejects `kind`. More kinds (AWS SDK clients, image processing) are planned.
+* Kind adapters use Node's types, so the project's dependencies must be installed (`arch_project`'s `install = true`).
+
 ## 0.11.0 (Unreleased)
 
 FEATURES:

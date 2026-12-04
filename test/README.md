@@ -70,6 +70,7 @@ test/
 | `TestUseCaseTypescript` (`use_case/typescript`) | `use_case_basic` | typescript | `ts_target` |
 | `TestAdapterBasic` (`adapter/basic`) | `adapter_basic` | go | `go_target` |
 | `TestAdapterTypescript` (`adapter/typescript`) | `adapter_basic` | typescript | `ts_target` |
+| `TestAdapterHTTPJSON` (`adapter/http_json`) | `adapter_http_json` | typescript | none: `arch_project` scaffolds the target |
 | `TestCompositionRootBasic` (`composition_root/basic`) | `composition_root_basic` | go | `go_target` |
 | `TestCompositionRootTypescript` (`composition_root/typescript`) | `composition_root_basic` | typescript | `ts_target` |
 | `TestCompositionRootCLI` (`composition_root/cli`) | `composition_root_cli` | typescript | none: `arch_project` scaffolds the target |
@@ -92,6 +93,7 @@ test/
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
 The adapter tests also check that the adapter builds on `Unimplemented<Port>` and declares it implements its port.
+The http_json adapter test checks the adapter calls `fetch` with the configured timeout, has a generated spec and that the `environment` output names its base URL variable, and runs the project suite. It removes the kind and checks the adapter is a stub again, the spec is removed, the environment is null, the suite still passes and the plan is empty.
 The project test starts from a target directory that doesn't exist and checks that destroy leaves it empty.
 The entity fields test checks the generated fields, runs the project suite (which type checks the entities), then adds a field and checks the entity is regenerated in place with an empty plan after.
 The entity constraints test checks the generated `Validate` methods, value object constructors and validation error types, then adds a hand-written test to the target that checks each constraint fails with the right error, and runs the project suite. It removes that test, drops the entity's constraints and checks the validation error type is removed.

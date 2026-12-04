@@ -150,6 +150,9 @@ type CodeClient interface {
 	WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error
 	// WriteAdapter upserts the adapter's declarations in the file at path, creating it if needed.
 	WriteAdapter(path string, language string, adapter ir.Adapter) error
+	// WriteAdapterTest upserts the spec of an adapter with a kind, named after the adapter, in the
+	// file at path, creating it if needed. Kinds are TypeScript only.
+	WriteAdapterTest(path string, language string, adapter ir.Adapter) error
 	// WriteCompositionRoot upserts every one of the root's CompositionRootSymbols in the file
 	// at path, creating it if needed. An entry's use case must have an execute method in the
 	// target (application/<UseCase>.ts beside the root's directory); its shape fills in the entry's

@@ -232,6 +232,19 @@ func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.Use
 	return nil
 }
 
+func (c *OsCodeClient) WriteAdapterTest(path string, language string, adapter ir.Adapter) error {
+	if language != "typescript" {
+		return fmt.Errorf("adapter kinds are TypeScript only; adapter %s is %s", adapter.Name, language)
+	}
+	if err := ensureDir(path); err != nil {
+		return err
+	}
+	if err := upsertTS(path, []string{adapter.Name}, func() error { return ts_ast.GenerateAdapterTest(path, adapter) }); err != nil {
+		return fmt.Errorf("TS AST test error: %w", err)
+	}
+	return nil
+}
+
 func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Adapter) error {
 	if language == "typescript" {
 		if err := ensureDir(path); err != nil {
@@ -241,6 +254,9 @@ func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Ada
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
+	}
+	if adapter.Kind != "" {
+		return fmt.Errorf("adapter kinds are TypeScript only; adapter %s is %s", adapter.Name, language)
 	}
 	// The port lives in adapter.Module when set, otherwise in the target's own module (read from its go.mod).
 	modulePath, err := portImportPath(path, adapter.Module)
@@ -420,8 +436,12 @@ func (c *OsCodeClient) Remove(path string, symbol string) error {
 	return nil
 }
 
-// removeTS removes symbol through the sidecar, and deletes the file if only imports remain.
+// removeTS removes symbol through the sidecar, and deletes the file if only imports remain. A
+// missing file has nothing to remove.
 func removeTS(path string, symbol string) error {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil
+	}
 	removed, empty, err := ts_ast.RemoveSymbol(path, symbol)
 	if err != nil {
 		return fmt.Errorf("TS AST error: %w", err)

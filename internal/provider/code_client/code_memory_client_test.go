@@ -242,3 +242,20 @@ func TestMemoryCodeClient_WriteUseCaseTestRecordsTheScenarios(t *testing.T) {
 		t.Errorf("TestScenarios mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestMemoryCodeClient_WriteAdapterTestRecordsTheFragment(t *testing.T) {
+	client := &c.MemoryCodeClient{}
+	path := "adapters/WeatherAPI.spec.ts"
+	adapter := ir.Adapter{Name: "WeatherAPI", Port: "WeatherClient", Domain: "weather", Type: "http", Kind: "http_json"}
+	for i := 0; i < 2; i++ {
+		if err := client.WriteAdapterTest(path, "typescript", adapter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := client.Locate(path, "WeatherAPI"); err != nil {
+		t.Fatalf("locate: %v", err)
+	}
+	if got := client.AdapterTests[path]; got.Kind != "http_json" {
+		t.Errorf("expected the adapter to be recorded, got %+v", got)
+	}
+}

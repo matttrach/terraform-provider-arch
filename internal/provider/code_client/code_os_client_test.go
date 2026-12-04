@@ -821,3 +821,36 @@ func readFile(t *testing.T, path string) string {
 	}
 	return string(b)
 }
+
+func TestOsCodeClient_TypeScriptWriteAdapterTestUpserts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "adapters", "WeatherAPI.spec.ts")
+	client := &c.OsCodeClient{}
+	adapter := ir.Adapter{Name: "WeatherAPI", Port: "WeatherClient", Domain: "weather", Type: "http", Kind: "http_json"}
+
+	for i := 0; i < 2; i++ {
+		if err := client.WriteAdapterTest(path, "typescript", adapter); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	src := readFile(t, path)
+	if n := strings.Count(src, `describe("WeatherAPI", () => {`); n != 1 {
+		t.Errorf("expected exactly one WeatherAPI block, got %d:\n%s", n, src)
+	}
+	if !strings.Contains(src, `import { WeatherAPI } from "./WeatherAPI.ts";`) {
+		t.Errorf("expected the adapter import:\n%s", src)
+	}
+	if err := client.Remove(path, "WeatherAPI"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s to be deleted, got err=%v", path, err)
+	}
+}
+
+func TestOsCodeClient_WriteAdapterTestRejectsGo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "adapters", "weather_api_test.go")
+	adapter := ir.Adapter{Name: "WeatherAPI", Port: "WeatherClient", Domain: "weather", Type: "http", Kind: "http_json"}
+	if err := (&c.OsCodeClient{}).WriteAdapterTest(path, "go", adapter); err == nil || !strings.Contains(err.Error(), "TypeScript") {
+		t.Errorf("expected a TypeScript only error, got %v", err)
+	}
+}

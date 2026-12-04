@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -24,11 +25,12 @@ import (
 )
 
 var (
-	_ resource.Resource                 = &adapterResource{}
-	_ resource.ResourceWithConfigure    = &adapterResource{}
-	_ resource.ResourceWithModifyPlan   = &adapterResource{}
-	_ resource.ResourceWithImportState  = &adapterResource{}
-	_ resource.ResourceWithUpgradeState = &adapterResource{}
+	_ resource.Resource                   = &adapterResource{}
+	_ resource.ResourceWithConfigure      = &adapterResource{}
+	_ resource.ResourceWithModifyPlan     = &adapterResource{}
+	_ resource.ResourceWithImportState    = &adapterResource{}
+	_ resource.ResourceWithUpgradeState   = &adapterResource{}
+	_ resource.ResourceWithValidateConfig = &adapterResource{}
 )
 
 func NewAdapterResource() resource.Resource {
@@ -43,14 +45,17 @@ type adapterResource struct {
 }
 
 type adapterResourceModel struct {
-	ID        types.String `tfsdk:"id"`
-	Name      types.String `tfsdk:"name"`
-	Domain    types.String `tfsdk:"domain"`
-	Port      types.String `tfsdk:"port"`
-	Module    types.String `tfsdk:"module"`
-	Type      types.String `tfsdk:"type"`
-	Fragments types.List   `tfsdk:"fragments"`
-	Drift     types.List   `tfsdk:"drift"`
+	ID          types.String `tfsdk:"id"`
+	Name        types.String `tfsdk:"name"`
+	Domain      types.String `tfsdk:"domain"`
+	Port        types.String `tfsdk:"port"`
+	Module      types.String `tfsdk:"module"`
+	Type        types.String `tfsdk:"type"`
+	Kind        types.String `tfsdk:"kind"`
+	Config      types.Map    `tfsdk:"config"`
+	Environment types.Map    `tfsdk:"environment"`
+	Fragments   types.List   `tfsdk:"fragments"`
+	Drift       types.List   `tfsdk:"drift"`
 }
 
 func (r *adapterResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -95,6 +100,24 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"type": schema.StringAttribute{
 				MarkdownDescription: "The type of adapter (e.g., http, sql, grpc).",
 				Required:            true,
+			},
+			"kind": schema.StringAttribute{
+				MarkdownDescription: kindDescription(),
+				Optional:            true,
+			},
+			"config": schema.MapAttribute{
+				ElementType: types.StringType,
+				MarkdownDescription: "The settings of the adapter's `kind`, checked at plan time. Settings that aren't " +
+					"given take the kind's defaults. Requires `kind`.",
+				Optional: true,
+			},
+			"environment": schema.MapAttribute{
+				ElementType: types.StringType,
+				MarkdownDescription: "The environment variables the adapter reads at run time, by the kind's key: its " +
+					"name and the key in SCREAMING_SNAKE_CASE, such as `WEATHER_API_BASE_URL` for `WeatherApi` and " +
+					"`base_url`. Set them where the application runs, e.g. in a Lambda function's environment. Null " +
+					"without a `kind`.",
+				Computed: true,
 			},
 			"fragments": fragment.ListAttribute(),
 			"drift":     fragment.DriftAttribute(),
@@ -160,6 +183,7 @@ func (r *adapterResource) Read(ctx context.Context, req resource.ReadRequest, re
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
 	data.Drift = drift
+	data.Environment = environment(data)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -244,6 +268,10 @@ func (r *adapterResource) generate(ctx context.Context, data *adapterResourceMod
 		diags.AddError("Configuration Error", err.Error())
 		return
 	}
+	if adapterIR.Kind != "" && r.language != "typescript" {
+		diags.AddAttributeError(path.Root("kind"), "Configuration Error", kindLanguageError(r.language))
+		return
+	}
 
 	staging, release, err := r.workspaceClient.Open(r.targetPath)
 	if err != nil {
@@ -257,6 +285,18 @@ func (r *adapterResource) generate(ctx context.Context, data *adapterResourceMod
 	if err := r.codeClient.WriteAdapter(adapterFile, r.language, adapterIR); err != nil {
 		diags.AddError("Code Generation Error", err.Error())
 		return
+	}
+	// An adapter with a kind has a spec; one without drops the spec a kind left behind.
+	if adapterIR.Kind != "" {
+		if err := r.codeClient.WriteAdapterTest(filepath.Join(staging, specPath(adapterIR)), r.language, adapterIR); err != nil {
+			diags.AddError("Code Generation Error", err.Error())
+			return
+		}
+	} else if r.language == "typescript" {
+		if err := fragment.Remove(r.codeClient, staging, []fragment.Ref{{Path: specPath(adapterIR), Symbol: adapterIR.Name}}); err != nil {
+			diags.AddError("Code Removal Error", err.Error())
+			return
+		}
 	}
 
 	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
@@ -283,6 +323,7 @@ func (r *adapterResource) generate(ctx context.Context, data *adapterResourceMod
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
 	data.Drift = fragment.NoDrift()
+	data.Environment = environment(*data)
 }
 
 func (r *adapterResource) adapterIR(data adapterResourceModel) ir.Adapter {
@@ -292,12 +333,25 @@ func (r *adapterResource) adapterIR(data adapterResourceModel) ir.Adapter {
 		Domain: data.Domain.ValueString(),
 		Module: data.Module.ValueString(),
 		Type:   data.Type.ValueString(),
+		Kind:   data.Kind.ValueString(),
+		Config: knownStrings(data.Config),
 	}
 }
 
-// refs are the fragments the adapter owns; the first is the primary one named by `id`.
+// refs are the fragments the adapter owns; the first is the primary one named by `id`. An adapter
+// with a kind also owns its spec.
 func (r *adapterResource) refs(adapter ir.Adapter) []fragment.Ref {
-	return []fragment.Ref{{Path: r.adapterPath(adapter), Symbol: adapter.Name}}
+	refs := []fragment.Ref{{Path: r.adapterPath(adapter), Symbol: adapter.Name}}
+	if adapter.Kind != "" {
+		refs = append(refs, fragment.Ref{Path: specPath(adapter), Symbol: adapter.Name})
+	}
+	return refs
+}
+
+// specPath is the spec of an adapter with a kind, relative to the target root. Kinds are
+// TypeScript only.
+func specPath(adapter ir.Adapter) string {
+	return filepath.Join("adapters", adapter.Name+".spec.ts")
 }
 
 // adapterPath is the adapter's file, relative to the target root.
@@ -309,9 +363,23 @@ func (r *adapterResource) adapterPath(adapter ir.Adapter) string {
 	return filepath.Join("adapters", fmt.Sprintf("%s.%s", adapter.Name, ext))
 }
 
-// ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
+// ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform, and
+// the adapter's environment. It rejects a kind for a target that isn't TypeScript.
 func (r *adapterResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	fragment.ModifyPlan(ctx, req, resp)
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var data adapterResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !data.Kind.IsNull() && !data.Kind.IsUnknown() && r.language != "" && r.language != "typescript" {
+		resp.Diagnostics.AddAttributeError(path.Root("kind"), "Configuration Error", kindLanguageError(r.language))
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("environment"), environment(data))...)
 }
 
 // ImportState imports an adapter by its `id`, `adapters/<Name>.<go|ts>#<Name>`.
