@@ -228,3 +228,57 @@ func TestValidateAWSCognitoAuth(t *testing.T) {
 		t.Errorf("unexpected methods %+v", kind.Methods)
 	}
 }
+
+func TestValidateAWSDynamoDBRepository(t *testing.T) {
+	kind, ok := Get(AWSDynamoDBRepository)
+	if !ok {
+		t.Fatalf("Get(%q) not found", AWSDynamoDBRepository)
+	}
+	tests := []struct {
+		name   string
+		config map[string]string
+		want   []string // substrings of the error; nil for none
+	}{
+		{name: "empty config uses defaults", config: nil},
+		{name: "custom key", config: map[string]string{"key": "photo_id"}},
+		{name: "key with a space", config: map[string]string{"key": "photo id"}, want: []string{"key", "letters"}},
+		{name: "key starting with a digit", config: map[string]string{"key": "1d"}, want: []string{"key"}},
+		{name: "empty key", config: map[string]string{"key": ""}, want: []string{"key"}},
+		{name: "unknown setting", config: map[string]string{"region": "x"}, want: []string{"region"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := kind.Validate(tc.config)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() = nil, want an error containing %v", tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Validate() = %q, want it to contain %q", err, w)
+				}
+			}
+		})
+	}
+	if diff := cmp.Diff(map[string]string{"key": "id"}, kind.Resolve(nil)); diff != "" {
+		t.Errorf("Resolve(nil) mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"table": "PHOTO_TABLE_TABLE"}, kind.Environment("PhotoTable")); diff != "" {
+		t.Errorf("Environment() mismatch (-want +got):\n%s", diff)
+	}
+	var names []string
+	for _, m := range kind.Methods {
+		names = append(names, m.Name)
+	}
+	if diff := cmp.Diff([]string{"Put", "Get", "List"}, names); diff != "" {
+		t.Errorf("methods mismatch (-want +got):\n%s", diff)
+	}
+	if got := kind.Methods[2].Returns.String(); got != "list(map(string))" {
+		t.Errorf("List returns %s, want list(map(string))", got)
+	}
+}
