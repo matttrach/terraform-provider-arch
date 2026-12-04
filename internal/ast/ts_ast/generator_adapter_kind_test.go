@@ -172,3 +172,84 @@ func TestEveryKindHasARenderer(t *testing.T) {
 		t.Errorf("expected an unknown kind error, got %v", err)
 	}
 }
+
+func TestGenerateAdapterS3Presign(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	port := ir.Port{Name: "UploadSigner", Domain: "uploads", Methods: []ir.Method{
+		method(t, "PostUrl", "string", false),
+		method(t, "PresignPost", "map(string)", false, [2]string{"file_name", "string"}, [2]string{"content_type", "string"}),
+	}}
+	adapter := ir.Adapter{Name: "OriginalsUpload", Port: port.Name, Domain: port.Domain, Type: "s3", Kind: kinds.AWSS3Presign,
+		Config: map[string]string{"content_types": "image/png, image/jpeg", "max_bytes": "1048576", "key_prefix": "originals/"}}
+	root := kindTarget(t, port, adapter)
+	src := readFile(t, filepath.Join(root, "adapters", "OriginalsUpload.ts"))
+
+	t.Run("Generates a working adapter", func(t *testing.T) {
+		for _, want := range []string{
+			`import { createHmac } from "node:crypto";`,
+			"export class OriginalsUpload extends UnimplementedUploadSigner {",
+			"override async postUrl(): Promise<string> {",
+			"override async presignPost(fileName: string, contentType: string): Promise<Record<string, string>> {",
+			`this.#require("ORIGINALS_UPLOAD_BUCKET")`,
+			`if (!["image/png","image/jpeg"].includes(contentType)) {`,
+			`[["content-length-range", 1, 1048576]]`,
+			`fields["key"] = "originals/" + `,
+			"now.getTime() + 900 * 1000",
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		if diagnostics := typeCheckDiagnostics(t, root); diagnostics != "" {
+			t.Errorf("expected no diagnostics, got:\n%s\n%s", diagnostics, src)
+		}
+	})
+
+	t.Run("The generated spec passes", func(t *testing.T) {
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/OriginalsUpload.spec.ts")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "# pass 7") || !strings.Contains(string(out), "# fail 0") {
+			t.Errorf("expected 7 passing tests, got err=%v:\n%s\n%s", err, out, readFile(t, filepath.Join(root, "adapters", "OriginalsUpload.spec.ts")))
+		}
+	})
+
+	t.Run("The spec's known answer catches a wrong signature", func(t *testing.T) {
+		path := filepath.Join(root, "adapters", "OriginalsUpload.ts")
+		broken := strings.Replace(src, `"aws4_request"]`, `"aws4_request_"]`, 1)
+		if broken == src {
+			t.Fatal("the signing key derivation was not found")
+		}
+		writeTarget(t, root, map[string]string{"adapters/OriginalsUpload.ts": broken})
+		defer writeTarget(t, root, map[string]string{"adapters/OriginalsUpload.ts": src})
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/OriginalsUpload.spec.ts")
+		cmd.Dir = root
+		out, _ := cmd.CombinedOutput()
+		if !strings.Contains(string(out), "# fail 1") {
+			t.Errorf("expected the signature test to fail, got:\n%s\n%s", out, path)
+		}
+	})
+
+	t.Run("Rejects an invalid config", func(t *testing.T) {
+		bad := adapter
+		bad.Config = map[string]string{"key_prefix": `x"); evil("`}
+		if err := ts_ast.GenerateAdapter(writeTS(t, ""), bad); err == nil || !strings.Contains(err.Error(), "key_prefix") {
+			t.Errorf("expected a key_prefix error, got %v", err)
+		}
+	})
+
+	t.Run("A port that declares a method differently fails the type check", func(t *testing.T) {
+		wrong := port
+		wrong.Methods = []ir.Method{port.Methods[0], method(t, "PresignPost", "string", false, [2]string{"file_name", "string"}, [2]string{"content_type", "string"})}
+		if diagnostics := typeCheckDiagnostics(t, kindTarget(t, wrong, adapter)); !strings.Contains(diagnostics, "TS2416") {
+			t.Errorf("expected TS2416, got:\n%s", diagnostics)
+		}
+	})
+}

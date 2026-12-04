@@ -125,3 +125,57 @@ func TestEnvName(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateAWSS3Presign(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]string
+		want   []string // substrings of the error; nil for none
+	}{
+		{name: "empty config uses defaults", config: nil},
+		{name: "all settings", config: map[string]string{
+			"content_types": "image/jpeg, image/png", "max_bytes": "5368709120", "expires_seconds": "604800", "key_prefix": "originals/2026_v1.x/",
+		}},
+		{name: "empty prefix", config: map[string]string{"key_prefix": ""}},
+		{name: "uppercase content type", config: map[string]string{"content_types": "image/JPEG"}, want: []string{"content_types", "image/JPEG"}},
+		{name: "content type without subtype", config: map[string]string{"content_types": "image/jpeg,image"}, want: []string{`"image"`}},
+		{name: "empty content type", config: map[string]string{"content_types": ""}, want: []string{"content_types"}},
+		{name: "too large", config: map[string]string{"max_bytes": "5368709121"}, want: []string{"max_bytes", "5368709120"}},
+		{name: "expires zero", config: map[string]string{"expires_seconds": "0"}, want: []string{"expires_seconds"}},
+		{name: "prefix with a space", config: map[string]string{"key_prefix": "my uploads/"}, want: []string{"key_prefix"}},
+		{name: "absolute prefix", config: map[string]string{"key_prefix": "/uploads/"}, want: []string{"key_prefix", "not start with '/'"}},
+	}
+	kind, ok := Get(AWSS3Presign)
+	if !ok {
+		t.Fatalf("Get(%q) not found", AWSS3Presign)
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := kind.Validate(tc.config)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() = nil, want an error containing %v", tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Validate() = %q, want it to contain %q", err, w)
+				}
+			}
+		})
+	}
+	want := map[string]string{"content_types": "image/jpeg", "max_bytes": "26214400", "expires_seconds": "900", "key_prefix": "uploads/"}
+	if diff := cmp.Diff(want, kind.Resolve(nil)); diff != "" {
+		t.Errorf("Resolve(nil) mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"bucket": "UPLOAD_SIGNER_BUCKET"}, kind.Environment("UploadSigner")); diff != "" {
+		t.Errorf("Environment() mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"image/jpeg", "image/png"}, ContentTypes("image/jpeg, image/png")); diff != "" {
+		t.Errorf("ContentTypes() mismatch (-want +got):\n%s", diff)
+	}
+}

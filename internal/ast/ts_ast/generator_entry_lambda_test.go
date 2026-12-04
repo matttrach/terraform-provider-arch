@@ -53,6 +53,39 @@ func invoke(t *testing.T, root, file string, events ...map[string]any) ([]httpRe
 	return responses, errOut
 }
 
+// signTS is shaped like a generated use case whose input and output have maps with keys that are
+// not identifiers, such as the fields of a presigned POST.
+const signTS = `export class SignInput {
+    readonly fileName: string;
+    readonly extra: Record<string, string>;
+
+    constructor(init: { fileName: string; extra: Record<string, string> }) {
+        this.fileName = init.fileName;
+        this.extra = init.extra;
+    }
+}
+
+export interface SignOutput {
+    readonly uploadUrl: string;
+    readonly fields: Record<string, string>;
+}
+
+export class SignError extends Error {
+    readonly kind: string;
+
+    constructor(kind: string, message: string) {
+        super(message);
+        this.kind = kind;
+    }
+}
+
+export class Sign {
+    async execute(input: SignInput): Promise<SignOutput> {
+        return { uploadUrl: "https://u", fields: { ...input.extra, key: input.fileName, "X-Amz-Signature": "sig" } };
+    }
+}
+`
+
 func TestGenerateCompositionRootLambdaHTTPEntry(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not installed")
@@ -64,6 +97,7 @@ func TestGenerateCompositionRootLambdaHTTPEntry(t *testing.T) {
 		"app/drive.mjs":        driveTS,
 		"application/Greet.ts": greetTS,
 		"application/Ping.ts":  pingTS,
+		"application/Sign.ts":  signTS,
 	})
 	apiPath := filepath.Join(root, "app", "Api.ts")
 	api := ir.CompositionRoot{
@@ -81,6 +115,15 @@ func TestGenerateCompositionRootLambdaHTTPEntry(t *testing.T) {
 		Entry:    &ir.Entry{Kind: ir.EntryLambdaHTTP, UseCase: "Ping"},
 	}
 	if err := ts_ast.GenerateCompositionRoot(pingPath, ping); err != nil {
+		t.Fatal(err)
+	}
+	signPath := filepath.Join(root, "app", "SignApi.ts")
+	sign := ir.CompositionRoot{
+		Name:     "SignApi",
+		UseCases: []ir.UseCaseWiring{{Name: "Sign"}},
+		Entry:    &ir.Entry{Kind: ir.EntryLambdaHTTP, UseCase: "Sign", HasInput: true, HasOutput: true},
+	}
+	if err := ts_ast.GenerateCompositionRoot(signPath, sign); err != nil {
 		t.Fatal(err)
 	}
 	src := readFile(t, apiPath)
@@ -152,6 +195,17 @@ func TestGenerateCompositionRootLambdaHTTPEntry(t *testing.T) {
 		got, logged = invoke(t, root, "PingApi.ts", map[string]any{})
 		if diff := cmp.Diff([]httpResponse{{StatusCode: 204, Headers: map[string]string{}}}, got); diff != "" || logged != "" {
 			t.Errorf("expected Ping to respond 204 with no body (-want +got):\n%s\nlogged %q", diff, logged)
+		}
+	})
+
+	t.Run("Keeps keys that are not identifiers", func(t *testing.T) {
+		got, _ := invoke(t, root, "SignApi.ts", map[string]any{
+			"body": `{"file_name":"a.jpg","extra":{"Content-Type":"image/jpeg","X-Amz-Meta":"m"}}`,
+		})
+		want := []httpResponse{{200, map[string]string{"content-type": "application/json"},
+			`{"upload_url":"https://u","fields":{"Content-Type":"image/jpeg","X-Amz-Meta":"m","key":"a.jpg","X-Amz-Signature":"sig"}}`}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("responses mismatch (-want +got):\n%s", diff)
 		}
 	})
 

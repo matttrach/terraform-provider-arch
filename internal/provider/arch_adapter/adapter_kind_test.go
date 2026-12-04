@@ -77,6 +77,12 @@ func TestAdapterResourceValidateConfig(t *testing.T) {
 			"port": "PaymentReader", "type": "sql", "config.timeout_ms": "5"}), []string{"Invalid Adapter Config"}},
 		{"A setting the kind lacks is reported", plan(kindData(defaultID, map[string]string{"retries": "3"})), []string{"Invalid Adapter Config"}},
 		{"A bad setting value is reported", plan(kindData(defaultID, map[string]string{"timeout_ms": "0"})), []string{"Invalid Adapter Config"}},
+		{"aws_s3_presign with valid config is valid", plan(withKind(kindData(defaultID, map[string]string{
+			"content_types": "image/jpeg, image/png", "max_bytes": "1048576", "expires_seconds": "300", "key_prefix": "originals/"}), "aws_s3_presign")), nil},
+		{"aws_s3_presign rejects a bad content type", plan(withKind(kindData(defaultID, map[string]string{"content_types": "jpeg"}), "aws_s3_presign")),
+			[]string{"Invalid Adapter Config"}},
+		{"aws_s3_presign rejects a leading slash in key_prefix", plan(withKind(kindData(defaultID, map[string]string{"key_prefix": "/uploads/"}), "aws_s3_presign")),
+			[]string{"Invalid Adapter Config"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,6 +116,8 @@ func TestAdapterResourceModifyPlanEnvironment(t *testing.T) {
 		{"A kind names its variables after the adapter", "typescript", kindData(defaultID, nil),
 			types.MapValueMust(types.StringType, map[string]attr.Value{"base_url": types.StringValue("PAYMENT_READER_SQL_BASE_URL")}), nil},
 		{"A kind is rejected for Go", "go", kindData(defaultID, nil), types.MapNull(types.StringType), []string{"Configuration Error"}},
+		{"aws_s3_presign names its bucket variable after the adapter", "typescript", withKind(kindData(defaultID, nil), "aws_s3_presign"),
+			types.MapValueMust(types.StringType, map[string]attr.Value{"bucket": types.StringValue("PAYMENT_READER_SQL_BUCKET")}), nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

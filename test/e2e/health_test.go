@@ -112,7 +112,16 @@ func TestBirdPhotography(t *testing.T) {
 		assertStatus(t, strings.TrimRight(functionURL, "/")+"/health", http.StatusOK)
 	})
 
-	// M18+ add their checks here (photo upload, sign-in, catalogue, custom domain, ...).
+	uploadsURL, err := terraform.OutputE(t, options, "uploads_url")
+	if err != nil {
+		t.Fatalf("Error reading the uploads_url output: %s", err)
+	}
+
+	t.Run("upload", func(t *testing.T) {
+		testUpload(t, uploadsURL)
+	})
+
+	// M19+ add their checks here (sign-in, catalogue, custom domain, ...).
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)

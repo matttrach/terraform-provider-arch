@@ -1,3 +1,13 @@
+## 0.13.0 (Unreleased)
+
+FEATURES:
+
+* `arch_adapter`: new kind `aws_s3_presign` signs browser uploads to an S3 bucket. It implements `PostUrl()`, which returns the bucket's URL, and `PresignPost(file_name, content_type)`, which returns the fields of an S3 presigned POST form. The form uploads one file to the key `<key_prefix><timestamp>-<file name>`, and its policy allows only the given content type and sizes up to `max_bytes`. It signs with AWS Signature Version 4 using `node:crypto`, with no AWS SDK. The credentials and region come from `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and `AWS_REGION`, which AWS Lambda sets, and the bucket from `<NAME>_BUCKET` (`environment` is `{ bucket = "<NAME>_BUCKET" }`). The config keys are `content_types` (a comma separated list of MIME types, default `image/jpeg`), `max_bytes` (1 to 5368709120, default 26214400), `expires_seconds` (1 to 604800, default 900) and `key_prefix` (default `uploads/`). A content type that isn't allowed rejects. The generated spec runs offline and includes a known-answer test of the signature.
+
+BUG FIXES:
+
+* `arch_composition_root`: the JSON keys of `cli` and `lambda_http` entries are only converted when they look like identifiers: lower snake_case keys of the input become camelCase, and lower camelCase keys of the output become snake_case. Other keys, such as the `Content-Type` and `X-Amz-Signature` fields of a presigned POST form in a `map(string)` output, are kept as they are. Before, every key was converted, which mangled them.
+
 ## 0.12.0 (Unreleased)
 
 FEATURES:

@@ -34,4 +34,5 @@ module "infrastructure" {
   iam_path             = var.iam_path
   permissions_boundary = var.permissions_boundary
   api                  = module.application.api
+  uploads              = module.application.uploads
 }

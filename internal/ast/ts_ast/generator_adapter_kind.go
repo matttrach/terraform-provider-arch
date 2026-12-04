@@ -12,15 +12,19 @@ import (
 
 // kindRenderer renders the TypeScript of one adapter kind: the adapter class and the describe
 // block of its spec. Both get the adapter, its config with the kind's defaults applied, and the
-// environment variable read for each of the kind's env keys.
+// environment variable read for each of the kind's env keys. imports are the value imports the
+// class needs besides its base class.
 type kindRenderer struct {
-	class func(adapter ir.Adapter, base string, config, env map[string]string) string
-	spec  func(adapter ir.Adapter, env map[string]string) string
+	class   func(adapter ir.Adapter, base string, config, env map[string]string) string
+	spec    func(adapter ir.Adapter, config, env map[string]string) string
+	imports []valueImport
 }
 
 // kindRenderers has a renderer for every kind in internal/kinds.
 var kindRenderers = map[string]kindRenderer{
 	kinds.HTTPJSON: {class: httpJSONClass, spec: httpJSONSpec},
+	kinds.AWSS3Presign: {class: s3PresignClass, spec: s3PresignSpec,
+		imports: []valueImport{{Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
 }
 
 // resolveKind looks up the adapter's kind and renderer, checks its config, and returns the config
@@ -47,7 +51,7 @@ func generateKindAdapter(filepath string, adapter ir.Adapter, base string, impor
 	if err != nil {
 		return err
 	}
-	return appendWithImports(filepath, renderer.class(adapter, base, config, env), imports, nil)
+	return appendWithImports(filepath, renderer.class(adapter, base, config, env), append(imports, renderer.imports...), nil)
 }
 
 // GenerateAdapterTest adds a describe block named after an adapter with a kind, which tests the
@@ -58,12 +62,12 @@ func GenerateAdapterTest(filepath string, adapter ir.Adapter) error {
 	if adapter.Kind == "" {
 		return fmt.Errorf("adapter %s has no kind to test", adapter.Name)
 	}
-	renderer, _, env, err := resolveKind(adapter)
+	renderer, config, env, err := resolveKind(adapter)
 	if err != nil {
 		return err
 	}
 	imports := []valueImport{{Name: adapter.Name, ModuleSpecifier: "./" + adapter.Name + ".ts"}}
-	return appendWithImports(filepath, renderer.spec(adapter, env), imports, nil)
+	return appendWithImports(filepath, renderer.spec(adapter, config, env), imports, nil)
 }
 
 func httpJSONClass(adapter ir.Adapter, base string, config, env map[string]string) string {
@@ -78,7 +82,7 @@ func httpJSONClass(adapter ir.Adapter, base string, config, env map[string]strin
 	).Replace(httpJSONClassTS)
 }
 
-func httpJSONSpec(adapter ir.Adapter, env map[string]string) string {
+func httpJSONSpec(adapter ir.Adapter, _ map[string]string, env map[string]string) string {
 	return strings.NewReplacer(
 		"$NAME", adapter.Name,
 		"$BASE_URL", env["base_url"],

@@ -48,16 +48,182 @@ resource "arch_composition_root" "api" {
   entry     = { kind = "lambda_http", use_case = arch_use_case.health.name }
 }
 
-# Builds the bundle with the command the composition root gives, whenever the generated code
-# changes. Removing it removes dist/, which arch doesn't manage, so destroy leaves no build output.
-resource "terraform_data" "api_bundle" {
+# UploadSigner signs browser uploads of originals. The aws_s3_presign kind implements both
+# methods, so the port declares them with the kind's signatures.
+resource "arch_port" "upload_signer" {
+  name   = "UploadSigner"
+  domain = "uploads"
+  methods = [
+    {
+      name    = "PostUrl"
+      returns = "string"
+    },
+    {
+      name    = "PresignPost"
+      params  = [{ name = "file_name", type = "string" }, { name = "content_type", type = "string" }]
+      returns = "map(string)"
+    },
+  ]
+  depends_on = [arch_project.this]
+}
+
+# OriginalsUpload signs presigned POST forms for the originals bucket, which the infrastructure
+# names in the variables of its environment output. Originals are JPEGs of up to 25 MiB.
+resource "arch_adapter" "originals_upload" {
+  name   = "OriginalsUpload"
+  domain = arch_port.upload_signer.domain
+  port   = arch_port.upload_signer.name
+  type   = "s3"
+  kind   = "aws_s3_presign"
+  config = {
+    content_types   = "image/jpeg"
+    max_bytes       = "26214400"
+    expires_seconds = "900"
+    key_prefix      = "uploads/"
+  }
+}
+
+data "arch_behavior_spec" "request_upload" {
+  domain   = arch_port.upload_signer.domain
+  use_case = "RequestUpload"
+  security_policy = {
+    authentication = "none"
+    tenant_scoped  = false
+    audit_log      = false
+  }
+  contract = {
+    inputs = {
+      file_name    = { type = "string", required = true }
+      content_type = { type = "string", required = true }
+    }
+    outputs = {
+      url    = { type = "string" }
+      fields = { type = "map(string)" }
+    }
+  }
+  invariants = {
+    jpeg_only        = "content_type == 'image/jpeg'"
+    file_name_length = "size(file_name) > 0 && size(file_name) <= 255"
+    jpeg_extension   = "file_name.endsWith('.jpg') || file_name.endsWith('.jpeg') || file_name.endsWith('.JPG') || file_name.endsWith('.JPEG')"
+  }
+  scenarios = [
+    {
+      id    = "core_signed"
+      given = { bucket_url = "https://originals.example/", signed = "present" }
+      when  = { file_name = "horned-lark.jpg", content_type = "image/jpeg" }
+      then  = { expect_success = "true", url = "https://originals.example/" }
+    },
+    {
+      id   = "core_not_jpeg"
+      when = { file_name = "horned-lark.jpg", content_type = "image/png" }
+      then = { expect_error = "jpeg_only" }
+    },
+    {
+      id   = "core_wrong_extension"
+      when = { file_name = "horned-lark.png", content_type = "image/jpeg" }
+      then = { expect_error = "jpeg_extension" }
+    },
+  ]
+}
+
+data "arch_edge_scenarios" "request_upload" {
+  spec_lock_id = data.arch_behavior_spec.request_upload.spec_lock_id
+  scenarios = [
+    {
+      id   = "edge_empty_name"
+      when = { file_name = "", content_type = "image/jpeg" }
+      then = { expect_error = "file_name_length" }
+    },
+    {
+      id    = "edge_signer_down"
+      given = { bucket_url = "https://originals.example/", signed = "error" }
+      when  = { file_name = "horned-lark.JPEG", content_type = "image/jpeg" }
+      then  = { expect_error = "signed" }
+    },
+  ]
+}
+
+# RequestUpload checks that the upload is a JPEG, then answers the URL and fields of a presigned
+# POST form that uploads it to the originals bucket.
+resource "arch_use_case" "request_upload" {
+  name           = data.arch_behavior_spec.request_upload.use_case
+  domain         = data.arch_behavior_spec.request_upload.domain
+  spec_lock_id   = data.arch_behavior_spec.request_upload.spec_lock_id
+  scenarios      = data.arch_behavior_spec.request_upload.scenarios
+  edge_lock_id   = data.arch_edge_scenarios.request_upload.edge_lock_id
+  edge_scenarios = data.arch_edge_scenarios.request_upload.scenarios
+  contract       = data.arch_behavior_spec.request_upload.contract
+  invariants     = data.arch_behavior_spec.request_upload.invariants
+  dependencies = {
+    upload_url = { port = arch_port.upload_signer.name, method = "PostUrl" }
+    presign    = { port = arch_port.upload_signer.name, method = "PresignPost" }
+  }
+  ports = { UploadSigner = arch_port.upload_signer.methods }
+  steps = [
+    {
+      name = "bucket_url"
+      call = "upload_url"
+    },
+    {
+      name = "signed"
+      call = "presign"
+      args = { file_name = "file_name", content_type = "content_type" }
+    },
+  ]
+  result = {
+    url    = "bucket_url"
+    fields = "signed"
+  }
+}
+
+# Uploads serves RequestUpload from its own Lambda function, since a lambda_http entry serves one
+# use case. Both of its dependencies are bound to OriginalsUpload.
+resource "arch_composition_root" "uploads" {
+  name = "Uploads"
+  use_cases = [
+    {
+      name = arch_use_case.request_upload.name
+      bindings = {
+        upload_url = arch_adapter.originals_upload.name
+        presign    = arch_adapter.originals_upload.name
+      }
+    },
+  ]
+  entry = { kind = "lambda_http", use_case = arch_use_case.request_upload.name }
+}
+
+locals {
+  # Each Lambda function's composition root, and the fragments whose changes rebuild its bundle.
+  bundles = {
+    api = {
+      root      = arch_composition_root.api
+      fragments = concat(arch_use_case.health.fragments, arch_composition_root.api.fragments)
+    }
+    uploads = {
+      root = arch_composition_root.uploads
+      fragments = concat(
+        arch_port.upload_signer.fragments,
+        arch_adapter.originals_upload.fragments,
+        arch_use_case.request_upload.fragments,
+        arch_composition_root.uploads.fragments,
+      )
+    }
+  }
+}
+
+# Builds each bundle with the command its composition root gives, whenever the generated code
+# changes. Removing one removes its output, which arch doesn't manage, so destroy leaves no
+# build output.
+resource "terraform_data" "bundle" {
+  for_each = local.bundles
   input = {
     target_path = var.target_path
-    command     = arch_composition_root.api.bundle.command
+    command     = each.value.root.bundle.command
+    out_file    = each.value.root.bundle.out_file
+    dir         = "dist/${each.value.root.name}"
+    zip         = "dist/${each.value.root.name}.zip"
   }
-  triggers_replace = [
-    for fragment in concat(arch_use_case.health.fragments, arch_composition_root.api.fragments) : fragment.sha256
-  ]
+  triggers_replace = [for fragment in each.value.fragments : fragment.sha256]
 
   provisioner "local-exec" {
     command     = self.input.command
@@ -66,14 +232,15 @@ resource "terraform_data" "api_bundle" {
 
   provisioner "local-exec" {
     when        = destroy
-    command     = "rm -rf dist"
+    command     = "rm -rf ${self.input.dir} ${self.input.zip} && (rmdir dist 2>/dev/null || true)"
     working_dir = self.input.target_path
   }
 }
 
-# Reads the bundle once it is built: at apply on the first run, and at plan afterwards.
-data "archive_file" "api" {
+# Reads each bundle once it is built: at apply on the first run, and at plan afterwards.
+data "archive_file" "bundle" {
+  for_each    = terraform_data.bundle
   type        = "zip"
-  source_file = "${terraform_data.api_bundle.output.target_path}/${arch_composition_root.api.bundle.out_file}"
-  output_path = "${terraform_data.api_bundle.output.target_path}/dist/${arch_composition_root.api.name}.zip"
+  source_file = "${each.value.output.target_path}/${each.value.output.out_file}"
+  output_path = "${each.value.output.target_path}/${each.value.output.zip}"
 }
