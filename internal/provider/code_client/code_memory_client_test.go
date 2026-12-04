@@ -13,11 +13,11 @@ import (
 
 func TestMemoryCodeClient_LocateAndRemove(t *testing.T) {
 	client := &c.MemoryCodeClient{}
-	path := "domain/billing/User.go"
-	if err := client.WriteEntity(path, "go", ir.Entity{Name: "User", Domain: "billing"}); err != nil {
+	path := "domain/billing/User.ts"
+	if err := client.WriteEntity(path, "typescript", ir.Entity{Name: "User", Domain: "billing"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.WriteEntity(path, "go", ir.Entity{Name: "Account", Domain: "billing"}); err != nil {
+	if err := client.WriteEntity(path, "typescript", ir.Entity{Name: "Account", Domain: "billing"}); err != nil {
 		t.Fatal(err)
 	}
 

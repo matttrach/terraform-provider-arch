@@ -28,7 +28,7 @@ func TestRemovePrunesEmptyDirectories(t *testing.T) {
 		}
 	}
 
-	if err := fragment.Remove(client, root, []fragment.Ref{{Path: filepath.Join("domain", "billing", "User.go"), Symbol: "User"}}); err != nil {
+	if err := fragment.Remove(client, root, entityRefs("billing", "User")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "domain", "billing")); !os.IsNotExist(err) {
@@ -38,7 +38,7 @@ func TestRemovePrunesEmptyDirectories(t *testing.T) {
 		t.Errorf("expected domain/catalog to stay: %v", err)
 	}
 
-	if err := fragment.Remove(client, root, []fragment.Ref{{Path: filepath.Join("domain", "catalog", "Bird.go"), Symbol: "Bird"}}); err != nil {
+	if err := fragment.Remove(client, root, entityRefs("catalog", "Bird")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "domain")); !os.IsNotExist(err) {
@@ -47,4 +47,13 @@ func TestRemovePrunesEmptyDirectories(t *testing.T) {
 	if _, err := os.Stat(root); err != nil {
 		t.Errorf("expected the root to stay: %v", err)
 	}
+}
+
+// entityRefs are the refs of every symbol a Go entity owns.
+func entityRefs(domain string, name string) []fragment.Ref {
+	var refs []fragment.Ref
+	for _, symbol := range code_client.EntitySymbols("go", name) {
+		refs = append(refs, fragment.Ref{Path: filepath.Join("domain", domain, name+".go"), Symbol: symbol})
+	}
+	return refs
 }

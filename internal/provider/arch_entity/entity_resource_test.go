@@ -100,12 +100,14 @@ func TestEntityResourceCreate(t *testing.T) {
 				getCreateRequest(t, map[string]string{"id": defaultID, "name": "User", "domain": "billing"}),
 				// want
 				getCreateResponse(t, map[string]string{"id": userGoID, "name": "User", "domain": "billing"},
-					getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "3", "end_line": "12"}})),
+					goUserFragments(t, "3", "12")),
 				// check
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					assertWorkflow(t, ws, true)
-					if _, _, err := code.Locate(defaultTarget+"/"+userGoPath, "User"); err != nil {
-						t.Errorf("expected User to be written: %v", err)
+					for _, symbol := range []string{"User", "NewUser"} {
+						if _, _, err := code.Locate(defaultTarget+"/"+userGoPath, symbol); err != nil {
+							t.Errorf("expected %s to be written: %v", symbol, err)
+						}
 					}
 				},
 			},
@@ -162,7 +164,7 @@ func TestEntityResourceCreate(t *testing.T) {
 func TestEntityResourceRead(t *testing.T) {
 	t.Run("Read function", func(t *testing.T) {
 		state := map[string]string{"id": userGoID, "name": "User", "domain": "billing"}
-		fragments := getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "3", "end_line": "12"}})
+		fragments := goUserFragments(t, "3", "12")
 		testCases := []struct {
 			name  string
 			fit   entityResource
@@ -172,7 +174,7 @@ func TestEntityResourceRead(t *testing.T) {
 		}{
 			{
 				"Unchanged fragment keeps its state",
-				newFit("go", nil, seed{userGoPath, "User", 3, 12}),
+				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
 				getReadRequest(t, state, fragments),
 				getReadResponse(t, state, fragments),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -183,10 +185,9 @@ func TestEntityResourceRead(t *testing.T) {
 			},
 			{
 				"Moved fragment refreshes its line numbers",
-				newFit("go", nil, seed{userGoPath, "User", 20, 29}),
+				newFit("go", nil, seed{userGoPath, "User", 20, 29}, seed{userGoPath, "NewUser", 14, 23}),
 				getReadRequest(t, state, fragments),
-				getReadResponse(t, state,
-					getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "20", "end_line": "29"}})),
+				getReadResponse(t, state, goUserFragments(t, "20", "29")),
 				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
 			},
 			{
@@ -223,12 +224,11 @@ func TestEntityResourceUpdate(t *testing.T) {
 		}{
 			{
 				"Update rewrites the entity and refreshes fragments",
-				newFit("go", nil, seed{userGoPath, "User", 3, 12}),
+				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
 				getUpdateRequest(t,
 					state, getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "1", "end_line": "1"}}),
 					state, getFragmentsValue(t, nil)),
-				getUpdateResponse(t, state,
-					getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "3", "end_line": "12"}})),
+				getUpdateResponse(t, state, goUserFragments(t, "3", "12")),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
 			},
 		}
@@ -249,7 +249,7 @@ func TestEntityResourceUpdate(t *testing.T) {
 func TestEntityResourceDelete(t *testing.T) {
 	t.Run("Delete function", func(t *testing.T) {
 		state := map[string]string{"id": userGoID, "name": "User", "domain": "billing"}
-		fragments := getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "3", "end_line": "12"}})
+		fragments := goUserFragments(t, "3", "12")
 		testCases := []struct {
 			name  string
 			fit   entityResource
@@ -259,7 +259,7 @@ func TestEntityResourceDelete(t *testing.T) {
 		}{
 			{
 				"Delete removes the fragment and commits",
-				newFit("go", nil, seed{userGoPath, "User", 3, 12}),
+				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
 				getDeleteRequest(t, state, fragments),
 				getDeleteResponse(),
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -274,7 +274,7 @@ func TestEntityResourceDelete(t *testing.T) {
 			},
 			{
 				"Failed verification commits nothing",
-				newFit("go", errors.New("still referenced"), seed{userGoPath, "User", 3, 12}),
+				newFit("go", errors.New("still referenced"), seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
 				getDeleteRequest(t, state, fragments),
 				withDeleteError(getDeleteResponse(), "TDD Verification Failed", "still referenced"),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, false) },
@@ -297,9 +297,9 @@ func TestEntityResourceDelete(t *testing.T) {
 func TestEntityResourceDrift(t *testing.T) {
 	ctx := context.Background()
 	state := map[string]string{"id": userGoID, "name": "User", "domain": "billing"}
-	fragments := getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "3", "end_line": "12"}})
+	fragments := goUserFragments(t, "3", "12")
 
-	fit := newFit("go", nil, seed{userGoPath, "User", 3, 12})
+	fit := newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23})
 	code, _ := memoryClients(t, fit)
 	code.Tamper(filepath.Join(defaultTarget, userGoPath), "User")
 
@@ -340,6 +340,64 @@ func TestEntityResourceDrift(t *testing.T) {
 	fit.Update(ctx, resource.UpdateRequest{State: read.State, Plan: mp.Plan}, &update)
 	if diff := cmp.Diff(getUpdateResponse(t, state, fragments), update); diff != "" {
 		t.Errorf("Update() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestEntityResourceValidateConfig(t *testing.T) {
+	data := map[string]string{"id": defaultID, "name": "Album", "domain": "catalog"}
+	testCases := []struct {
+		name   string
+		fields []field
+		errs   []string
+	}{
+		{"No fields are valid", nil, nil},
+		{"Typed fields are valid", []field{{"title", "string", false}, {"photos", "list(Photo)", false}, {"taken_at", "time", true}}, nil},
+		{"An unknown type waits for apply", []field{{"photo", "", false}}, nil},
+		{"A bad type is reported on the field", []field{{"title", "text", false}}, []string{"Invalid Field Type"}},
+		{"A duplicate field is reported", []field{{"title", "string", false}, {"title", "int", false}}, []string{"Invalid Entity Fields"}},
+		{"A field named id is reported", []field{{"id", "string", false}}, []string{"Invalid Entity Fields"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := withFields(getObjectValue(t, data, getFragmentsValue(t, nil), true), tc.fields)
+			var r entityResource
+			resp := resource.ValidateConfigResponse{}
+			r.ValidateConfig(context.Background(), resource.ValidateConfigRequest{
+				Config: tfsdk.Config{Raw: raw, Schema: getResourceSchema().Schema},
+			}, &resp)
+			var got []string
+			for _, d := range resp.Diagnostics.Errors() {
+				got = append(got, d.Summary())
+			}
+			if diff := cmp.Diff(tc.errs, got); diff != "" {
+				t.Errorf("ValidateConfig() errors mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestEntityResourceCreateWithFields(t *testing.T) {
+	fit := newFit("typescript", nil)
+	data := map[string]string{"id": defaultID, "name": "Album", "domain": "catalog"}
+	fields := []field{{"title", "string", false}, {"photos", "list(Photo)", false}, {"taken_at", "time", true}}
+	req := resource.CreateRequest{Plan: tfsdk.Plan{
+		Raw:    withFields(getObjectValue(t, data, getFragmentsValue(t, nil), true), fields),
+		Schema: getResourceSchema().Schema,
+	}}
+	resp := getCreateResponseContainer()
+	fit.Create(context.Background(), req, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
+	}
+	code, _ := memoryClients(t, fit)
+	got := code.Entities[defaultTarget+"/domain/catalog/Album.ts"]
+	var names []string
+	for _, f := range got.Fields {
+		names = append(names, f.Name+":"+f.Type.String()+":"+strconv.FormatBool(f.Optional))
+	}
+	want := []string{"title:string:false", "photos:list(Photo):false", "taken_at:time:true"}
+	if diff := cmp.Diff(want, names); diff != "" {
+		t.Errorf("written fields mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -409,6 +467,19 @@ func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Valu
 	}
 	values["fragments"] = fragments
 	values["drift"] = driftValue(fragments, plan)
+	if _, ok := values["fields"]; !ok {
+		values["fields"] = getFieldsValue(nil)
+	}
+	return tftypes.NewValue(getAttributeTypes(), values)
+}
+
+// withFields replaces the fields of a resource object.
+func withFields(v tftypes.Value, fields []field) tftypes.Value {
+	values := map[string]tftypes.Value{}
+	if err := v.As(&values); err != nil {
+		panic(err)
+	}
+	values["fields"] = getFieldsValue(fields)
 	return tftypes.NewValue(getAttributeTypes(), values)
 }
 
@@ -526,9 +597,55 @@ func getAttributeTypes() tftypes.Object {
 		"id":        tftypes.String,
 		"name":      tftypes.String,
 		"domain":    tftypes.String,
+		"fields":    tftypes.List{ElementType: getFieldType()},
 		"fragments": tftypes.List{ElementType: getFragmentType()},
 		"drift":     tftypes.List{ElementType: tftypes.String},
 	}}
+}
+
+func getFieldType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"name":     tftypes.String,
+		"type":     tftypes.String,
+		"optional": tftypes.Bool,
+	}}
+}
+
+// field is a configured entity field; an empty typ is unknown.
+type field struct {
+	name     string
+	typ      string
+	optional bool
+}
+
+// getFieldsValue builds the fields list; nil means null.
+func getFieldsValue(fields []field) tftypes.Value {
+	listType := tftypes.List{ElementType: getFieldType()}
+	if fields == nil {
+		return tftypes.NewValue(listType, nil)
+	}
+	elems := make([]tftypes.Value, 0, len(fields))
+	for _, f := range fields {
+		typ := tftypes.NewValue(tftypes.String, f.typ)
+		if f.typ == "" {
+			typ = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+		}
+		elems = append(elems, tftypes.NewValue(getFieldType(), map[string]tftypes.Value{
+			"name":     tftypes.NewValue(tftypes.String, f.name),
+			"type":     typ,
+			"optional": tftypes.NewValue(tftypes.Bool, f.optional),
+		}))
+	}
+	return tftypes.NewValue(listType, elems)
+}
+
+// goUserFragments are the two fragments of the Go User entity, with User at the given lines.
+func goUserFragments(t *testing.T, start, end string) tftypes.Value {
+	t.Helper()
+	return getFragmentsValue(t, []map[string]string{
+		{"path": userGoPath, "symbol": "User", "start_line": start, "end_line": end},
+		{"path": userGoPath, "symbol": "NewUser", "start_line": "14", "end_line": "23"},
+	})
 }
 
 func getResourceSchema() *resource.SchemaResponse {
