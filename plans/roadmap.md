@@ -206,7 +206,7 @@ flowchart LR
 | M7 Import, schema versioning, determinism | v0.3.0 | In review |
 | M8 Project scaffolding | v0.4.0 | In review |
 | M9 Entity fields | v0.5.0 | In review |
-| M10 Entity constraints and value objects | v0.6.0 | Not started |
+| M10 Entity constraints and value objects | v0.6.0 | In review |
 | M11 Typed port methods and fakes | v0.7.0 | Not started |
 | M12 Use case execution | v0.8.0 | Not started |
 | M13 Executable BDD | v0.9.0 | Not started |
