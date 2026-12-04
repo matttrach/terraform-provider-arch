@@ -11,7 +11,8 @@ type WorkspaceClient interface {
 	Open(target string) (staging string, release func(), err error)
 	// Verify runs the target's own test suite inside the staging directory.
 	Verify(staging string, language string) error
-	// Commit copies the staging directory back onto the target.
+	// Commit writes what changed in the staging directory back onto the target. It
+	// writes nothing and returns an error if the target changed since Open.
 	Commit(staging string, target string) error
 	// Cleanup removes the staging directory.
 	Cleanup(staging string) error

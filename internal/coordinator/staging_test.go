@@ -85,9 +85,9 @@ func TestStagingWorkspace_VerifyTypeChecksTypeScript(t *testing.T) {
 	}
 }
 
-// Commit is a destructive mirror (rsync -a --delete style): whatever staging
+// Commit applies what staging added, changed and removed: whatever staging
 // looks like, the origin looks like afterwards.
-func TestStagingWorkspace_CommitMirrors(t *testing.T) {
+func TestStagingWorkspace_CommitAppliesChanges(t *testing.T) {
 	origDir := t.TempDir()
 	write := func(root, rel, content string, mode os.FileMode) {
 		t.Helper()

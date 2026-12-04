@@ -3,7 +3,6 @@
 package coordinator
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,9 +18,15 @@ import (
 type StagingWorkspace struct {
 	OriginalPath string
 	StagingPath  string
+
+	// manifest records what was copied into staging; Commit needs it to work
+	// out what changed. It is only set by NewStagingWorkspace.
+	manifest manifest
 }
 
 // NewStagingWorkspace creates a temporary shadow copy of the target repository.
+// Everything except .git is copied, and the state of each copied entry is recorded
+// so Commit can write back only what changed.
 func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 	absOriginal, err := filepath.Abs(originalPath)
 	if err != nil {
@@ -31,16 +36,16 @@ func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 	runID := uuid.New().String()
 	stagingPath := filepath.Join(os.TempDir(), fmt.Sprintf("arch-tx-%s", runID))
 
-	// For MVP, we use `cp -R` to copy the repository.
-	// In production, rsync or git worktree/clone might be faster.
-	cmd := exec.Command("cp", "-R", absOriginal, stagingPath)
-	if err := cmd.Run(); err != nil {
+	m, err := copyTree(absOriginal, stagingPath)
+	if err != nil {
+		_ = os.RemoveAll(stagingPath)
 		return nil, fmt.Errorf("failed to copy repository to staging: %w", err)
 	}
 
 	return &StagingWorkspace{
 		OriginalPath: absOriginal,
 		StagingPath:  stagingPath,
+		manifest:     m,
 	}, nil
 }
 
@@ -78,118 +83,32 @@ func (s *StagingWorkspace) Verify(language string) error {
 	return nil
 }
 
-// Commit mirrors the staging workspace back onto the original repository
-// (rsync -a --delete style): files that changed are copied with their mode,
-// symlinks are recreated, and anything absent from staging is removed from
-// the original. Unchanged files are left alone so their mtimes are kept.
+// Commit writes what staging changed back onto the original repository: entries
+// added or modified in staging are written (files atomically, with their mode),
+// and entries removed from staging are deleted. Everything else in the original,
+// including .git and anything created there after staging was copied, is left alone.
+//
+// It fails closed: if any entry it would write or delete changed in the original
+// since it was copied, it returns a *ConflictError without writing anything.
 func (s *StagingWorkspace) Commit() error {
-	if err := filepath.WalkDir(s.StagingPath, func(src string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(s.StagingPath, src)
-		if err != nil {
-			return err
-		}
-		return mirrorEntry(src, filepath.Join(s.OriginalPath, rel), d)
-	}); err != nil {
+	if s.manifest == nil {
+		return fmt.Errorf("failed to commit staging changes: %s has no manifest; open it with NewStagingWorkspace", s.StagingPath)
+	}
+	changes, err := s.changes()
+	if err != nil {
+		return fmt.Errorf("failed to compare staging with its snapshot: %w", err)
+	}
+	conflicts, err := s.conflicts(changes)
+	if err != nil {
+		return fmt.Errorf("failed to check the target for conflicts: %w", err)
+	}
+	if len(conflicts) > 0 {
+		return &ConflictError{Paths: conflicts}
+	}
+	if err := s.apply(changes); err != nil {
 		return fmt.Errorf("failed to commit staging changes: %w", err)
 	}
-
-	if err := filepath.WalkDir(s.OriginalPath, func(dst string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(s.OriginalPath, dst)
-		if err != nil {
-			return err
-		}
-		if _, err := os.Lstat(filepath.Join(s.StagingPath, rel)); os.IsNotExist(err) {
-			if err := os.RemoveAll(dst); err != nil {
-				return err
-			}
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		} else if err != nil {
-			return err
-		}
-		return nil
-	}); err != nil {
-		return fmt.Errorf("failed to remove deleted files from original: %w", err)
-	}
-
 	return nil
-}
-
-// mirrorEntry makes dst match the staging entry src.
-func mirrorEntry(src, dst string, d os.DirEntry) error {
-	info, err := d.Info()
-	if err != nil {
-		return err
-	}
-	existing, statErr := os.Lstat(dst)
-	if statErr != nil && !os.IsNotExist(statErr) {
-		return statErr
-	}
-	exists := statErr == nil
-
-	switch {
-	case info.IsDir():
-		if exists && !existing.IsDir() {
-			if err := os.RemoveAll(dst); err != nil {
-				return err
-			}
-		}
-		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
-			return err
-		}
-		return os.Chmod(dst, info.Mode().Perm())
-
-	case info.Mode()&os.ModeSymlink != 0:
-		target, err := os.Readlink(src)
-		if err != nil {
-			return err
-		}
-		if exists {
-			if existing.Mode()&os.ModeSymlink != 0 {
-				if cur, err := os.Readlink(dst); err == nil && cur == target {
-					return nil
-				}
-			}
-			if err := os.RemoveAll(dst); err != nil {
-				return err
-			}
-		}
-		return os.Symlink(target, dst)
-
-	case info.Mode().IsRegular():
-		content, err := os.ReadFile(src)
-		if err != nil {
-			return err
-		}
-		if exists {
-			if existing.Mode().IsRegular() {
-				if cur, err := os.ReadFile(dst); err == nil && bytes.Equal(cur, content) {
-					if existing.Mode().Perm() == info.Mode().Perm() {
-						return nil
-					}
-					return os.Chmod(dst, info.Mode().Perm())
-				}
-			} else if err := os.RemoveAll(dst); err != nil {
-				return err
-			}
-		}
-		if err := os.WriteFile(dst, content, info.Mode().Perm()); err != nil {
-			return err
-		}
-		return os.Chmod(dst, info.Mode().Perm())
-
-	default:
-		// Sockets, devices and pipes have no place in a source tree.
-		return nil
-	}
 }
 
 // Cleanup removes the temporary staging directory.
