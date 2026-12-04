@@ -22,7 +22,7 @@
 | Releases | A `v*` tag creates a **GitHub release** with zipped binaries, SHA256SUMS and the manifest. There's **no GPG signing and no Terraform Registry publishing** for now. Milestones that only touch examples or CI don't cut a release. |
 | Language parity | Core-model features cover **Go and TypeScript**. Adapter kinds and entry-point kinds are **TypeScript-only** for 1.0. |
 | Network | `apply` may need network access (npm/go module downloads in staging). |
-| E2E | Runs in a dedicated AWS account **with a Route53 hosted zone**. Auth is GitHub OIDC. Triggers are manual, nightly and release tags. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
+| E2E | Runs in an AWS account **with a Route53 hosted zone**, shared with other workloads, so everything is scoped by name, path and tag. Auth is GitHub OIDC. Triggers are manual, nightly and release tags. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
 | Every milestone | Includes tests first, acceptance tests, examples, `make generate` docs, a CHANGELOG entry, and green CI. It ends with a `plans/roadmap.md` status update. |
 | License | Unchanged until a possible move to the rancher namespace. |
 

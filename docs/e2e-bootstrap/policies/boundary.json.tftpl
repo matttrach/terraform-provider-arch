@@ -42,22 +42,6 @@
       ]
     },
     {
-      "Sid": "UnscopedServices",
-      "Effect": "Allow",
-      "Action": [
-        "cloudfront:*",
-        "cognito-idp:*",
-        "acm:RequestCertificate",
-        "acm:DeleteCertificate",
-        "acm:AddTagsToCertificate",
-        "acm:RemoveTagsFromCertificate",
-        "acm:Describe*",
-        "acm:Get*",
-        "acm:List*"
-      ],
-      "Resource": "*"
-    },
-    {
       "Sid": "AccountLevelReads",
       "Effect": "Allow",
       "Action": [
@@ -74,6 +58,8 @@
         "route53:ListHostedZones",
         "route53:ListHostedZonesByName",
         "route53:GetChange",
+        "cloudfront:ListFunctions",
+        "cloudfront:ListOriginAccessControls",
         "tag:GetResources",
         "tag:GetTagKeys",
         "tag:GetTagValues",

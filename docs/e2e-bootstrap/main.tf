@@ -1,6 +1,6 @@
 # Copyright matttrach 2026
 
-# One-time bootstrap of the dedicated e2e AWS account. See docs/e2e-bootstrap.md.
+# One-time bootstrap of the e2e AWS account. See docs/e2e-bootstrap.md.
 # Run it once, by hand, with administrator credentials for the test account.
 # It is not run by CI, and its resources are never touched by the e2e sweeper.
 
@@ -72,12 +72,20 @@ resource "aws_iam_role_policy_attachment" "github" {
 }
 
 # Alerts only: AWS Budgets doesn't stop spending. The sweeper and the always-run destroy do that.
+# The budget counts only costs tagged arch-e2e=true, so other resources in the account don't
+# trigger it. That needs the arch-e2e cost allocation tag activated in Billing (see
+# docs/e2e-bootstrap.md); until then the budget reports no costs.
 resource "aws_budgets_budget" "e2e" {
   name         = "arch-e2e-monthly"
   budget_type  = "COST"
   limit_amount = tostring(var.monthly_budget_usd)
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
+
+  cost_filter {
+    name   = "TagKeyValue"
+    values = ["user:arch-e2e$true"]
+  }
 
   dynamic "notification" {
     for_each = [

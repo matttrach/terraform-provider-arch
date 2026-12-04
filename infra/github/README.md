@@ -32,21 +32,18 @@ this configuration never deletes it.
 | --- | --- | --- |
 | `owner` | `matttrach` | Owner of the repository. |
 | `repository` | `terraform-provider-arch` | Name of the repository. |
-| `bootstrap_output_path` | `../../bootstrap-output.json` | The `terraform output -json` of the AWS bootstrap. Its `github_variables` output becomes the Actions variables. |
+| `bootstrap_state` | the S3 backend of [infra/bootstrap](../bootstrap) | Where the AWS bootstrap keeps its state. Its `github_variables` output becomes the Actions variables. |
 | `e2e_reviewers` | `["matttrach"]` | Usernames that approve runs in the `e2e` environment. |
 
-`bootstrap-output.json` is gitignored. It holds the account id, which doesn't need to be in a
-public repository. After changing the AWS bootstrap, write the file again from the repository
-root and apply:
-
-```shell
-terraform -chdir=<bootstrap directory> output -json > bootstrap-output.json
-```
+The variables come straight from the bootstrap's state, so no output file is committed: they
+hold the AWS account id. After changing the AWS bootstrap, apply it, then apply this
+configuration.
 
 ## Usage
 
-You need Terraform 1.7 or later, and a token with admin access to the repository. The provider
-uses `GITHUB_TOKEN`, or the GitHub CLI login when `GITHUB_TOKEN` is unset.
+You need Terraform 1.7 or later, a token with admin access to the repository, and AWS
+credentials that can read the bootstrap's state bucket. The GitHub provider uses
+`GITHUB_TOKEN`, or the GitHub CLI login when `GITHUB_TOKEN` is unset.
 
 > [!WARNING]
 > The provider gives `GITHUB_OWNER` from the environment precedence over the `owner` setting.

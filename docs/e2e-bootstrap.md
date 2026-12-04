@@ -26,9 +26,26 @@ flowchart LR
 ```
 
 > [!IMPORTANT]
-> Use a dedicated AWS account that holds nothing but e2e resources. The boundary limits the
-> blast radius, but the sweeper deletes anything tagged `arch-e2e=true`, and some services
-> (CloudFront, Cognito) can't be scoped by name.
+> A dedicated AWS account is safest, but a shared account works. Nothing the role can change or
+> delete lies outside the e2e footprint:
+>
+> - resources named `arch-e2e-*`;
+> - roles and policies under `/arch-e2e/`;
+> - records under the e2e domain.
+>
+> The sweeper only deletes resources tagged `arch-e2e=true` or named `arch-e2e-*`, and the
+> budget only counts costs tagged `arch-e2e=true`. In a shared account:
+>
+> - Turn off `block_public_s3` if any other bucket serves public content. It applies to every
+>   bucket in the account.
+> - The role can list and read some account-level metadata, such as IAM roles and bucket names.
+> - CloudFront, Cognito and ACM can't be scoped by name. The boundary grants none of them yet.
+>   The milestones that first use them add grants scoped by the `arch-e2e=true` tag.
+
+The maintainer's deployed copy, with its S3 backend, is in [infra/bootstrap/](../infra/bootstrap/).
+Keep it in sync with [docs/e2e-bootstrap/](e2e-bootstrap/). The two differ only in the backend.
+[infra/github](../infra/github/) reads the bootstrap's outputs from that state and manages the
+GitHub environments and variables of Step 3.
 
 ## Prerequisites
 
@@ -71,11 +88,11 @@ Optional variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `monthly_budget_usd` | `25` | Monthly budget for the whole account. |
+| `monthly_budget_usd` | `25` | Monthly budget for the costs of resources tagged `arch-e2e=true`. |
 | `github_repository` | `matttrach/terraform-provider-arch` | Repository allowed to assume the role. |
 | `create_oidc_provider` | `true` | Set to `false` if the account already has a provider for `token.actions.githubusercontent.com`. |
 | `max_session_duration` | `10800` | Longest session the role allows, in seconds. The workflow asks for 3 hours. |
-| `block_public_s3` | `true` | Turns on S3 Block Public Access for the account. |
+| `block_public_s3` | `true` | Turns on S3 Block Public Access for the account. Set to `false` in a shared account with public buckets. |
 
 The state is local. Keep it, for example in a password manager or a private bucket in another
 account. You need it to change or remove the bootstrap later. If you lose it, the resources
@@ -149,7 +166,8 @@ echo "$ACCOUNT_ID $HOSTED_ZONE_ID"
    aws iam attach-role-policy --role-name arch-e2e-github --policy-arn "$BOUNDARY_ARN"
    ```
 
-4. Create the budget. AWS Budgets only sends alerts and never stops spending.
+4. Create the budget. AWS Budgets only sends alerts and never stops spending. The filter limits
+   it to costs tagged `arch-e2e=true` (see [Cost](#cost) to activate the tag).
 
    ```shell
    cat > /tmp/arch-e2e-budget.json <<'EOF'
@@ -157,7 +175,8 @@ echo "$ACCOUNT_ID $HOSTED_ZONE_ID"
      "BudgetName": "arch-e2e-monthly",
      "BudgetType": "COST",
      "BudgetLimit": { "Amount": "25", "Unit": "USD" },
-     "TimeUnit": "MONTHLY"
+     "TimeUnit": "MONTHLY",
+     "CostFilters": { "TagKeyValue": ["user:arch-e2e$true"] }
    }
    EOF
    jq -n --arg email "$BUDGET_EMAIL" '
@@ -238,12 +257,12 @@ branches can't get a token the role accepts.
 [boundary.json.tftpl](e2e-bootstrap/policies/boundary.json.tftpl) is the role's only policy. It
 is also the boundary of every role the e2e run creates, so those roles can't do more than the
 CI role can. It must stay under IAM's 6,144-character limit for managed policies (it is about
-4,400 without whitespace).
+4,000 without whitespace).
 
 | Statement | Effect |
 | --- | --- |
 | `S3E2EBuckets`, `LambdaE2EFunctions`, `DynamoDBE2ETables`, `CodeBuildE2EProjects`, `LogsE2EGroups` | Full access, but only to resources named `arch-e2e-*` (log groups also under `/aws/lambda/` and `/aws/codebuild/`). |
-| `UnscopedServices` | CloudFront and Cognito user pools have random ids, so they can't be scoped by name. ACM can request, describe and delete certificates but not export them. |
+| (none yet) | CloudFront, Cognito and ACM have no grants. They can't be scoped by name, so the milestones that first use them (M19 for Cognito, M25 for CloudFront and ACM) add grants scoped by the `arch-e2e=true` tag. Only `cloudfront:ListFunctions` and `cloudfront:ListOriginAccessControls` are allowed, for the sweeper. |
 | `AccountLevelReads` | List and read calls that don't take a resource, plus `iam:Get*`, `iam:List*` and `sts:GetCallerIdentity`. |
 | `Route53ZoneReads`, `Route53E2ERecords` | Read the e2e hosted zone, and change records only when every record name is the e2e domain or under it. |
 | `IAMRolesWithBoundary` | Create roles and change their policies only under `/arch-e2e/`, and only if the role has this boundary. |
@@ -398,6 +417,12 @@ cents. Expect a few dollars a month, mostly CodeBuild minutes and the hosted zon
 $0.50/month. The default budget of $25 leaves room for a leak to show up in the alerts before it
 gets expensive.
 
+The budget only counts costs tagged `arch-e2e=true`, so other workloads in the account don't set
+it off. Billing only knows a tag after a tagged resource has existed, so after the first e2e run:
+in the Billing console open **Cost allocation tags**, select `arch-e2e` under user-defined tags,
+and choose **Activate**. Costs show up under the tag about a day later. Until then the budget
+reports nothing.
+
 ## Hardening options
 
 - **AWS Organizations.** If the account is in an organization, add an SCP or RCP that denies
@@ -407,8 +432,8 @@ gets expensive.
 - **More OIDC claims.** Add conditions on `job_workflow_ref` so only `e2e.yml` can assume the
   role. This needs the OIDC subject or claim customization for the repository. Check the current
   GitHub and AWS documentation before relying on it.
-- **Tighter CloudFront and Cognito.** Once the example tags them at creation, scope updates and
-  deletes with `aws:ResourceTag/arch-e2e`.
+- **Tag-scoped CloudFront, Cognito and ACM.** When the example first uses them, grant create only
+  with `aws:RequestTag/arch-e2e`, and updates and deletes only with `aws:ResourceTag/arch-e2e`.
 
 ## Removing the bootstrap
 
