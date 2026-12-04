@@ -343,3 +343,88 @@ func TestGenerateAdapterCognitoAuth(t *testing.T) {
 		}
 	})
 }
+
+func TestGenerateAdapterDynamoDBRepository(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	port := ir.Port{Name: "PhotoTable", Domain: "catalog", Methods: []ir.Method{
+		method(t, "Put", "", false, [2]string{"item", "map(string)"}),
+		method(t, "Get", "map(string)", true, [2]string{"id", "string"}),
+		method(t, "List", "list(map(string))", false),
+	}}
+	adapter := ir.Adapter{Name: "Photos", Port: port.Name, Domain: port.Domain, Type: "dynamodb", Kind: kinds.AWSDynamoDBRepository,
+		Config: map[string]string{"key": "photo_id"}}
+	root := kindTarget(t, port, adapter)
+	src := readFile(t, filepath.Join(root, "adapters", "Photos.ts"))
+	spec := func(t *testing.T) string {
+		t.Helper()
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/Photos.spec.ts")
+		cmd.Dir = root
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	t.Run("Generates a working adapter", func(t *testing.T) {
+		for _, want := range []string{
+			`import { createHash, createHmac } from "node:crypto";`,
+			"export class Photos extends UnimplementedPhotoTable {",
+			"override async put(item: Record<string, string>): Promise<void> {",
+			"override async get(id: string): Promise<Record<string, string> | undefined> {",
+			"override async list(): Promise<Record<string, string>[]> {",
+			`this.#require("PHOTOS_TABLE")`,
+			`const id = item["photo_id"];`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		if diagnostics := typeCheckDiagnostics(t, root); diagnostics != "" {
+			t.Errorf("expected no diagnostics, got:\n%s\n%s", diagnostics, src)
+		}
+	})
+
+	t.Run("The generated spec passes", func(t *testing.T) {
+		if out := spec(t); !strings.Contains(out, "# pass 8") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 8 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "Photos.spec.ts")))
+		}
+	})
+
+	for name, mutation := range map[string][2]string{
+		"The spec catches a wrong signing key":     {`"dynamodb", "aws4_request"]`, `"dynamodb", "aws4_request_"]`},
+		"The spec catches unsigned headers":        {`const signedHeaders = names.join(";");`, `const signedHeaders = "host";`},
+		"The spec catches a scan that stops early": {"} while (start !== undefined);", "} while (false);"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broken := strings.Replace(src, mutation[0], mutation[1], 1)
+			if broken == src {
+				t.Fatalf("%q was not found", mutation[0])
+			}
+			writeTarget(t, root, map[string]string{"adapters/Photos.ts": broken})
+			defer writeTarget(t, root, map[string]string{"adapters/Photos.ts": src})
+			if out := spec(t); strings.Contains(out, "# fail 0") {
+				t.Errorf("expected a failing test, got:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("Rejects an invalid config", func(t *testing.T) {
+		bad := adapter
+		bad.Config = map[string]string{"key": `id"]; evil(); ["`}
+		if err := ts_ast.GenerateAdapter(writeTS(t, ""), bad); err == nil || !strings.Contains(err.Error(), "key") {
+			t.Errorf("expected a key error, got %v", err)
+		}
+	})
+
+	t.Run("A port that declares a method differently fails the type check", func(t *testing.T) {
+		wrong := port
+		wrong.Methods = []ir.Method{port.Methods[0], port.Methods[1], method(t, "List", "list(string)", false)}
+		if diagnostics := typeCheckDiagnostics(t, kindTarget(t, wrong, adapter)); !strings.Contains(diagnostics, "TS2416") {
+			t.Errorf("expected TS2416, got:\n%s", diagnostics)
+		}
+	})
+}

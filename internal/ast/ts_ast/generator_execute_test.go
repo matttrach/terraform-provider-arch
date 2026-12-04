@@ -242,3 +242,43 @@ var executeTSConfig = strings.NewReplacer(
 	`"include": ["domain/**/*.ts"]`, `"include": ["domain/**/*.ts", "application/**/*.ts"]`,
 	`"strict": true,`, `"strict": true, "noUnusedLocals": true, "noUnusedParameters": true,`,
 ).Replace(strictTSConfig)
+
+func TestGenerateExecuteWithMapLiteral(t *testing.T) {
+	port := ir.Port{Name: "Table", Domain: "catalog", Methods: []ir.Method{
+		method(t, "Put", "", false, [2]string{"item", "map(string)"}),
+	}}
+	env, err := validator.NewStepEnv(map[string]string{"key": "string"}, map[string]ir.ValueType{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := env.Compile(`{'photo_id': key, 'source': 'upload'}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uc := &ir.UseCase{
+		Name: "Save", Domain: "catalog", Execute: true,
+		Dependencies: map[string]ir.Dependency{"table": {Port: "Table", Method: "Put"}},
+		Inputs:       []ir.Input{{Name: "key", Type: ir.TypeString}},
+		Steps:        []ir.Step{{Name: "put", Call: "table", Method: port.Methods[0], Args: []ir.Expr{item}}},
+	}
+	root := t.TempDir()
+	writeTarget(t, root, map[string]string{"package.json": `{"type": "module"}`, "tsconfig.json": executeTSConfig, "application/.keep": "", "domain/catalog/.keep": ""})
+	if err := ts_ast.GeneratePort(filepath.Join(root, "domain", "catalog", "Table.ts"), port); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "application", "Save.ts")
+	if err := ts_ast.GenerateUseCase(path, uc); err != nil {
+		t.Fatal(err)
+	}
+	if err := ts_ast.GenerateUseCaseInput(path, uc); err != nil {
+		t.Fatal(err)
+	}
+	if err := ts_ast.GenerateUseCaseResults(path, uc); err != nil {
+		t.Fatal(err)
+	}
+	src := readFile(t, path)
+	if want := `await this.table.put({ "photo_id": input.key, "source": "upload" });`; !strings.Contains(src, want) {
+		t.Errorf("missing %q in:\n%s", want, src)
+	}
+	assertTypeChecks(t, root)
+}

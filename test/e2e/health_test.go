@@ -122,7 +122,16 @@ func TestBirdPhotography(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error reading the user_pool_client_id output: %s", err)
 	}
+	bucket, err := terraform.OutputE(t, options, "originals_bucket")
+	if err != nil {
+		t.Fatalf("Error reading the originals_bucket output: %s", err)
+	}
+	table, err := terraform.OutputE(t, options, "photos_table")
+	if err != nil {
+		t.Fatalf("Error reading the photos_table output: %s", err)
+	}
 
+	uploaded := ""
 	t.Run("upload", func(t *testing.T) {
 		t.Run("rejects a request without a token", func(t *testing.T) {
 			status, body := postJSON(t, uploadsURL, "", `{"file_name":"horned-lark.jpg","content_type":"image/jpeg"}`)
@@ -139,10 +148,18 @@ func TestBirdPhotography(t *testing.T) {
 				t.Errorf("Expected 401, got %d: %s", status, body)
 			}
 		})
-		testUpload(t, uploadsURL, signIn(t, region, clientID, signer))
+		uploaded = testUpload(t, uploadsURL, signIn(t, region, clientID, signer))
 	})
 
-	// M20+ add their checks here (catalogue, custom domain, ...).
+	// The originals bucket notifies the processor of the upload, which records it.
+	t.Run("processing", func(t *testing.T) {
+		if uploaded == "" {
+			t.Skip("Nothing was uploaded")
+		}
+		testProcessing(t, region, bucket, table, uploaded)
+	})
+
+	// M21+ add their checks here (catalogue, custom domain, ...).
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)

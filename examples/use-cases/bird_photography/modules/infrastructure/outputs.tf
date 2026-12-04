@@ -16,6 +16,13 @@ output "originals_bucket" {
   value       = aws_s3_bucket.originals.bucket
 }
 
+output "photos_table" {
+  description = "The name of the DynamoDB table the processor records each photo in."
+  value       = aws_dynamodb_table.photos.name
+  # The processor records originals only once the bucket notifies it.
+  depends_on = [aws_s3_bucket_notification.originals]
+}
+
 output "user_pool_id" {
   description = "The ID of the uploaders' Cognito user pool."
   value       = aws_cognito_user_pool.uploaders.id

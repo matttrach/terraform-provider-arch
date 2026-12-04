@@ -123,7 +123,7 @@ func TestValidateCompositionRoot(t *testing.T) {
 		{
 			"unknown entry kind",
 			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "grpc", UseCase: "IssueRefund"}},
-			`composition root RefundsAPI has entry kind "grpc", which must be one of cli, lambda_http`,
+			`composition root RefundsAPI has entry kind "grpc", which must be one of cli, lambda_http, lambda_s3_event`,
 		},
 		{
 			"entry for an unwired use case",

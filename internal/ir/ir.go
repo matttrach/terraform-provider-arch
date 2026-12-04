@@ -242,7 +242,11 @@ const (
 	OpEndsWith   Op = "endsWith"   // the string Args[0] ends with Args[1]
 	OpContains   Op = "contains"   // the string Args[0] contains Args[1]
 	OpIn         Op = "in"         // Args[0] equals one of Args[1:], which all have Args[0]'s type
+	OpMap        Op = "map"        // a map(string) of key Args[2i] (a string literal) to value Args[2i+1]
 )
+
+// TypeStringMap is the value type of a map literal (OpMap): a map of strings.
+const TypeStringMap ValueType = "map(string)"
 
 // Expr is a language-neutral expression compiled from CEL. Every node is typed, and only
 // operations that cannot fail at run time (integer overflow aside) are allowed, so it means the
@@ -282,18 +286,26 @@ const (
 	// EntryLambdaHTTP runs one use case as an AWS Lambda handler behind a Function URL (or an API
 	// Gateway HTTP API): a JSON request body in, a JSON response with an HTTP status out.
 	EntryLambdaHTTP = "lambda_http"
+	// EntryLambdaS3Event runs one use case as an AWS Lambda handler for Amazon S3 event
+	// notifications: once for each record, with the record's bucket and object as the input.
+	EntryLambdaS3Event = "lambda_s3_event"
 )
 
 // EntryKinds lists the entry kinds.
-var EntryKinds = []string{EntryCLI, EntryLambdaHTTP}
+var EntryKinds = []string{EntryCLI, EntryLambdaHTTP, EntryLambdaS3Event}
+
+// EntryIsLambda reports whether an entry of the given kind runs on AWS Lambda, so it is bundled.
+func EntryIsLambda(kind string) bool {
+	return kind == EntryLambdaHTTP || kind == EntryLambdaS3Event
+}
 
 // EntrySymbol names the function an entry of the given kind generates: main for cli, handler for
-// lambda_http. It is "" for an unknown kind.
+// the Lambda entries. It is "" for an unknown kind.
 func EntrySymbol(kind string) string {
 	switch kind {
 	case EntryCLI:
 		return "main"
-	case EntryLambdaHTTP:
+	case EntryLambdaHTTP, EntryLambdaS3Event:
 		return "handler"
 	}
 	return ""

@@ -10,12 +10,18 @@ import (
 
 func TestEntrySymbol(t *testing.T) {
 	for kind, want := range map[string]string{
-		ir.EntryCLI:        "main",
-		ir.EntryLambdaHTTP: "handler",
-		"grpc":             "",
+		ir.EntryCLI:           "main",
+		ir.EntryLambdaHTTP:    "handler",
+		ir.EntryLambdaS3Event: "handler",
+		"grpc":                "",
 	} {
 		if got := ir.EntrySymbol(kind); got != want {
 			t.Errorf("EntrySymbol(%q) = %q, want %q", kind, got, want)
+		}
+	}
+	for kind, want := range map[string]bool{ir.EntryCLI: false, ir.EntryLambdaHTTP: true, ir.EntryLambdaS3Event: true} {
+		if got := ir.EntryIsLambda(kind); got != want {
+			t.Errorf("EntryIsLambda(%q) = %v, want %v", kind, got, want)
 		}
 	}
 	for _, kind := range ir.EntryKinds {

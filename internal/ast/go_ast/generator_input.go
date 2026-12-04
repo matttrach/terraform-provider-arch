@@ -276,6 +276,14 @@ func (r *goRenderer) expr(e ir.Expr) (string, int) {
 			items = append(items, item)
 		}
 		return "slices.Contains([]" + goType(e.Args[0].Type) + "{" + strings.Join(items, ", ") + "}, " + elem + ")", goPrecPrimary
+	case ir.OpMap:
+		entries := make([]string, 0, len(e.Args)/2)
+		for i := 0; i+1 < len(e.Args); i += 2 {
+			key, _ := r.expr(e.Args[i])
+			value, _ := r.expr(e.Args[i+1])
+			entries = append(entries, key+": "+value)
+		}
+		return "map[string]string{" + strings.Join(entries, ", ") + "}", goPrecPrimary
 	}
 	// Unreachable: the validator only produces the operations above.
 	r.err = fmt.Errorf("unsupported invariant operation %q", e.Op)

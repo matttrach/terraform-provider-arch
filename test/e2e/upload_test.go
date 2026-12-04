@@ -30,8 +30,9 @@ type presignedPost struct {
 
 // testUpload asks the upload signer for a presigned POST form as the signed-in uploader whose ID
 // token is idToken, uploads a JPEG with it the way a browser would, and checks that S3 accepts
-// it, and that the signer and S3 reject what the form doesn't allow.
-func testUpload(t *testing.T, uploadsURL, idToken string) {
+// it, and that the signer and S3 reject what the form doesn't allow. It answers the key of the
+// uploaded JPEG, or "" if S3 didn't accept it.
+func testUpload(t *testing.T, uploadsURL, idToken string) string {
 	t.Run("rejects a file that is not a JPEG", func(t *testing.T) {
 		status, body := postJSON(t, uploadsURL, idToken, `{"file_name":"horned-lark.png","content_type":"image/png"}`)
 		if status != http.StatusBadRequest || !strings.Contains(body, `"kind":"invalid_input"`) {
@@ -56,11 +57,14 @@ func testUpload(t *testing.T, uploadsURL, idToken string) {
 		t.Errorf("Expected the key uploads/<timestamp>-horned-lark.jpg, got %q", form.Fields["key"])
 	}
 
+	uploaded := ""
 	t.Run("S3 accepts the JPEG", func(t *testing.T) {
 		status, header, body := postForm(t, form, testJPEG(t))
 		if status != http.StatusNoContent || header.Get("ETag") == "" {
 			t.Errorf("Expected S3 to answer 204 with an ETag, got %d %v: %s", status, header, body)
+			return
 		}
+		uploaded = form.Fields["key"]
 	})
 
 	t.Run("S3 rejects another content type", func(t *testing.T) {
@@ -74,6 +78,7 @@ func testUpload(t *testing.T, uploadsURL, idToken string) {
 			t.Errorf("Expected S3 to answer 403 for a content type the policy doesn't allow, got %d: %s", status, body)
 		}
 	})
+	return uploaded
 }
 
 // postJSON POSTs body to url, with idToken as a bearer token unless it is empty, retrying while

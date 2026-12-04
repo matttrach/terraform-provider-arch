@@ -50,7 +50,8 @@ credentials that can read the bootstrap's state bucket. The GitHub provider uses
 > If it is set to anything other than `matttrach`, the import fails with "Cannot import
 > non-existent remote object". Unset it first.
 
-Add a backend for the state, for example a `backend.tf` with an S3 backend, then:
+The state lives in the S3 backend in [backend.tf](backend.tf), in the same bucket as the
+bootstrap's state, under the key `github.tfstate`. Then:
 
 ```shell
 cd infra/github

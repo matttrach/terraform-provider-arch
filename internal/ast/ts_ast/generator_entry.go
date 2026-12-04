@@ -29,7 +29,7 @@ func DescribeExecute(filepath string, className string) (ExecuteShape, error) {
 
 // renderEntry renders the entry of a composition root, an exported function that runs a use case:
 // for cli, main and the `if (import.meta.main)` guard that runs it when the file is the program
-// Node started; for lambda_http, handler. It returns the source and the names the entry imports
+// Node started; for the Lambda entries, handler. It returns the source and the names the entry imports
 // from the use case's module.
 func renderEntry(root ir.CompositionRoot) (string, []string) {
 	entry := root.Entry
@@ -40,7 +40,67 @@ func renderEntry(root ir.CompositionRoot) (string, []string) {
 	if entry.Kind == ir.EntryLambdaHTTP {
 		return renderLambdaHTTP(root.Name, entry), imports
 	}
+	if entry.Kind == ir.EntryLambdaS3Event {
+		return renderLambdaS3Event(root.Name, entry), imports
+	}
 	return renderCLI(root.Name, entry), imports
+}
+
+// renderLambdaS3Event renders a lambda_s3_event entry: handler runs the use case once for each
+// record of an Amazon S3 event notification, with an input made of the record's bucket, key (URL
+// decoded, '+' meaning a space), size, etag and event time. A <UseCase>Error is logged and the
+// record skipped, since running it again would fail the same way. Any other failure is logged,
+// and handler throws after the last record if there was one, so Lambda retries the event.
+func renderLambdaS3Event(rootName string, entry *ir.Entry) string {
+	uc := entry.UseCase
+	errName := ir.ErrorName(uc)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "/**\n * handler runs %s for each record of an Amazon S3 event notification", uc)
+	if entry.HasInput {
+		b.WriteString(", with an input\n * made of the record's bucket, key (URL decoded), size, etag and event_time")
+	}
+	fmt.Fprintf(&b, ". A %s is logged\n"+
+		" * and the record skipped. Any other failure is logged, and handler throws after the last record\n"+
+		" * if there was one, so Lambda retries the event.\n */\n", errName)
+	b.WriteString(`export async function handler(event: {
+    Records?: {
+        eventTime?: string;
+        s3: { bucket: { name: string }; object: { key: string; size?: number; eTag?: string } };
+    }[];
+}): Promise<void> {
+`)
+	fmt.Fprintf(&b, "    const app = create%s();\n    const records = event.Records ?? [];\n    let failed = 0;\n", rootName)
+	b.WriteString(`    for (const record of records) {
+        const key = decodeURIComponent(record.s3.object.key.replace(/\+/g, " "));
+`)
+	if entry.HasInput {
+		b.WriteString(`        const init = {
+            bucket: record.s3.bucket.name,
+            key,
+            size: record.s3.object.size ?? 0,
+            etag: record.s3.object.eTag ?? "",
+            eventTime: record.eventTime ?? "",
+        };
+`)
+	}
+	fmt.Fprintf(&b, `        try {
+            await %s;
+        } catch (err) {
+            if (err instanceof %s) {
+                console.error(JSON.stringify({ key, kind: err.kind, message: err.message }));
+                continue;
+            }
+            console.error(JSON.stringify({ key, kind: "internal", message: (err as Error).message }));
+            failed++;
+        }
+    }
+    if (failed > 0) {
+        throw new Error(failed + " of " + records.length + " records failed");
+    }
+}
+`, inputCall(entry), errName)
+	return b.String()
 }
 
 // camelKeysTS is a nested function turning the snake_case keys of JSON input into property names.
