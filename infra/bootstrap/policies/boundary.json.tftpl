@@ -42,6 +42,28 @@
       ]
     },
     {
+      "Sid": "CognitoCreateTaggedUserPools",
+      "Effect": "Allow",
+      "Action": "cognito-idp:CreateUserPool",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/arch-e2e": "true"
+        }
+      }
+    },
+    {
+      "Sid": "CognitoE2EUserPools",
+      "Effect": "Allow",
+      "Action": "cognito-idp:*",
+      "Resource": "arn:aws:cognito-idp:*:${account_id}:userpool/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/arch-e2e": "true"
+        }
+      }
+    },
+    {
       "Sid": "AccountLevelReads",
       "Effect": "Allow",
       "Action": [
@@ -55,6 +77,7 @@
         "codebuild:ListBuilds",
         "codebuild:ListCuratedEnvironmentImages",
         "logs:DescribeLogGroups",
+        "cognito-idp:ListUserPools",
         "route53:ListHostedZones",
         "route53:ListHostedZonesByName",
         "route53:GetChange",
