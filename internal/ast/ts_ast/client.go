@@ -141,13 +141,6 @@ func callSidecar(method string, params interface{}, result interface{}) error {
 	return nil
 }
 
-func GenerateEntity(filepath string, entity ir.Entity) error {
-	return callSidecar("GenerateEntity", map[string]interface{}{
-		"filePath": filepath,
-		"entity":   entity,
-	}, nil)
-}
-
 // GeneratePort adds an empty exported interface named after the port, if it is missing.
 func GeneratePort(filepath string, port ir.Port) error {
 	return callSidecar("GeneratePort", map[string]interface{}{

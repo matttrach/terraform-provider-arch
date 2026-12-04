@@ -6,6 +6,8 @@ package ir
 type Entity struct {
 	Name   string
 	Domain string
+	// Fields are the entity's fields besides its id, in configuration order.
+	Fields []Field
 }
 
 // Port represents an interface (e.g. Repository) in the application layer.

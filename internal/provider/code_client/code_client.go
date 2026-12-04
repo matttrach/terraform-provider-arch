@@ -78,6 +78,15 @@ func HasInputTest(uc *ir.UseCase) bool {
 	return len(uc.Invariants) > 0 && len(uc.InvariantCases) > 0
 }
 
+// EntitySymbols names every symbol an entity owns: the `<Name>` struct and its `New<Name>`
+// constructor in Go; the `<Name>` class, which holds its constructor, in TypeScript.
+func EntitySymbols(language string, name string) []string {
+	if language == "typescript" {
+		return []string{name}
+	}
+	return []string{name, "New" + name}
+}
+
 // CompositionRootSymbols names every symbol a composition root owns: the `<Name>` struct, its
 // `New<Name>` constructor and `main` in Go; the `<Name>` interface and its `create<Name>`
 // factory in TypeScript.
