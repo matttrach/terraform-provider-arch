@@ -474,6 +474,8 @@ func getObjectValue(t *testing.T, data map[string]string, scenarios []scenario, 
 type useCaseInput struct {
 	inputs     map[string]string // input name to type; nil means a null contract
 	invariants map[string]string // nil means null
+	// execute overrides the ports, steps and result attributes, which are null by default.
+	execute map[string]tftypes.Value
 }
 
 // getObjectValueFull builds a resource object with no edge scenarios. In a plan, empty strings are unknown.
@@ -504,6 +506,12 @@ func getObjectValueEdge(t *testing.T, data map[string]string, scenarios []scenar
 	values["dependencies"] = getDependenciesValue(deps)
 	values["fragments"] = fragments
 	values["drift"] = driftValue(fragments, plan)
+	for _, name := range []string{"ports", "steps", "result"} {
+		values[name] = tftypes.NewValue(schemaAttrType(name), nil)
+	}
+	for k, v := range in.execute {
+		values[k] = v
+	}
 	return tftypes.NewValue(getAttributeTypes(), values)
 }
 
@@ -747,6 +755,9 @@ func getAttributeTypes() tftypes.Object {
 		"dependencies":   tftypes.Map{ElementType: getDependencyType()},
 		"fragments":      tftypes.List{ElementType: getFragmentType()},
 		"drift":          tftypes.List{ElementType: tftypes.String},
+		"ports":          schemaAttrType("ports"),
+		"steps":          schemaAttrType("steps"),
+		"result":         schemaAttrType("result"),
 	}}
 }
 
@@ -762,4 +773,9 @@ func withModule(data map[string]string, module string) map[string]string {
 	out := maps.Clone(data)
 	out["module"] = module
 	return out
+}
+
+// schemaAttrType is the Terraform type of a top-level schema attribute.
+func schemaAttrType(name string) tftypes.Type {
+	return getResourceSchema().Schema.Attributes[name].GetType().TerraformType(context.Background())
 }

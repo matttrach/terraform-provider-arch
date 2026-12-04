@@ -93,7 +93,7 @@ func Files(spec Spec) ([]File, error) {
 		{Path: "package.json", Content: pkg},
 		{Path: "tsconfig.json", Content: []byte(tsconfig)},
 		{Path: "test/globals.ts", Content: []byte(globalsTS)},
-		{Path: "test/globals.d.ts", Content: []byte(globalsDTS)},
+		{Path: "test/describe.d.ts", Content: []byte(globalsDTS)},
 		{Path: "test/load.spec.ts", Content: []byte(loadSpecTS)},
 	}, nil
 }
@@ -175,6 +175,8 @@ import { describe, it } from "node:test";
 Object.assign(globalThis, { describe, it });
 `
 
+// globalsDTS is written to test/describe.d.ts: TypeScript skips a .d.ts beside a .ts file of the
+// same name, so test/globals.d.ts would never be type-checked.
 const globalsDTS = `// Types for the describe/it globals test/globals.ts installs.
 declare function describe(name: string, fn: () => void | Promise<void>): void;
 declare function it(name: string, fn: () => void | Promise<void>): void;

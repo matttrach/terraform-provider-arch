@@ -93,6 +93,12 @@ flowchart LR
 - Steps call port methods. CEL maps values and expresses conditions.
 - Error-handling steps.
 - Reuses the existing CEL→TS/Go compiler.
+- Design (as built):
+  - `ports = { PhotoStore = arch_port.photo_store.methods }` passes each called port's methods, so every call, argument and result is type-checked at plan time.
+  - `steps` is an ordered list. A call step (`call`, `args`, `if_missing`) calls `deps[call].Method` and binds its result to the step name. A fail step (`when`, `fail`) fails when its CEL condition holds.
+  - `result` maps every contract output to an expression; `<Name>Output` holds them.
+  - Failures are `<Name>Error{Kind, Message}` with kinds `invalid_input`, `unauthorized`, `forbidden`, `not_found` and `conflict`; dependency errors pass through unchanged.
+  - Not supported: conditional calls, loops and selecting entity fields.
 
 ### M13: Executable BDD → `v0.9.0`
 - `arch_behavior_spec` and `arch_edge_scenarios` produce **real tests** that drive the use case against the fakes. No placeholder asserts remain.
@@ -202,14 +208,14 @@ flowchart LR
 
 | Milestone | Release | Status |
 |---|---|---|
-| M5 Release pipeline and housekeeping | v0.1.0 | In review |
-| M6 Drift detection and integrity | v0.2.0 | In review |
-| M7 Import, schema versioning, determinism | v0.3.0 | In review |
-| M8 Project scaffolding | v0.4.0 | In review |
-| M9 Entity fields | v0.5.0 | In review |
-| M10 Entity constraints and value objects | v0.6.0 | In review |
+| M5 Release pipeline and housekeeping | v0.1.0 | Merged (ships in v0.7.0) |
+| M6 Drift detection and integrity | v0.2.0 | Merged (ships in v0.7.0) |
+| M7 Import, schema versioning, determinism | v0.3.0 | Merged (ships in v0.7.0) |
+| M8 Project scaffolding | v0.4.0 | Merged (ships in v0.7.0) |
+| M9 Entity fields | v0.5.0 | Merged (ships in v0.7.0) |
+| M10 Entity constraints and value objects | v0.6.0 | Merged (ships in v0.7.0) |
 | M11 Typed port methods and fakes | v0.7.0 | In review |
-| M12 Use case execution | v0.8.0 | Not started |
+| M12 Use case execution | v0.8.0 | In review |
 | M13 Executable BDD | v0.9.0 | Not started |
 | M14 Composition root wiring | v0.10.0 | Not started |
 | M15 Lambda HTTP entry point | v0.11.0 | Not started |

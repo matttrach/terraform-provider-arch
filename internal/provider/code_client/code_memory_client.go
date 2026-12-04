@@ -91,6 +91,16 @@ func (c *MemoryCodeClient) WriteUseCase(path string, language string, uc *ir.Use
 	} else {
 		_ = c.Remove(path, InputSymbol(uc.Name))
 	}
+	if HasOutput(uc) {
+		c.add(path, ir.OutputName(uc.Name))
+	} else {
+		_ = c.Remove(path, ir.OutputName(uc.Name))
+	}
+	if uc.Execute {
+		c.add(path, ir.ErrorName(uc.Name))
+	} else {
+		_ = c.Remove(path, ir.ErrorName(uc.Name))
+	}
 	return nil
 }
 

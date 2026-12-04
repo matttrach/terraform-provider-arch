@@ -48,7 +48,9 @@ func generateUseCase(t *testing.T, uc *ir.UseCase, modulePath string) string {
 	if err != nil {
 		t.Fatalf("failed to parse: %v", err)
 	}
-	editor.GenerateUseCase(uc, modulePath)
+	if err := editor.GenerateUseCase(uc, modulePath); err != nil {
+		t.Fatal(err)
+	}
 	out, err := editor.Bytes()
 	if err != nil {
 		t.Fatalf("failed to restore: %v", err)
@@ -137,11 +139,13 @@ func TestEditor_GenerateUseCase(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to parse: %v", err)
 		}
-		editor.GenerateUseCase(&ir.UseCase{
+		if err := editor.GenerateUseCase(&ir.UseCase{
 			Name:         "IssueRefund",
 			Domain:       "refunds",
 			Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader"}},
-		}, "example.com/m")
+		}, "example.com/m"); err != nil {
+			t.Fatalf("failed to generate: %v", err)
+		}
 		out, err := editor.Bytes()
 		if err != nil {
 			t.Fatalf("failed to restore: %v", err)

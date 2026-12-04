@@ -21,7 +21,7 @@ func TestProjectBasic(t *testing.T) {
 		{"go", []string{"go.mod", filepath.Join("domain", "catalog", "Bird.go")}},
 		{"typescript", []string{
 			"package.json", "tsconfig.json",
-			filepath.Join("test", "globals.ts"), filepath.Join("test", "globals.d.ts"), filepath.Join("test", "load.spec.ts"),
+			filepath.Join("test", "globals.ts"), filepath.Join("test", "describe.d.ts"), filepath.Join("test", "load.spec.ts"),
 			filepath.Join("node_modules", "typescript", "package.json"), "package-lock.json",
 			filepath.Join("domain", "catalog", "Bird.ts"),
 		}},
