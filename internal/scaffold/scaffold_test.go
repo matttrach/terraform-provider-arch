@@ -56,6 +56,11 @@ func TestFiles_TypeScript(t *testing.T) {
 	if got := string(files[0].Content); got != want {
 		t.Errorf("package.json:\ngot\n%s\nwant\n%s", got, want)
 	}
+	// TypeScript 6 and later load no @types packages unless they are listed, and the project's
+	// generated programs (and test/load.spec.ts) use Node's types.
+	if !bytes.Contains(files[1].Content, []byte(`"types": ["node"]`)) {
+		t.Errorf("expected tsconfig.json to list Node's types, got:\n%s", files[1].Content)
+	}
 }
 
 // Without workspaces, package.json has no workspaces field, so the project is not a workspace root.

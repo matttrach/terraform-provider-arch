@@ -115,6 +115,21 @@ func TestValidateCompositionRoot(t *testing.T) {
 			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{{Name: "IssueRefund", Bindings: map[string]string{"payments": ""}}}},
 			`composition root RefundsAPI binds dependency payments of IssueRefund to adapter "" which is not an exported identifier`,
 		},
+		{
+			"cli entry",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "cli", UseCase: "IssueRefund"}},
+			"",
+		},
+		{
+			"unknown entry kind",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "grpc", UseCase: "IssueRefund"}},
+			`composition root RefundsAPI has entry kind "grpc", which must be one of cli`,
+		},
+		{
+			"entry for an unwired use case",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "cli", UseCase: "ListRefunds"}},
+			`composition root RefundsAPI runs use case "ListRefunds", which it does not wire: add it to use_cases`,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

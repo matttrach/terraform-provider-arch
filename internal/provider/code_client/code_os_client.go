@@ -264,12 +264,27 @@ func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Ada
 }
 
 func (c *OsCodeClient) WriteCompositionRoot(path string, language string, root ir.CompositionRoot) error {
-	symbols := CompositionRootSymbols(language, root.Name)
+	symbols := CompositionRootSymbols(language, root.Name, root.Entry != nil)
 	if language == "typescript" {
+		if root.Entry != nil {
+			entry := *root.Entry
+			ucFile := filepath.Join(filepath.Dir(filepath.Dir(path)), "application", entry.UseCase+".ts")
+			shape, err := ts_ast.DescribeExecute(ucFile, entry.UseCase)
+			if err != nil {
+				return fmt.Errorf("TS AST error: %w", err)
+			}
+			if !shape.Found {
+				return fmt.Errorf("composition root %s runs use case %s, which has no execute method in %s: give the use case steps or a result",
+					root.Name, entry.UseCase, filepath.ToSlash(filepath.Join("application", entry.UseCase+".ts")))
+			}
+			entry.HasInput, entry.HasOutput = shape.HasInput, shape.HasOutput
+			root.Entry = &entry
+		}
 		if err := ensureDir(path); err != nil {
 			return err
 		}
-		if err := upsertTS(path, symbols, func() error { return ts_ast.GenerateCompositionRoot(path, root) }); err != nil {
+		// main is always removed, so dropping the entry removes it too.
+		if err := upsertTS(path, CompositionRootSymbols(language, root.Name, true), func() error { return ts_ast.GenerateCompositionRoot(path, root) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil

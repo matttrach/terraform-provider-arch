@@ -111,9 +111,12 @@ func EntitySymbols(language string, name string, constrained bool) []string {
 
 // CompositionRootSymbols names every symbol a composition root owns: the `<Name>` struct, its
 // `New<Name>` constructor and `main` in Go; the `<Name>` interface and its `create<Name>`
-// factory in TypeScript.
-func CompositionRootSymbols(language string, name string) []string {
+// factory in TypeScript, and `main` (with the guard that runs it) when it has an entry.
+func CompositionRootSymbols(language string, name string, entry bool) []string {
 	if language == "typescript" {
+		if entry {
+			return []string{name, "create" + name, "main"}
+		}
 		return []string{name, "create" + name}
 	}
 	return []string{name, "New" + name, "main"}
@@ -137,7 +140,9 @@ type CodeClient interface {
 	// WriteAdapter upserts the adapter's declarations in the file at path, creating it if needed.
 	WriteAdapter(path string, language string, adapter ir.Adapter) error
 	// WriteCompositionRoot upserts every one of the root's CompositionRootSymbols in the file
-	// at path, creating it if needed.
+	// at path, creating it if needed. An entry's use case must have an execute method in the
+	// target (application/<UseCase>.ts beside the root's directory); its shape fills in the entry's
+	// HasInput and HasOutput.
 	WriteCompositionRoot(path string, language string, root ir.CompositionRoot) error
 	// Locate returns the 1-based, inclusive line span of symbol in the file at path,
 	// or ErrSymbolNotFound when the file or symbol is missing.

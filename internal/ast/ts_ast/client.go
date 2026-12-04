@@ -170,17 +170,29 @@ func GenerateUseCaseTest(filepath string, uc *ir.UseCase, scenarios []ir.Scenari
 
 // GenerateCompositionRoot adds an exported <Name> interface holding the wired use cases and an
 // exported create<Name> function that constructs each use case with its bound adapters, importing
-// them from ../application/<UseCase>.ts and ../adapters/<Adapter>.ts. Both are added only if missing.
+// them from ../application/<UseCase>.ts and ../adapters/<Adapter>.ts. With an entry, it also adds
+// an exported main function and the `if (import.meta.main)` guard that runs it. Each is added only
+// if missing.
 func GenerateCompositionRoot(filepath string, root ir.CompositionRoot) error {
-	return callSidecar("GenerateCompositionRoot", map[string]interface{}{
+	params := map[string]interface{}{
 		"filePath": filepath,
 		"root":     root,
-	}, nil)
+	}
+	if root.Entry != nil {
+		source, imports := renderEntry(root)
+		params["entry"] = map[string]interface{}{
+			"source":  source,
+			"useCase": root.Entry.UseCase,
+			"imports": imports,
+		}
+	}
+	return callSidecar("GenerateCompositionRoot", params, nil)
 }
 
 // A TypeScript symbol owns these top-level statements:
 //   - the class, interface, function (with its overloads), type alias, enum or variable named after it,
-//   - a `describe("<symbol>", …)` call, which is how generated test suites are named.
+//   - a `describe("<symbol>", …)` call, which is how generated test suites are named,
+//   - for main, the `if (import.meta.main) { … }` guard that runs a generated entry.
 //
 // JSDoc comments belong to the statement they document.
 

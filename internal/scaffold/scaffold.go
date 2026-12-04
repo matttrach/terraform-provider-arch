@@ -151,7 +151,9 @@ func checkWorkspace(w string) error {
 	return nil
 }
 
-// tsconfig matches the defaults the provider type-checks a target without a tsconfig.json with.
+// tsconfig matches the defaults the provider type-checks a target without a tsconfig.json with,
+// except that it lists Node's types: TypeScript 6 and later load no @types packages unless they
+// are listed, and the project's programs (cli entries, test/load.spec.ts) use Node's APIs.
 // Generated value imports carry a .ts extension, so Node's type stripping can run them unbuilt.
 const tsconfig = `{
   "compilerOptions": {
@@ -161,7 +163,8 @@ const tsconfig = `{
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "types": ["node"]
   },
   "include": ["**/*.ts"],
   "exclude": ["node_modules", "**/node_modules"]

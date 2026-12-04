@@ -132,6 +132,10 @@ func (c *MemoryCodeClient) WriteCompositionRoot(path string, language string, ro
 		c.CompositionRoots = make(map[string]ir.CompositionRoot)
 	}
 	recorded := ir.CompositionRoot{Name: root.Name}
+	if root.Entry != nil {
+		entry := *root.Entry
+		recorded.Entry = &entry
+	}
 	for _, uc := range root.UseCases {
 		wiring := ir.UseCaseWiring{Name: uc.Name}
 		if uc.Bindings != nil {
@@ -143,7 +147,7 @@ func (c *MemoryCodeClient) WriteCompositionRoot(path string, language string, ro
 		recorded.UseCases = append(recorded.UseCases, wiring)
 	}
 	c.CompositionRoots[path] = recorded
-	for _, symbol := range CompositionRootSymbols(language, root.Name) {
+	for _, symbol := range CompositionRootSymbols(language, root.Name, root.Entry != nil) {
 		c.add(path, symbol)
 	}
 	return nil

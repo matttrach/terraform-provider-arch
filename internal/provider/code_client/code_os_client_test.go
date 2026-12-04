@@ -323,7 +323,7 @@ func TestOsCodeClient_WriteCompositionRootUpserts(t *testing.T) {
 	})
 
 	t.Run("removing every symbol deletes the file", func(t *testing.T) {
-		for _, symbol := range c.CompositionRootSymbols("go", cr.Name) {
+		for _, symbol := range c.CompositionRootSymbols("go", cr.Name, false) {
 			if _, _, err := client.Locate(path, symbol); err != nil {
 				t.Errorf("locate %s: %v", symbol, err)
 			}
@@ -426,7 +426,7 @@ func TestOsCodeClient_TypeScriptWriteCompositionRootUpserts(t *testing.T) {
 		t.Errorf("expected the dropped binding and its import to be gone:\n%s", src)
 	}
 
-	for _, symbol := range c.CompositionRootSymbols("typescript", cr.Name) {
+	for _, symbol := range c.CompositionRootSymbols("typescript", cr.Name, true) {
 		if err := client.Remove(path, symbol); err != nil {
 			t.Fatalf("remove %s: %v", symbol, err)
 		}
@@ -434,6 +434,64 @@ func TestOsCodeClient_TypeScriptWriteCompositionRootUpserts(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("expected %s to be deleted, got err=%v", path, err)
 	}
+}
+
+func TestOsCodeClient_TypeScriptWriteCompositionRootEntry(t *testing.T) {
+	root := t.TempDir()
+	ucPath := filepath.Join(root, "application", "Ping.ts")
+	if err := os.MkdirAll(filepath.Dir(ucPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "app", "Pinger.ts")
+	client := &c.OsCodeClient{}
+	cr := ir.CompositionRoot{
+		Name:     "Pinger",
+		UseCases: []ir.UseCaseWiring{{Name: "Ping"}},
+		Entry:    &ir.Entry{Kind: ir.EntryCLI, UseCase: "Ping"},
+	}
+
+	t.Run("Fails without an execute method", func(t *testing.T) {
+		if err := os.WriteFile(ucPath, []byte("export class Ping {}\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		err := client.WriteCompositionRoot(path, "typescript", cr)
+		if err == nil || !strings.Contains(err.Error(), "runs use case Ping, which has no execute method in application/Ping.ts") {
+			t.Errorf("expected a missing execute error, got %v", err)
+		}
+	})
+
+	t.Run("Reads the execute method's shape", func(t *testing.T) {
+		src := "export class PingError extends Error {\n    readonly kind = \"x\";\n}\n\n" +
+			"export class PingInput {}\n\nexport class Ping {\n    async execute(_input: PingInput): Promise<string> {\n        return \"pong\";\n    }\n}\n"
+		if err := os.WriteFile(ucPath, []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if err := client.WriteCompositionRoot(path, "typescript", cr); err != nil {
+				t.Fatalf("write %d: %v", i, err)
+			}
+		}
+		got := readFile(t, path)
+		for _, want := range []string{"export async function main(args: string[])", "new PingInput(init as", "if (import.meta.main) {"} {
+			if n := strings.Count(got, want); n != 1 {
+				t.Errorf("expected %q exactly once after two writes, got %d:\n%s", want, n, got)
+			}
+		}
+		if cr.Entry.HasInput || cr.Entry.HasOutput {
+			t.Errorf("expected the caller's entry to be left alone, got %+v", *cr.Entry)
+		}
+	})
+
+	t.Run("Dropping the entry removes main", func(t *testing.T) {
+		withoutEntry := cr
+		withoutEntry.Entry = nil
+		if err := client.WriteCompositionRoot(path, "typescript", withoutEntry); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, path); strings.Contains(got, "main") || strings.Contains(got, "PingInput") {
+			t.Errorf("expected main, its guard and its imports to be gone:\n%s", got)
+		}
+	})
 }
 
 func TestOsCodeClient_WriteUseCaseTestUpserts(t *testing.T) {

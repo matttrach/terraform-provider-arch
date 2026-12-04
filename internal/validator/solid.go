@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"go/token"
+	"slices"
 	"strings"
 
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
@@ -81,6 +82,16 @@ func ValidateCompositionRoot(root *ir.CompositionRoot) error {
 				return fmt.Errorf("composition root %s binds dependency %s of %s to adapter %q which is not an exported identifier",
 					root.Name, dep, uc.Name, adapter)
 			}
+		}
+	}
+	if root.Entry != nil {
+		if !slices.Contains(ir.EntryKinds, root.Entry.Kind) {
+			return fmt.Errorf("composition root %s has entry kind %q, which must be one of %s",
+				root.Name, root.Entry.Kind, strings.Join(ir.EntryKinds, ", "))
+		}
+		if !seen[root.Entry.UseCase] {
+			return fmt.Errorf("composition root %s runs use case %q, which it does not wire: add it to use_cases",
+				root.Name, root.Entry.UseCase)
 		}
 	}
 	return nil

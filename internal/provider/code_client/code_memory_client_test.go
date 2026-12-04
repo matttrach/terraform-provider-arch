@@ -4,6 +4,7 @@ package code_client_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -147,14 +148,16 @@ func TestConstructorSymbol(t *testing.T) {
 func TestCompositionRootSymbols(t *testing.T) {
 	testCases := []struct {
 		language string
+		entry    bool
 		want     []string
 	}{
-		{"go", []string{"RefundsAPI", "NewRefundsAPI", "main"}},
-		{"typescript", []string{"RefundsAPI", "createRefundsAPI"}},
+		{"go", false, []string{"RefundsAPI", "NewRefundsAPI", "main"}},
+		{"typescript", false, []string{"RefundsAPI", "createRefundsAPI"}},
+		{"typescript", true, []string{"RefundsAPI", "createRefundsAPI", "main"}},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.language, func(t *testing.T) {
-			if diff := cmp.Diff(tc.want, c.CompositionRootSymbols(tc.language, "RefundsAPI")); diff != "" {
+		t.Run(fmt.Sprintf("%s entry=%t", tc.language, tc.entry), func(t *testing.T) {
+			if diff := cmp.Diff(tc.want, c.CompositionRootSymbols(tc.language, "RefundsAPI", tc.entry)); diff != "" {
 				t.Errorf("CompositionRootSymbols(%q) mismatch (-want +got):\n%s", tc.language, diff)
 			}
 		})
