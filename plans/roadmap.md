@@ -1,0 +1,227 @@
+# terraform-provider-arch: Roadmap to v1.0.0
+
+## North Star
+
+**v1.0.0 ships when a gated e2e workflow builds the Bird Photography website from an empty directory and deploys it to a real AWS account, with zero hand-written application code.**
+
+- `examples/use-cases/bird_photography/` is the root module, with two inner modules:
+  - `modules/infrastructure` holds the `hashicorp/aws` resources and the `terraform_data` build/zip/sync scripts.
+  - `modules/application` holds `arch_*` resources only. It generates the TypeScript Lambdas, the Astro + Pagefind frontend, the buildspec and all tests.
+- The full loop works on the custom domain:
+  1. Log in on the upload page.
+  2. Drop a JPEG with IPTC "Horned Lark".
+  3. It shows up at `/birds/horned-lark/`.
+  4. Search finds "lark", and the sitemap lists the photo.
+- Running `apply` a second time shows no diff. `destroy` leaves nothing behind.
+
+## Ground rules
+
+| Topic | Decision |
+|---|---|
+| Versioning | **SemVer within 0.x until 1.0.0.** A new feature or a breaking change means a **minor** bump (0.N.0). A bug fix means a **patch** (0.N.M). Every breaking change is called out in CHANGELOG with upgrade notes. From M7 on, schema changes come with state upgraders. |
+| Releases | A `v*` tag creates a **GitHub release** with zipped binaries, SHA256SUMS and the manifest. There's **no GPG signing and no Terraform Registry publishing** for now. Milestones that only touch examples or CI don't cut a release. |
+| Language parity | Core-model features cover **Go and TypeScript**. Adapter kinds and entry-point kinds are **TypeScript-only** for 1.0. |
+| Network | `apply` may need network access (npm/go module downloads in staging). |
+| E2E | Runs in a dedicated AWS account **with a Route53 hosted zone**. Auth is GitHub OIDC. Triggers are manual, nightly and release tags. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
+| Every milestone | Includes tests first, acceptance tests, examples, `make generate` docs, a CHANGELOG entry, and green CI. It ends with a `plans/roadmap.md` status update. |
+| License | Unchanged until a possible move to the rancher namespace. |
+
+```mermaid
+flowchart LR
+  A["Phase A<br/>Foundation<br/>M5-M8"] --> B["Phase B<br/>Behavioral core<br/>M9-M14"]
+  B --> C["Phase C<br/>Cloud skeleton<br/>M15-M17"]
+  C --> D["Phase D<br/>Upload<br/>M18-M19"]
+  D --> E["Phase E<br/>Processing<br/>M20-M23"]
+  E --> F["Phase F<br/>Frontend<br/>M24-M27"]
+  F --> G["Phase G<br/>1.0<br/>M28-M29"]
+```
+
+---
+
+## Phase A: Foundation
+
+### M5: Release pipeline and housekeeping → `v0.1.0`
+- Release workflow:
+  - Build the sidecar (Node + `make sidecar`) before goreleaser.
+  - Drop the GPG import step and the `signs` block.
+  - Keep checksums and the manifest.
+- Delete `technical_blueprint.pdf`, and remove references to it in the README and `tools/pdftext`.
+- Commit `plans/roadmap.md` and `plans/use-cases/bird-photography.md`. `plans/current.md` and the old hand-off notes stay local.
+- BDD generator fixes:
+  - Use sorted map keys so output is deterministic.
+  - Use `strconv.Quote`/JSON escaping, in both Go and the TS sidecar.
+- Write the CHANGELOG for 0.1.0, and update README status to "experimental".
+- **Done when:** tagging `v0.1.0` produces a GitHub release with every platform zip.
+
+### M6: Drift detection and integrity → `v0.2.0`
+- Record a SHA for each generated file/symbol in state. `Read` detects hand edits, so the plan shows a diff instead of a silent overwrite.
+- Re-verify `spec_lock_id` on `arch_use_case`.
+- Plan-time `ValidateConfig` on every resource.
+- **Done when:** in an acceptance test, editing a generated file shows drift in the plan, and the next apply restores the file.
+
+### M7: Import, schema versioning, determinism → `v0.3.0`
+- `ImportState` for all resources.
+- Every schema starts at `Version: 1`, with the upgrader scaffolding in place.
+- An acceptance-test helper asserts that **apply twice gives an empty plan**. It is enabled for every existing test.
+- **Done when:** import round-trips and determinism checks pass for every resource.
+
+### M8: Project scaffolding (`arch_project`) → `v0.4.0`
+- A new resource creates a project from an **empty directory**:
+  - Go: `go.mod`
+  - TS: `package.json`, `tsconfig.json`, the test runner and npm workspaces
+- It uses a pinned dependency **version catalog**. Dependencies install in staging.
+- Other resources may depend on `arch_project` instead of a pre-existing project.
+- **Done when:** in acceptance tests, an empty dir plus `arch_project` plus one entity passes verification in both languages.
+
+## Phase B: Behavioral core (Go + TS)
+
+### M9: Entity fields → `v0.5.0`
+- Typed fields (string, number, bool, time, list, map, entity ref), generated constructors and serialization tags.
+
+### M10: Entity constraints and value objects → `v0.6.0`
+- CEL constraints compile to validators.
+- Typed domain errors.
+- Value-object entities.
+
+### M11: Typed port methods and fakes → `v0.7.0`
+- Ports declare method signatures.
+- The provider generates **in-memory fakes** for each port.
+
+### M12: Use case execution (`steps` DSL) → `v0.8.0`
+- Input and output types, plus a generated `execute`.
+- Steps call port methods. CEL maps values and expresses conditions.
+- Error-handling steps.
+- Reuses the existing CEL→TS/Go compiler.
+
+### M13: Executable BDD → `v0.9.0`
+- `arch_behavior_spec` and `arch_edge_scenarios` produce **real tests** that drive the use case against the fakes. No placeholder asserts remain.
+- **Done when:** a deliberately wrong spec makes `apply` fail closed.
+
+### M14: Composition root wiring → `v0.10.0`
+- The root builds adapters, injects them into use cases and exposes a `cli` entry kind.
+- **Done when:** a generated "hello" app runs locally in both languages (`go run`, `node`).
+
+## Phase C: Cloud walking skeleton
+
+### M15: Lambda HTTP entry point → `v0.11.0`
+- `lambda_http` entry kind (Function URL event → use case → HTTP response, error→status mapping).
+- Generated esbuild bundling config.
+- **Done when:** the handler's unit tests pass locally.
+
+### M16: E2E harness *(no release: examples/CI only)*
+- Bootstrap doc for the test account: OIDC role, permissions boundary, budget alarm.
+- Gated `e2e.yml` workflow (`destroy` always runs, a sweeper by `arch-e2e` tag).
+- Skeleton of `examples/use-cases/bird_photography` with both inner modules.
+  - Infra: Lambda + Function URL + IAM.
+  - `terraform_data` does the build/zip.
+- **Done when:** e2e `GET /health` returns 200, and the workflow destroys everything afterwards.
+
+### M17: Adapter-kind framework → `v0.12.0`
+- A kind registry, with each kind's config schema validated at plan time.
+- Kinds take their config from environment variables, add their SDK dependency to the catalog and get mock-based unit tests.
+- Ships with one simple kind as the proof (e.g. `memory` or `http_json`).
+
+## Phase D: Upload slice
+
+### M18: S3 presign kind → `v0.13.0`
+- `aws_s3_presign` kind and the `RequestUpload` use case.
+- Infra: originals bucket + CORS.
+- **E2E:** get a presigned POST, upload the fixture, the object exists.
+
+### M19: Cognito auth kind → `v0.14.0`
+- `aws_cognito_auth` kind (JWT verify) and auth on `lambda_http`.
+- Infra: user pool + client, and a test user created via `terraform_data`.
+- **E2E:** without a token → 401; with a token → upload succeeds.
+
+## Phase E: Processing slice
+
+### M20: S3 events and DynamoDB → `v0.15.0`
+- `lambda_s3_event` entry kind and the `aws_dynamodb_repository` kind.
+- Infra: table + bucket notification.
+- **E2E:** an upload creates a record.
+
+### M21: Image metadata → `v0.16.0`
+- `image_metadata` kind (exifr): IPTC/XMP/EXIF extraction with fallbacks, species slug, `photoId = sha1(key)[0:12]`.
+- **E2E:** the record has `species = "Horned Lark"`.
+
+### M22: Image transforms → `v0.17.0`
+- `image_transform` kind (sharp): 3 WebP variants (thumb, medium, full), rotate, keep ICC, strip GPS.
+- arm64 native packaging.
+- Infra: public bucket.
+- **E2E:** 3 variants exist under `images/horned-lark/`, with no GPS data.
+
+### M23: Static-site build trigger → `v0.18.0`
+- `aws_codebuild_trigger` kind (start a build only if idle).
+- Infra: CodeBuild project with an **S3 zip source** (uploaded by `terraform_data`).
+- **E2E:** one upload → exactly one successful build.
+
+## Phase F: Frontend slice
+
+### M24: Whole-file templates → `v0.19.0`
+- Ownership of non-AST files (`.astro`, `buildspec.yml`, CSS, config) with SHA drift detection. This is a prerequisite for Astro.
+
+### M25: Astro site + CloudFront → `v0.20.0`
+- Generated Astro site: species and photo pages, with data from a generated `ListPhotos` use case.
+- Generated buildspec that syncs to the public bucket.
+- Infra: CloudFront + OAC + rewrite function.
+- **E2E:** `/birds/horned-lark/` returns 200 with the image.
+
+### M26: SEO, custom domain, search → `v0.21.0`
+- `ImageObject` JSON-LD, alt text, `sitemap.xml`, robots.txt.
+- Pagefind index + search bar.
+- Infra: ACM (us-east-1) + Route53 on the hosted zone.
+- **E2E:** on the custom domain, the sitemap lists the photo, the JSON-LD parses and Pagefind finds "lark".
+
+### M27: Upload page → `v0.22.0`
+- Generated upload page: Cognito SRP login, drag-and-drop, presigned POST.
+- **E2E:** Playwright logs in, uploads, and the photo appears on the site. This is **the full loop**.
+
+## Phase G: 1.0
+
+### M28: Hardening → `v0.23.0`
+- Performance: faster staging copies, npm/go caches.
+- Polished error messages.
+- Docs for every resource and kind.
+- Upgrade-path tests from v0.20+ states.
+- A compatibility policy doc (what 1.x promises about schema and generated code).
+
+### M29: Release candidates → `v1.0.0`
+- Tag `v1.0.0-rc.N` until the full bird e2e passes on **3 nightly runs in a row**, then tag **`v1.0.0`**.
+
+---
+
+## Tracking
+
+- `plans/roadmap.md`: this document, committed and updated at the end of each milestone.
+- [`plans/use-cases/bird-photography.md`](use-cases/bird-photography.md): requirements for the reference application, committed. The source PDF is not committed.
+- `plans/current.md`: local session hand-off, gitignored.
+
+## Status
+
+| Milestone | Release | Status |
+|---|---|---|
+| M5 Release pipeline and housekeeping | v0.1.0 | In review |
+| M6 Drift detection and integrity | v0.2.0 | Not started |
+| M7 Import, schema versioning, determinism | v0.3.0 | Not started |
+| M8 Project scaffolding | v0.4.0 | Not started |
+| M9 Entity fields | v0.5.0 | Not started |
+| M10 Entity constraints and value objects | v0.6.0 | Not started |
+| M11 Typed port methods and fakes | v0.7.0 | Not started |
+| M12 Use case execution | v0.8.0 | Not started |
+| M13 Executable BDD | v0.9.0 | Not started |
+| M14 Composition root wiring | v0.10.0 | Not started |
+| M15 Lambda HTTP entry point | v0.11.0 | Not started |
+| M16 E2E harness | none | Not started |
+| M17 Adapter-kind framework | v0.12.0 | Not started |
+| M18 S3 presign kind | v0.13.0 | Not started |
+| M19 Cognito auth kind | v0.14.0 | Not started |
+| M20 S3 events and DynamoDB | v0.15.0 | Not started |
+| M21 Image metadata | v0.16.0 | Not started |
+| M22 Image transforms | v0.17.0 | Not started |
+| M23 Static-site build trigger | v0.18.0 | Not started |
+| M24 Whole-file templates | v0.19.0 | Not started |
+| M25 Astro site + CloudFront | v0.20.0 | Not started |
+| M26 SEO, custom domain, search | v0.21.0 | Not started |
+| M27 Upload page | v0.22.0 | Not started |
+| M28 Hardening | v0.23.0 | Not started |
+| M29 Release candidates | v1.0.0 | Not started |

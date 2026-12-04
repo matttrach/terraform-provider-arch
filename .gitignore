@@ -39,7 +39,7 @@ report.json
 *.winfile eol=crlf
 */node_modules
 /node_modules
-plans/**
+plans/testing-strategy.md
 .agents/tmp/**
 .agents/tmp
 .gemini/tmp/**
@@ -47,3 +47,6 @@ plans/**
 
 # Gemini Platform
 plans/current.md
+
+# Source documents for plans/ (summarized there, not committed)
+/*.pdf
