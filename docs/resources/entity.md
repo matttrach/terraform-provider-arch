@@ -30,6 +30,7 @@ resource "arch_entity" "user" {
 
 ### Read-Only
 
+- `drift` (List of String) The fragments (as `<relpath>#<Symbol>`) whose code no longer matches what was generated, because it was edited outside Terraform. When it is not empty, the next plan updates the resource and apply regenerates them.
 - `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
 - `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
 
@@ -40,5 +41,6 @@ Read-Only:
 
 - `end_line` (Number) The last line of the fragment (1-based, inclusive).
 - `path` (String) The file, relative to the target root.
+- `sha256` (String) The hex SHA-256 of the fragment's lines as generated (carriage returns removed). Read compares it with the file to detect edits made outside Terraform.
 - `start_line` (Number) The first line of the fragment (1-based, inclusive).
 - `symbol` (String) The top-level symbol that identifies the fragment.

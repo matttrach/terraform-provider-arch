@@ -403,7 +403,7 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 | [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`                    | `adapters/<Name>.go` struct asserting it implements the port (`.ts` class that `implements` it for TypeScript); *(planned)* HTTP/RPC/SQL behavior |
 | [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases` (`name`, `bindings`)            | `cmd/<name>/main.go` wiring adapters into use case constructors (`app/<Name>.ts` for TypeScript); *(planned)* decorators |
 
-Every resource exports an `id` and a `fragments` list. Each fragment records the file, symbol and line range of a piece of generated code. `Read` uses the fragments to detect drift, and `Delete` uses them to remove exactly that code.
+Every resource exports an `id`, a `fragments` list and a `drift` list. Each fragment records the file, symbol, line range and SHA-256 of a piece of generated code. `Read` uses the fragments to detect removed or hand-edited code, and `Delete` uses them to remove exactly that code. Edited fragments are listed in `drift`; the next plan updates the resource (with a warning) and apply regenerates them.
 
 ---
 
@@ -425,7 +425,8 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
 - ✅ TypeScript target sidecar using ts-morph embedded via esbuild, including locating and removing generated code
-- ✅ Fragment tracking: `Read` detects drift, and `Delete` removes the generated code, prunes imports that only that code used, and deletes files left empty
+- ✅ Fragment tracking: `Read` detects removed and hand-edited code (by SHA-256), the plan shows the drift, and apply restores it. `Delete` removes the generated code, prunes imports that only that code used, and deletes files left empty
+- ✅ Names and domains are validated at plan time
 - ✅ Lock IDs cover the whole spec: `spec_lock_id` hashes the contract, security policy and scenarios, and `edge_lock_id` hashes its edge scenarios (see [Lock IDs](#lock-ids))
 - ✅ The dependency rule is enforced in shadow staging for Go and TypeScript: inner layers can't import outer ones
 - ✅ `security_policy.rules` on `arch_behavior_spec` are CEL expressions that are type-checked and evaluated against the policy before anything is generated
