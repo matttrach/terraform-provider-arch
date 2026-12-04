@@ -55,7 +55,7 @@ flowchart LR
 
 ### M6: Drift detection and integrity → `v0.2.0`
 - Record a SHA for each generated file/symbol in state. `Read` detects hand edits, so the plan shows a diff instead of a silent overwrite.
-- ~~Re-verify `spec_lock_id` on `arch_use_case`.~~ Deferred to M13: the use case doesn't receive the security policy that `spec_lock_id` hashes, and M13 reworks the spec-to-use-case wiring.
+- ~~Re-verify `spec_lock_id` on `arch_use_case`.~~ Deferred to M28: the use case doesn't receive the security policy that `spec_lock_id` hashes.
 - Plan-time validation on every resource (names, domains).
 - **Done when:** in an acceptance test, editing a generated file shows drift in the plan, and the next apply restores the file.
 
@@ -102,8 +102,14 @@ flowchart LR
 
 ### M13: Executable BDD → `v0.9.0`
 - `arch_behavior_spec` and `arch_edge_scenarios` produce **real tests** that drive the use case against the fakes. No placeholder asserts remain.
-- `arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6).
+- ~~`arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6).~~ Deferred to M28: the use case still doesn't receive the security policy that `spec_lock_id` hashes.
 - **Done when:** a deliberately wrong spec makes `apply` fail closed.
+- Design (as built):
+  - With steps, each scenario's test runs `Execute` against a `Fake<Port>` for each dependency a step calls; the others are nil (`undefined` in TypeScript).
+  - `when` holds the input; its keys must be contract inputs.
+  - `given` stubs what each call step's dependency returns, by step name: `present`, `absent` (optional results only), `error`, or a scalar literal. Calls of the same dependency are stubbed in order.
+  - `then` holds `expect_success = "true"`, or `expect_error` (a failure kind, a broken invariant mapping to `invalid_input`, or a step given `error`), plus the expected scalar outputs on success. A scenario breaking an invariant must expect it.
+  - TypeScript use cases whose ports come from another package keep placeholder tests: Node can't import a dependency's `.ts` fakes.
 
 ### M14: Composition root wiring → `v0.10.0`
 - The root builds adapters, injects them into use cases and exposes a `cli` entry kind.
@@ -191,6 +197,7 @@ flowchart LR
 - Polished error messages.
 - Docs for every resource and kind.
 - Upgrade-path tests from v0.20+ states.
+- `arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6 and M13).
 - A compatibility policy doc (what 1.x promises about schema and generated code).
 
 ### M29: Release candidates → `v1.0.0`
@@ -214,9 +221,9 @@ flowchart LR
 | M8 Project scaffolding | v0.4.0 | Merged (ships in v0.7.0) |
 | M9 Entity fields | v0.5.0 | Merged (ships in v0.7.0) |
 | M10 Entity constraints and value objects | v0.6.0 | Merged (ships in v0.7.0) |
-| M11 Typed port methods and fakes | v0.7.0 | In review |
+| M11 Typed port methods and fakes | v0.7.0 | Merged |
 | M12 Use case execution | v0.8.0 | In review |
-| M13 Executable BDD | v0.9.0 | Not started |
+| M13 Executable BDD | v0.9.0 | In review |
 | M14 Composition root wiring | v0.10.0 | Not started |
 | M15 Lambda HTTP entry point | v0.11.0 | Not started |
 | M16 E2E harness | none | Not started |
