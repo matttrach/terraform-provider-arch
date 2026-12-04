@@ -1,0 +1,148 @@
+// Copyright matttrach 2026
+
+//go:build e2e
+
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gruntwork-io/terratest/modules/retry"
+)
+
+// presignedPost is what the upload signer answers: the URL of the originals bucket and the fields
+// of the form that uploads one file to it.
+type presignedPost struct {
+	URL    string            `json:"url"`
+	Fields map[string]string `json:"fields"`
+}
+
+// testUpload asks the upload signer for a presigned POST form, uploads a JPEG with it the way a
+// browser would, and checks that S3 accepts it, and that the signer and S3 reject what the form
+// doesn't allow.
+func testUpload(t *testing.T, uploadsURL string) {
+	t.Run("rejects a file that is not a JPEG", func(t *testing.T) {
+		status, body := postJSON(t, uploadsURL, `{"file_name":"horned-lark.png","content_type":"image/png"}`)
+		if status != http.StatusBadRequest || !strings.Contains(body, `"kind":"invalid_input"`) {
+			t.Errorf("Expected 400 invalid_input, got %d: %s", status, body)
+		}
+	})
+
+	status, body := postJSON(t, uploadsURL, `{"file_name":"horned-lark.jpg","content_type":"image/jpeg"}`)
+	if status != http.StatusOK {
+		t.Fatalf("Expected the upload signer to answer 200, got %d: %s", status, body)
+	}
+	var form presignedPost
+	if err := json.Unmarshal([]byte(body), &form); err != nil {
+		t.Fatalf("Error decoding %q: %s", body, err)
+	}
+	for _, field := range []string{"key", "Policy", "X-Amz-Signature", "X-Amz-Credential", "Content-Type"} {
+		if form.Fields[field] == "" {
+			t.Fatalf("Expected the field %s in %s", field, body)
+		}
+	}
+	if !strings.HasPrefix(form.Fields["key"], "uploads/") || !strings.HasSuffix(form.Fields["key"], "-horned-lark.jpg") {
+		t.Errorf("Expected the key uploads/<timestamp>-horned-lark.jpg, got %q", form.Fields["key"])
+	}
+
+	t.Run("S3 accepts the JPEG", func(t *testing.T) {
+		status, header, body := postForm(t, form, testJPEG(t))
+		if status != http.StatusNoContent || header.Get("ETag") == "" {
+			t.Errorf("Expected S3 to answer 204 with an ETag, got %d %v: %s", status, header, body)
+		}
+	})
+
+	t.Run("S3 rejects another content type", func(t *testing.T) {
+		tampered := presignedPost{URL: form.URL, Fields: map[string]string{}}
+		for k, v := range form.Fields {
+			tampered.Fields[k] = v
+		}
+		tampered.Fields["Content-Type"] = "image/png"
+		status, _, body := postForm(t, tampered, testJPEG(t))
+		if status != http.StatusForbidden {
+			t.Errorf("Expected S3 to answer 403 for a content type the policy doesn't allow, got %d: %s", status, body)
+		}
+	})
+}
+
+// postJSON POSTs body to url, retrying while a new function URL isn't answering yet.
+func postJSON(t *testing.T, url, body string) (int, string) {
+	t.Helper()
+	client := &http.Client{Timeout: 15 * time.Second}
+	var status int
+	out, err := retry.DoWithRetryE(t, "POST "+url, 30, 10*time.Second, func() (string, error) {
+		resp, err := client.Post(url, "application/json", strings.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		if resp.StatusCode == http.StatusForbidden {
+			return "", fmt.Errorf("got status 403, the function URL may not be ready: %s", b)
+		}
+		status = resp.StatusCode
+		return string(b), nil
+	})
+	if err != nil {
+		t.Fatalf("POST %s: %s", url, err)
+	}
+	return status, out
+}
+
+// postForm posts the form's fields and then the file, as multipart/form-data, which S3 needs the
+// file to come last in.
+func postForm(t *testing.T, form presignedPost, file []byte) (int, http.Header, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range form.Fields {
+		if err := w.WriteField(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	part, err := w.CreateFormFile("file", "horned-lark.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Post(form.URL, w.FormDataContentType(), &buf)
+	if err != nil {
+		t.Fatalf("POST %s: %s", form.URL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	return resp.StatusCode, resp.Header, string(body)
+}
+
+// testJPEG encodes a small gradient as a JPEG.
+func testJPEG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
+	for x := range 64 {
+		for y := range 48 {
+			img.Set(x, y, color.RGBA{uint8(x * 4), uint8(y * 5), 128, 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}

@@ -22,3 +22,13 @@ variable "api" {
   })
   description = "The API's Lambda bundle, from the application module."
 }
+
+variable "uploads" {
+  type = object({
+    zip_path    = string
+    zip_sha256  = string
+    handler     = string
+    environment = map(string)
+  })
+  description = "The upload signer's Lambda bundle, and the environment variables its adapter reads, by key, from the application module."
+}
