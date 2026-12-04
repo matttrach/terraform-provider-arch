@@ -31,6 +31,10 @@ const testGlobals = `declare function describe(name: string, fn: () => void | Pr
 declare function it(name: string, fn: () => void | Promise<void>): void;
 `;
 
+// missingTypesPackage is TS2688, "Cannot find type definition file", which a tsconfig.json listing
+// a types package reports until the project's dependencies are installed.
+const missingTypesPackage = 2688;
+
 function ensureFile(filePath: string) {
   if (!fs.existsSync(filePath)) {
     fs.writeFileSync(filePath, "");
@@ -70,7 +74,8 @@ function describeTitle(stmt: ExpressionStatement): string | undefined {
 }
 
 // ownedNodes returns the top-level statements (or variable declarations) owned by symbol:
-// the class, interface, function, type alias, enum or variable named symbol, or a describe("symbol") call.
+// the class, interface, function, type alias, enum or variable named symbol, or a describe("symbol") call;
+// main also owns the `if (import.meta.main)` guard that runs a generated entry.
 function ownedNodes(sourceFile: SourceFile, symbol: string): Node[] {
   const owned: Node[] = [];
   for (const stmt of sourceFile.getStatements()) {
@@ -92,6 +97,11 @@ function ownedNodes(sourceFile: SourceFile, symbol: string): Node[] {
       }
     } else if (Node.isExpressionStatement(stmt)) {
       if (describeTitle(stmt) === symbol) {
+        owned.push(stmt);
+      }
+    } else if (Node.isIfStatement(stmt)) {
+      // The `if (import.meta.main) { … }` guard that runs a generated entry belongs to main.
+      if (symbol === "main" && stmt.getExpression().getText() === "import.meta.main") {
         owned.push(stmt);
       }
     }
@@ -271,7 +281,13 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
   // bound adapters. Constructor arguments are ordered by dependency name, matching the use case
   // constructor parameters. The composition root lives in app/, beside application/ and adapters/.
   // These are value imports, which Node's type stripping only resolves with a .ts extension.
-  GenerateCompositionRoot: (params: { filePath: string; root: any }) => {
+  // An entry, rendered by the provider, adds main and the guard that runs it; it imports the
+  // named types of the use case it runs.
+  GenerateCompositionRoot: (params: {
+    filePath: string;
+    root: any;
+    entry?: { source: string; useCase: string; imports: string[] | null };
+  }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name } = params.root;
     const useCases: { Name: string; Bindings: Record<string, string> | null }[] = params.root.UseCases || [];
@@ -306,8 +322,32 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       });
     }
 
+    const entry = params.entry;
+    if (entry && !sourceFile.getFunction("main")) {
+      for (const name of entry.imports || []) {
+        ensureValueImport(sourceFile, name, `../application/${entry.useCase}.ts`);
+      }
+      sourceFile.addStatements(entry.source);
+    }
+
     sourceFile.saveSync();
     return { success: true };
+  },
+
+  // DescribeExecute reports whether the class has an execute method, and whether that method takes
+  // an input and returns an output (anything but Promise<void>).
+  DescribeExecute: (params: { filePath: string; className: string }) => {
+    const sourceFile = existingFile(params.filePath);
+    const method = sourceFile?.getClass(params.className)?.getMethod("execute");
+    if (!method) {
+      return { found: false, hasInput: false, hasOutput: false };
+    }
+    const returns = method.getReturnTypeNode()?.getText() ?? "";
+    return {
+      found: true,
+      hasInput: method.getParameters().length > 0,
+      hasOutput: returns !== "Promise<void>" && returns !== "void",
+    };
   },
 
   GenerateUseCaseTest: (params: { filePath: string; uc: any; scenarios: any[] }) => {
@@ -378,7 +418,9 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
   // TypeCheck type-checks the TypeScript project in dir and returns its errors, formatted like tsc.
   // The target's tsconfig.json is used when there is one; otherwise strict defaults check every .ts
   // file outside node_modules. Only errors in files under the given layers (and errors with no file,
-  // such as a bad tsconfig.json) are reported, because the rest of the target is not ours.
+  // such as a bad tsconfig.json) are reported, because the rest of the target is not ours. A listed
+  // types package that is not installed yet (TS2688) is not reported either: code that uses it
+  // fails in its own file instead.
   TypeCheck: (params: { dir: string; layers: string[] }) => {
     const dir = path.resolve(params.dir);
     const tsconfig = path.join(dir, "tsconfig.json");
@@ -400,7 +442,10 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       .filter((d) => d.getCategory() === DiagnosticCategory.Error)
       .filter((d) => {
         const sourceFile = d.getSourceFile();
-        return !sourceFile || inLayers(sourceFile.getFilePath());
+        if (!sourceFile) {
+          return d.getCode() !== missingTypesPackage;
+        }
+        return inLayers(sourceFile.getFilePath());
       })
       .map((d) => formatDiagnostic(dir, d));
     return { diagnostics };

@@ -3,12 +3,12 @@
 page_title: "arch_composition_root Resource - arch"
 subcategory: ""
 description: |-
-  Generates the composition root that wires concrete adapters into use cases. In Go it is cmd/<name>/main.go: a <Name> struct holding the wired use cases, a New<Name> constructor that calls each use case's New<UseCase> constructor with its adapters, and main. In TypeScript it is app/<Name>.ts: a <Name> interface and a create<Name> factory. A missing or mistyped binding fails verification, because the generated code does not compile.
+  Generates the composition root that wires concrete adapters into use cases. In Go it is cmd/<name>/main.go: a <Name> struct holding the wired use cases, a New<Name> constructor that calls each use case's New<UseCase> constructor with its adapters, and main. In TypeScript it is app/<Name>.ts: a <Name> interface and a create<Name> factory. A missing or mistyped binding fails verification, because the generated code does not compile. With an entry (TypeScript only), the file also runs one use case as a program.
 ---
 
 # arch_composition_root (Resource)
 
-Generates the composition root that wires concrete adapters into use cases. In Go it is `cmd/<name>/main.go`: a `<Name>` struct holding the wired use cases, a `New<Name>` constructor that calls each use case's `New<UseCase>` constructor with its adapters, and `main`. In TypeScript it is `app/<Name>.ts`: a `<Name>` interface and a `create<Name>` factory. A missing or mistyped binding fails verification, because the generated code does not compile.
+Generates the composition root that wires concrete adapters into use cases. In Go it is `cmd/<name>/main.go`: a `<Name>` struct holding the wired use cases, a `New<Name>` constructor that calls each use case's `New<UseCase>` constructor with its adapters, and `main`. In TypeScript it is `app/<Name>.ts`: a `<Name>` interface and a `create<Name>` factory. A missing or mistyped binding fails verification, because the generated code does not compile. With an `entry` (TypeScript only), the file also runs one use case as a program.
 
 ## Example Usage
 
@@ -33,6 +33,7 @@ resource "arch_composition_root" "refunds_api" {
 
 ### Optional
 
+- `entry` (Attributes) Runs one of the wired use cases as a program (TypeScript only). It adds an exported `main` to `app/<Name>.ts` and an `if (import.meta.main)` guard that calls it, so `node --experimental-transform-types app/<Name>.ts` runs it. The use case needs a generated `execute`: give it `steps` or a `result`. (see [below for nested schema](#nestedatt--entry))
 - `use_cases` (Attributes List) The use cases to wire, in the order they appear in the generated code. (see [below for nested schema](#nestedatt--use_cases))
 
 ### Read-Only
@@ -40,6 +41,15 @@ resource "arch_composition_root" "refunds_api" {
 - `drift` (List of String) The fragments (as `<relpath>#<Symbol>`) whose code no longer matches what was generated, because it was edited outside Terraform. When it is not empty, the next plan updates the resource and apply regenerates them.
 - `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
 - `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
+
+<a id="nestedatt--entry"></a>
+### Nested Schema for `entry`
+
+Required:
+
+- `kind` (String) How the use case is run. `cli` reads the input as JSON, with snake_case keys, from the first argument or from stdin, and prints the output as JSON, with snake_case keys. It exits with 0 on success; otherwise it prints `{"kind": …, "message": …}` to stderr and exits with 1. A failure that is not the use case's error is of kind `internal`.
+- `use_case` (String) The use case to run, one of `use_cases`.
+
 
 <a id="nestedatt--use_cases"></a>
 ### Nested Schema for `use_cases`

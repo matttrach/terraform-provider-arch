@@ -113,7 +113,13 @@ flowchart LR
 
 ### M14: Composition root wiring → `v0.10.0`
 - The root builds adapters, injects them into use cases and exposes a `cli` entry kind.
-- **Done when:** a generated "hello" app runs locally in both languages (`go run`, `node`).
+- **Done when:** a generated "hello" app runs locally ~~in both languages (`go run`, `node`)~~ with `node`. Entry kinds are TypeScript only, as the application is deployed as TypeScript.
+- Design (as built):
+  - `arch_composition_root` takes an optional `entry = { kind = "cli", use_case = "<UseCase>" }`. The use case must be wired in `use_cases` and have a generated `execute`; a Go provider rejects `entry`.
+  - `app/<Name>.ts` gets `export async function main(args): Promise<number>` plus an `if (import.meta.main)` guard that sets `process.exitCode`, so importing the root (as `test/load.spec.ts` does) doesn't run it. Both are owned by the `main` symbol, so removing the entry removes them.
+  - `main` reads JSON from `args[0]`, or stdin when it isn't a TTY; keys are snake_case on the wire and converted to camelCase for `<UseCase>Input` (and back for the output). It prints the output and returns 0, or prints `{"kind","message"}` to stderr and returns 1 (`internal` for errors other than `<UseCase>Error`, `invalid_input` for input that isn't JSON).
+  - Whether the use case takes an input or returns an output is read from `application/<UseCase>.ts` by the sidecar (`DescribeExecute`), so the root follows the generated use case.
+  - Scaffolded `tsconfig.json` files list `"types": ["node"]`, as TypeScript 7 loads no `@types` packages by default; the type check ignores the package until it is installed.
 
 ## Phase C: Cloud walking skeleton
 
@@ -222,9 +228,9 @@ flowchart LR
 | M9 Entity fields | v0.5.0 | Merged (ships in v0.7.0) |
 | M10 Entity constraints and value objects | v0.6.0 | Merged (ships in v0.7.0) |
 | M11 Typed port methods and fakes | v0.7.0 | Merged |
-| M12 Use case execution | v0.8.0 | In review |
-| M13 Executable BDD | v0.9.0 | In review |
-| M14 Composition root wiring | v0.10.0 | Not started |
+| M12 Use case execution | v0.8.0 | Merged |
+| M13 Executable BDD | v0.9.0 | Merged |
+| M14 Composition root wiring | v0.10.0 | In review |
 | M15 Lambda HTTP entry point | v0.11.0 | Not started |
 | M16 E2E harness | none | Not started |
 | M17 Adapter-kind framework | v0.12.0 | Not started |

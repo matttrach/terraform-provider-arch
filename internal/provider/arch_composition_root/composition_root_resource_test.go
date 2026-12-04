@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -91,6 +92,15 @@ func TestCompositionRootResourceSchema(t *testing.T) {
 	}
 	if _, ok := r.Schema.Attributes["adapters"]; ok {
 		t.Errorf("expected no top-level adapters attribute; bindings name the adapters")
+	}
+	entry, ok := r.Schema.Attributes["entry"].(schema.SingleNestedAttribute)
+	if !ok || !entry.IsOptional() {
+		t.Fatalf("expected entry to be an optional object, got %#v", r.Schema.Attributes["entry"])
+	}
+	for _, required := range []string{"kind", "use_case"} {
+		if a, ok := entry.Attributes[required]; !ok || !a.IsRequired() {
+			t.Errorf("expected entry.%s to be required", required)
+		}
 	}
 }
 
@@ -177,6 +187,53 @@ func TestCompositionRootResourceCreate(t *testing.T) {
 			compositionRootResource{language: "go", codeClient: &cc.MemoryCodeClient{}, workspaceClient: &wc.MemoryWorkspaceClient{}},
 			getCreateRequest(t, rootName, defaultWirings),
 			withCreateError(getCreateResponseContainer(), "Configuration Error", "target_path is not set"),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				if len(ws.Opened) != 0 {
+					t.Errorf("expected no staging workspace, got %v", ws.Opened)
+				}
+			},
+		},
+		{
+			"A TypeScript entry writes main",
+			newFit("typescript", nil),
+			getEntryCreateRequest(t, []string{"cli", "IssueRefund"}),
+			resource.CreateResponse{State: tfsdk.State{
+				Raw: getEntryObjectValue(t, rootTSID, rootName, defaultWirings, []string{"cli", "IssueRefund"}, getFragmentsValue(t, []map[string]string{
+					{"path": rootTSPath, "symbol": "RefundsAPI", "start_line": "3", "end_line": "12"},
+					{"path": rootTSPath, "symbol": "createRefundsAPI", "start_line": "14", "end_line": "23"},
+					{"path": rootTSPath, "symbol": "main", "start_line": "25", "end_line": "34"},
+				}), false),
+				Schema: getResourceSchema().Schema,
+			}},
+			func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				assertWorkflow(t, ws, true)
+				want := &ir.Entry{Kind: "cli", UseCase: "IssueRefund"}
+				if diff := cmp.Diff(want, code.CompositionRoots[defaultTarget+"/"+rootTSPath].Entry); diff != "" {
+					t.Errorf("written entry mismatch (-want +got):\n%s", diff)
+				}
+			},
+		},
+		{
+			"An entry for an unwired use case fails validation",
+			newFit("typescript", nil),
+			getEntryCreateRequest(t, []string{"cli", "GetRefund"}),
+			withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
+				`composition root RefundsAPI runs use case "GetRefund", which it does not wire: add it to use_cases`),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				if len(ws.Opened) != 0 {
+					t.Errorf("expected no staging workspace, got %v", ws.Opened)
+				}
+			},
+		},
+		{
+			"A Go entry is a configuration error",
+			newFit("go", nil),
+			getEntryCreateRequest(t, []string{"cli", "IssueRefund"}),
+			resource.CreateResponse{
+				State: tfsdk.State{Schema: getResourceSchema().Schema},
+				Diagnostics: diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("entry"), "Configuration Error",
+					`entry is only supported for TypeScript targets, and the provider's language is "go"`)},
+			},
 			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 				if len(ws.Opened) != 0 {
 					t.Errorf("expected no staging workspace, got %v", ws.Opened)
@@ -392,6 +449,11 @@ func getUseCasesValue(wirings []wiring) tftypes.Value {
 
 // getObjectValue builds a resource object. In a plan, an empty id is unknown.
 func getObjectValue(t *testing.T, id string, name string, wirings []wiring, fragments tftypes.Value, plan bool) tftypes.Value {
+	return getEntryObjectValue(t, id, name, wirings, nil, fragments, plan)
+}
+
+// getEntryObjectValue is getObjectValue with an entry: {kind, use_case}, or nil for none.
+func getEntryObjectValue(t *testing.T, id string, name string, wirings []wiring, entry []string, fragments tftypes.Value, plan bool) tftypes.Value {
 	t.Helper()
 	idValue := tftypes.NewValue(tftypes.String, id)
 	if plan && id == "" {
@@ -401,6 +463,7 @@ func getObjectValue(t *testing.T, id string, name string, wirings []wiring, frag
 		"id":        idValue,
 		"name":      tftypes.NewValue(tftypes.String, name),
 		"use_cases": getUseCasesValue(wirings),
+		"entry":     getEntryValue(entry),
 		"fragments": fragments,
 		"drift":     driftValue(fragments, plan),
 	})
@@ -441,6 +504,13 @@ func getCreateRequest(t *testing.T, name string, wirings []wiring) resource.Crea
 }
 func getCreateResponseContainer() resource.CreateResponse {
 	return resource.CreateResponse{State: tfsdk.State{Schema: getResourceSchema().Schema}}
+}
+
+// getEntryCreateRequest plans the default composition root with an entry: {kind, use_case}.
+func getEntryCreateRequest(t *testing.T, entry []string) resource.CreateRequest {
+	return resource.CreateRequest{
+		Plan: tfsdk.Plan{Raw: getEntryObjectValue(t, defaultID, rootName, defaultWirings, entry, getFragmentsValue(t, nil), true), Schema: getResourceSchema().Schema},
+	}
 }
 func getCreateResponse(t *testing.T, id string, name string, wirings []wiring, fragments tftypes.Value) resource.CreateResponse {
 	return resource.CreateResponse{
@@ -500,6 +570,7 @@ func getAttributeTypes() tftypes.Object {
 		"id":        tftypes.String,
 		"name":      tftypes.String,
 		"use_cases": tftypes.List{ElementType: getWiringType()},
+		"entry":     getEntryType(),
 		"fragments": tftypes.List{ElementType: getFragmentType()},
 		"drift":     tftypes.List{ElementType: tftypes.String},
 	}}
@@ -510,4 +581,22 @@ func getResourceSchema() *resource.SchemaResponse {
 	r := &resource.SchemaResponse{}
 	testResource.Schema(context.Background(), resource.SchemaRequest{}, r)
 	return r
+}
+
+func getEntryType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"kind":     tftypes.String,
+		"use_case": tftypes.String,
+	}}
+}
+
+// getEntryValue builds an entry from {kind, use_case}; nil is null.
+func getEntryValue(entry []string) tftypes.Value {
+	if entry == nil {
+		return tftypes.NewValue(getEntryType(), nil)
+	}
+	return tftypes.NewValue(getEntryType(), map[string]tftypes.Value{
+		"kind":     tftypes.NewValue(tftypes.String, entry[0]),
+		"use_case": tftypes.NewValue(tftypes.String, entry[1]),
+	})
 }

@@ -577,6 +577,21 @@ func TestTypeCheck(t *testing.T) {
 			t.Errorf("expected the non-strict tsconfig to allow implicit any, got:\n%s", strings.Join(diagnostics, "\n"))
 		}
 	})
+
+	t.Run("Ignores a types package that is not installed", func(t *testing.T) {
+		root := t.TempDir()
+		writeTarget(t, root, map[string]string{
+			"tsconfig.json":     "{\"compilerOptions\": {\"strict\": true, \"noEmit\": true, \"types\": [\"node\"]}}\n",
+			"application/Ok.ts": "export const total: number = 10;\n",
+		})
+		diagnostics, err := ts_ast.TypeCheck(root, archLayers)
+		if err != nil {
+			t.Fatalf("type check: %v", err)
+		}
+		if len(diagnostics) != 0 {
+			t.Errorf("expected the uninstalled types package to be ignored, got:\n%s", strings.Join(diagnostics, "\n"))
+		}
+	})
 }
 
 func TestImports(t *testing.T) {

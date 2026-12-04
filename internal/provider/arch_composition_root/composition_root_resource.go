@@ -9,12 +9,14 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	schemavalidator "github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
@@ -48,10 +50,16 @@ type useCaseWiringModel struct {
 	Bindings types.Map    `tfsdk:"bindings"`
 }
 
+type entryModel struct {
+	Kind    types.String `tfsdk:"kind"`
+	UseCase types.String `tfsdk:"use_case"`
+}
+
 type compositionRootResourceModel struct {
 	ID        types.String `tfsdk:"id"`
 	Name      types.String `tfsdk:"name"`
 	UseCases  types.List   `tfsdk:"use_cases"`
+	Entry     types.Object `tfsdk:"entry"`
 	Fragments types.List   `tfsdk:"fragments"`
 	Drift     types.List   `tfsdk:"drift"`
 }
@@ -67,7 +75,8 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 			"In Go it is `cmd/<name>/main.go`: a `<Name>` struct holding the wired use cases, a `New<Name>` " +
 			"constructor that calls each use case's `New<UseCase>` constructor with its adapters, and `main`. " +
 			"In TypeScript it is `app/<Name>.ts`: a `<Name>` interface and a `create<Name>` factory. " +
-			"A missing or mistyped binding fails verification, because the generated code does not compile.",
+			"A missing or mistyped binding fails verification, because the generated code does not compile. " +
+			"With an `entry` (TypeScript only), the file also runs one use case as a program.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
@@ -94,6 +103,27 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 							ElementType: types.StringType,
 							Optional:    true,
 						},
+					},
+				},
+			},
+			"entry": schema.SingleNestedAttribute{
+				MarkdownDescription: "Runs one of the wired use cases as a program (TypeScript only). It adds an exported `main` " +
+					"to `app/<Name>.ts` and an `if (import.meta.main)` guard that calls it, so " +
+					"`node --experimental-transform-types app/<Name>.ts` runs it. The use case needs a generated `execute`: " +
+					"give it `steps` or a `result`.",
+				Optional: true,
+				Attributes: map[string]schema.Attribute{
+					"kind": schema.StringAttribute{
+						MarkdownDescription: "How the use case is run. `cli` reads the input as JSON, with snake_case keys, " +
+							"from the first argument or from stdin, and prints the output as JSON, with snake_case keys. It exits " +
+							"with 0 on success; otherwise it prints `{\"kind\": …, \"message\": …}` to stderr and exits with 1. A " +
+							"failure that is not the use case's error is of kind `internal`.",
+						Required: true,
+					},
+					"use_case": schema.StringAttribute{
+						Validators:          []schemavalidator.String{names.ExportedIdentifier()},
+						MarkdownDescription: "The use case to run, one of `use_cases`.",
+						Required:            true,
 					},
 				},
 			},
@@ -148,7 +178,7 @@ func (r *compositionRootResource) Read(ctx context.Context, req resource.ReadReq
 		return
 	}
 
-	refs := r.refs(data.Name.ValueString())
+	refs := r.refs(data.Name.ValueString(), hasEntry(data))
 	fragments, drift, found, diags := fragment.Refresh(ctx, r.codeClient, r.targetPath, refs, data.Fragments)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -206,7 +236,7 @@ func (r *compositionRootResource) Delete(ctx context.Context, req resource.Delet
 	defer release()
 	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
 
-	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString())); err != nil {
+	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString(), hasEntry(data))); err != nil {
 		resp.Diagnostics.AddError("Code Removal Error", err.Error())
 		return
 	}
@@ -243,6 +273,11 @@ func (r *compositionRootResource) generate(ctx context.Context, data *compositio
 		diags.AddError("SOLID Validation Error", err.Error())
 		return
 	}
+	if rootIR.Entry != nil && r.language != "typescript" {
+		diags.AddAttributeError(path.Root("entry"), "Configuration Error",
+			fmt.Sprintf("entry is only supported for TypeScript targets, and the provider's language is %q", r.language))
+		return
+	}
 
 	if r.targetPath == "" {
 		diags.AddError("Configuration Error", "target_path is not set")
@@ -268,7 +303,7 @@ func (r *compositionRootResource) generate(ctx context.Context, data *compositio
 		return
 	}
 
-	refs := r.refs(rootIR.Name)
+	refs := r.refs(rootIR.Name, rootIR.Entry != nil)
 	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
 	diags.Append(d...)
 	if diags.HasError() {
@@ -292,6 +327,11 @@ func (r *compositionRootResource) generate(ctx context.Context, data *compositio
 // compositionRootIR converts the model, keeping the configured use case order.
 func compositionRootIR(ctx context.Context, data compositionRootResourceModel, diags *diag.Diagnostics) ir.CompositionRoot {
 	root := ir.CompositionRoot{Name: data.Name.ValueString()}
+	if hasEntry(data) {
+		var entry entryModel
+		diags.Append(data.Entry.As(ctx, &entry, basetypes.ObjectAsOptions{})...)
+		root.Entry = &ir.Entry{Kind: entry.Kind.ValueString(), UseCase: entry.UseCase.ValueString()}
+	}
 	if data.UseCases.IsNull() || data.UseCases.IsUnknown() {
 		return root
 	}
@@ -307,11 +347,16 @@ func compositionRootIR(ctx context.Context, data compositionRootResourceModel, d
 	return root
 }
 
+// hasEntry reports whether the composition root runs a use case.
+func hasEntry(data compositionRootResourceModel) bool {
+	return !data.Entry.IsNull() && !data.Entry.IsUnknown()
+}
+
 // refs are the fragments the composition root owns; the first is the primary one named by `id`.
-func (r *compositionRootResource) refs(name string) []fragment.Ref {
+func (r *compositionRootResource) refs(name string, entry bool) []fragment.Ref {
 	path := r.rootPath(name)
 	var refs []fragment.Ref
-	for _, symbol := range code_client.CompositionRootSymbols(r.language, name) {
+	for _, symbol := range code_client.CompositionRootSymbols(r.language, name, entry) {
 		refs = append(refs, fragment.Ref{Path: path, Symbol: symbol})
 	}
 	return refs
@@ -335,7 +380,7 @@ func (r *compositionRootResource) ModifyPlan(ctx context.Context, req resource.M
 // The remaining attributes come from the configuration on the first apply after the import.
 func (r *compositionRootResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	fragment.ImportState(ctx, req, resp, "cmd/<name>/main.go#<Name> (Go) or app/<Name>.ts#<Name> (TypeScript)", func(parts []string, symbol string) (map[string]string, string, bool) {
-		return map[string]string{"name": symbol}, r.refs(symbol)[0].ID(), true
+		return map[string]string{"name": symbol}, r.refs(symbol, false)[0].ID(), true
 	})
 }
 

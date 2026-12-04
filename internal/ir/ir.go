@@ -267,6 +267,25 @@ type Adapter struct {
 type CompositionRoot struct {
 	Name     string
 	UseCases []UseCaseWiring // in configuration order
+	Entry    *Entry          // how the application is run; nil for none
+}
+
+// Entry kinds a composition root can run its application as.
+const (
+	// EntryCLI runs one use case from the command line: JSON in, JSON out.
+	EntryCLI = "cli"
+)
+
+// EntryKinds lists the entry kinds.
+var EntryKinds = []string{EntryCLI}
+
+// Entry runs one of a composition root's use cases. HasInput and HasOutput describe the use case's
+// generated execute method; the code client reads them from the generated code.
+type Entry struct {
+	Kind      string
+	UseCase   string
+	HasInput  bool
+	HasOutput bool
 }
 
 // UseCaseWiring names a use case and the adapter injected into each of its dependencies.
