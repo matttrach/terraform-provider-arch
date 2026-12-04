@@ -31,6 +31,10 @@ resource "arch_adapter" "payment_reader_sql" {
 - `port` (String) The port this adapter implements.
 - `type` (String) The type of adapter (e.g., http, sql, grpc).
 
+### Optional
+
+- `module` (String) The module that owns the port, when it lives in another repository: a Go import path (the port is imported from `<module>/domain/<domain>`) or an npm package name (imported from `<module>/domain/<domain>/<port>`). Defaults to the target itself. The target must resolve the module on its own, e.g. with a `replace` directive or `go.work` (Go) or a workspace or `file:` dependency (TypeScript); the provider never edits `go.mod` or `package.json`.
+
 ### Read-Only
 
 - `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))

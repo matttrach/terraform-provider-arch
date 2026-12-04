@@ -5,6 +5,7 @@ package arch_use_case
 import (
 	"context"
 	"errors"
+	"maps"
 	"strconv"
 	"testing"
 
@@ -95,6 +96,10 @@ func TestUseCaseResourceSchema(t *testing.T) {
 				if a, ok := r.Schema.Attributes["name"].(schema.StringAttribute); !ok || len(a.PlanModifiers) == 0 {
 					t.Errorf("expected name to require replacement")
 				}
+				// The module owning the ports is optional and updated in place.
+				if a, ok := r.Schema.Attributes["module"].(schema.StringAttribute); !ok || !a.IsOptional() || a.IsComputed() || len(a.PlanModifiers) != 0 {
+					t.Errorf("expected module to be optional and updated in place")
+				}
 			})
 		}
 	})
@@ -179,6 +184,33 @@ func TestUseCaseResourceCreate(t *testing.T) {
 				getCreateRequest(t, map[string]string{"id": defaultID, "name": ucName, "spec_lock_id": "abc123", "domain": "my-refunds"}, nil, nil),
 				withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
 					`use case RefundPayment has domain "my-refunds" which is not a valid Go package name`),
+				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					if len(ws.Opened) != 0 {
+						t.Errorf("expected no staging workspace, got %v", ws.Opened)
+					}
+				},
+			},
+			{
+				"Ports owned by another Go module reach the code client",
+				newFit("go", nil),
+				getCreateRequest(t, withModule(plan, "github.com/acme/refunds"), nil, paymentDeps),
+				getCreateResponse(t, withModule(state, "github.com/acme/refunds"), nil, paymentDeps, getFragmentsValue(t, []map[string]string{
+					{"path": ucGoPath, "symbol": ucName, "start_line": "3", "end_line": "12"},
+					{"path": ucGoPath, "symbol": ucGoCtor, "start_line": "14", "end_line": "23"},
+				})),
+				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+					assertWorkflow(t, ws, true)
+					if got := code.UseCases[defaultTarget+"/"+ucGoPath].Module; got != "github.com/acme/refunds" {
+						t.Errorf("expected the module to reach the code client, got %q", got)
+					}
+				},
+			},
+			{
+				"Invalid module is a configuration error",
+				newFit("go", nil),
+				getCreateRequest(t, withModule(plan, "not a module"), nil, nil),
+				withCreateError(getCreateResponseContainer(), "Configuration Error",
+					`module "not a module" is not a valid Go import path: malformed import path "not a module": invalid char ' '`),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					if len(ws.Opened) != 0 {
 						t.Errorf("expected no staging workspace, got %v", ws.Opened)
@@ -450,11 +482,14 @@ func getObjectValueFull(t *testing.T, data map[string]string, scenarios []scenar
 	return getObjectValueEdge(t, data, scenarios, nil, deps, in, fragments, plan)
 }
 
-// getObjectValueEdge builds a resource object; edge_lock_id is read from data and is null when missing.
+// getObjectValueEdge builds a resource object; edge_lock_id and module are read from data and are null when missing.
 // In a plan, empty strings are unknown.
 func getObjectValueEdge(t *testing.T, data map[string]string, scenarios []scenario, edge []scenario, deps map[string]map[string]string, in useCaseInput, fragments tftypes.Value, plan bool) tftypes.Value {
 	t.Helper()
-	values := map[string]tftypes.Value{"edge_lock_id": tftypes.NewValue(tftypes.String, nil)}
+	values := map[string]tftypes.Value{
+		"edge_lock_id": tftypes.NewValue(tftypes.String, nil),
+		"module":       tftypes.NewValue(tftypes.String, nil),
+	}
 	for key, value := range data {
 		if plan && value == "" {
 			values[key] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
@@ -700,6 +735,7 @@ func getAttributeTypes() tftypes.Object {
 		"name":           tftypes.String,
 		"spec_lock_id":   tftypes.String,
 		"domain":         tftypes.String,
+		"module":         tftypes.String,
 		"scenarios":      tftypes.List{ElementType: getScenarioType()},
 		"edge_scenarios": tftypes.List{ElementType: getScenarioType()},
 		"edge_lock_id":   tftypes.String,
@@ -715,4 +751,11 @@ func getResourceSchema() *resource.SchemaResponse {
 	r := &resource.SchemaResponse{}
 	testResource.Schema(context.Background(), resource.SchemaRequest{}, r)
 	return r
+}
+
+// withModule returns a copy of data with the module owning the use case's ports set.
+func withModule(data map[string]string, module string) map[string]string {
+	out := maps.Clone(data)
+	out["module"] = module
+	return out
 }

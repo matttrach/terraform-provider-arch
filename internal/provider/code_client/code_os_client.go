@@ -68,10 +68,10 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 		}
 		return nil
 	}
-	// Ports live in the target's own module, so the import path comes from its go.mod.
-	modulePath, err := targetImportPath(path, 1)
+	// Ports live in uc.Module when set, otherwise in the target's own module (read from its go.mod).
+	modulePath, err := portImportPath(path, uc.Module)
 	if err != nil {
-		return fmt.Errorf("resolving the target Go module: %w", err)
+		return err
 	}
 	if err := ensureDir(path); err != nil {
 		return err
@@ -151,10 +151,10 @@ func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Ada
 		}
 		return nil
 	}
-	// The port lives in the target's own module, so the import path comes from its go.mod.
-	modulePath, err := targetImportPath(path, 1)
+	// The port lives in adapter.Module when set, otherwise in the target's own module (read from its go.mod).
+	modulePath, err := portImportPath(path, adapter.Module)
 	if err != nil {
-		return fmt.Errorf("resolving the target Go module: %w", err)
+		return err
 	}
 	if err := ensureDir(path); err != nil {
 		return err
@@ -208,6 +208,20 @@ func ensureDir(path string) error {
 		return fmt.Errorf("staging IO error: %w", err)
 	}
 	return nil
+}
+
+// portImportPath returns the Go import path of the module owning the ports used by file, which
+// sits one directory below the target root (application/<name>.go, adapters/<name>.go). That is
+// module when set (ports in another repository), otherwise the target's own import path.
+func portImportPath(file, module string) (string, error) {
+	if module != "" {
+		return module, nil
+	}
+	modulePath, err := targetImportPath(file, 1)
+	if err != nil {
+		return "", fmt.Errorf("resolving the target Go module: %w", err)
+	}
+	return modulePath, nil
 }
 
 // targetImportPath returns the Go import path of the target root, given a file that sits depth

@@ -18,6 +18,7 @@ import (
 	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
+	"github.com/matttrach/terraform-provider-arch/internal/validator"
 )
 
 var (
@@ -41,6 +42,7 @@ type adapterResourceModel struct {
 	Name      types.String `tfsdk:"name"`
 	Domain    types.String `tfsdk:"domain"`
 	Port      types.String `tfsdk:"port"`
+	Module    types.String `tfsdk:"module"`
 	Type      types.String `tfsdk:"type"`
 	Fragments types.List   `tfsdk:"fragments"`
 }
@@ -72,6 +74,14 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"port": schema.StringAttribute{
 				MarkdownDescription: "The port this adapter implements.",
 				Required:            true,
+			},
+			"module": schema.StringAttribute{
+				MarkdownDescription: "The module that owns the port, when it lives in another repository: a Go import path " +
+					"(the port is imported from `<module>/domain/<domain>`) or an npm package name (imported from " +
+					"`<module>/domain/<domain>/<port>`). Defaults to the target itself. The target must resolve the " +
+					"module on its own, e.g. with a `replace` directive or `go.work` (Go) or a workspace or `file:` " +
+					"dependency (TypeScript); the provider never edits `go.mod` or `package.json`.",
+				Optional: true,
 			},
 			"type": schema.StringAttribute{
 				MarkdownDescription: "The type of adapter (e.g., http, sql, grpc).",
@@ -219,6 +229,10 @@ func (r *adapterResource) generate(ctx context.Context, data *adapterResourceMod
 		diags.AddError("Configuration Error", "target_path is not set")
 		return
 	}
+	if err := validator.ValidateModule(r.language, adapterIR.Module); err != nil {
+		diags.AddError("Configuration Error", err.Error())
+		return
+	}
 
 	staging, release, err := r.workspaceClient.Open(r.targetPath)
 	if err != nil {
@@ -264,6 +278,7 @@ func (r *adapterResource) adapterIR(data adapterResourceModel) ir.Adapter {
 		Name:   data.Name.ValueString(),
 		Port:   data.Port.ValueString(),
 		Domain: data.Domain.ValueString(),
+		Module: data.Module.ValueString(),
 		Type:   data.Type.ValueString(),
 	}
 }

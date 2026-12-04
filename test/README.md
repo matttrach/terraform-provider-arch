@@ -77,6 +77,7 @@ test/
 | `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
 | `TestMultiRepoAliases` (`multi_repo/aliases`) | `multi_repo` | go, typescript | `go_target`, `ts_target` |
 | `TestMultiRepoMonorepo` (`multi_repo/monorepo`) | `multi_repo` | go | `go_target` |
+| `TestMultiRepoCrossRepo` (`multi_repo/cross_repo`) | `cross_repo` | go | `go_target` (twice) |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
 The adapter tests also check that the adapter declares it implements its port.
@@ -85,6 +86,7 @@ The dependency rule test adds a hand-written domain file that imports `adapters/
 The invariants test checks that the use case file declares the `<Name>Input` type with its predicates and validate method, and that the test file holds the input test. The target suite runs that test, so a generated predicate that disagrees with CEL on any scenario fails the test.
 The edge test checks that the use case test holds a case for each core scenario and each edge scenario, bound to the spec by `edge_lock_id`. The target suite runs them all.
 The behavior spec rules test checks that passing CEL rules give a stable `spec_lock_id`, and that a false or invalid rule fails the plan.
+The cross repo test copies `go_target` twice: once as the billing repository, which gets the port, and once as the payments repository, whose `go.mod` replaces the billing module with the relative path `../billing`. It checks that the adapter and use case generated into payments import the port from the billing module, that staging verification resolves the relative replacement, and that the payments `go.mod` is left as it was.
 
 ### Adding a test
 
