@@ -52,7 +52,7 @@ func TestRemovePrunesEmptyDirectories(t *testing.T) {
 // entityRefs are the refs of every symbol a Go entity owns.
 func entityRefs(domain string, name string) []fragment.Ref {
 	var refs []fragment.Ref
-	for _, symbol := range code_client.EntitySymbols("go", name) {
+	for _, symbol := range code_client.EntitySymbols("go", name, false) {
 		refs = append(refs, fragment.Ref{Path: filepath.Join("domain", domain, name+".go"), Symbol: symbol})
 	}
 	return refs

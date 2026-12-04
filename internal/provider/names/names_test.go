@@ -73,4 +73,10 @@ func TestValidators(t *testing.T) {
 	if n := run(names.PackageName(), types.StringNull()); n != 0 {
 		t.Errorf("expected a null value to be skipped, got %d errors", n)
 	}
+	if n := run(names.OneOf("entity", "value_object"), types.StringValue("value_object")); n != 0 {
+		t.Errorf("expected value_object to be valid, got %d errors", n)
+	}
+	if n := run(names.OneOf("entity", "value_object"), types.StringValue("aggregate")); n != 1 {
+		t.Errorf("expected aggregate to be invalid, got %d errors", n)
+	}
 }

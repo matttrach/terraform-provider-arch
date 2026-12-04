@@ -489,7 +489,7 @@ func TestOsCodeClient_Remove(t *testing.T) {
 		if err := client.WriteEntity(path, "go", ir.Entity{Name: "User", Domain: "billing"}); err != nil {
 			t.Fatal(err)
 		}
-		for _, symbol := range c.EntitySymbols("go", "User") {
+		for _, symbol := range c.EntitySymbols("go", "User", false) {
 			if err := client.Remove(path, symbol); err != nil {
 				t.Fatalf("remove %s: %v", symbol, err)
 			}
@@ -696,7 +696,7 @@ func TestOsCodeClient_TypeScriptRemove(t *testing.T) {
 		if err := client.WriteEntity(path, "typescript", ir.Entity{Name: "User", Domain: "billing"}); err != nil {
 			t.Fatal(err)
 		}
-		for _, symbol := range c.EntitySymbols("typescript", "User") {
+		for _, symbol := range c.EntitySymbols("typescript", "User", false) {
 			if err := client.Remove(path, symbol); err != nil {
 				t.Fatalf("remove %s: %v", symbol, err)
 			}
