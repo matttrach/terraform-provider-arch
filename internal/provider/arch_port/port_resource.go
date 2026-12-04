@@ -23,9 +23,11 @@ import (
 )
 
 var (
-	_ resource.Resource               = &portResource{}
-	_ resource.ResourceWithConfigure  = &portResource{}
-	_ resource.ResourceWithModifyPlan = &portResource{}
+	_ resource.Resource                 = &portResource{}
+	_ resource.ResourceWithConfigure    = &portResource{}
+	_ resource.ResourceWithModifyPlan   = &portResource{}
+	_ resource.ResourceWithImportState  = &portResource{}
+	_ resource.ResourceWithUpgradeState = &portResource{}
 )
 
 func NewPortResource() resource.Resource {
@@ -53,6 +55,7 @@ func (r *portResource) Metadata(ctx context.Context, req resource.MetadataReques
 
 func (r *portResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		Version:             fragment.SchemaVersion,
 		MarkdownDescription: "Generates narrow, consumer-specific interfaces (ISP) plus shared Liskov contract tests and test fakes.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
@@ -281,4 +284,21 @@ func (r *portResource) portPath(port ir.Port) string {
 // ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
 func (r *portResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	fragment.ModifyPlan(ctx, req, resp)
+}
+
+// ImportState imports a port by its `id`, `domain/<domain>/<Name>.<go|ts>#<Name>`.
+// The remaining attributes come from the configuration on the first apply after the import.
+func (r *portResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	fragment.ImportState(ctx, req, resp, "domain/<domain>/<Name>.<go|ts>#<Name>", func(parts []string, symbol string) (map[string]string, string, bool) {
+		if len(parts) != 3 || !names.IsPackageName(parts[1]) {
+			return nil, "", false
+		}
+		return map[string]string{"name": symbol, "domain": parts[1]},
+			r.refs(ir.Port{Name: symbol, Domain: parts[1]})[0].ID(), true
+	})
+}
+
+// UpgradeState upgrades state written by earlier schema versions.
+func (r *portResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return fragment.UpgradeState(ctx, r)
 }

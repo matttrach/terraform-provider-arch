@@ -1,3 +1,18 @@
+## 0.3.0 (Unreleased)
+
+FEATURES:
+
+* Import: every resource can be imported by its `id`, the `<relpath>#<Symbol>` of its primary fragment (for example `terraform import arch_entity.user "domain/billing/User.go#User"`). An entity or port import plans no changes. The other resources take their remaining attributes from the configuration, so the first apply after the import updates them in place, regenerating the same code.
+* Schema versioning: every resource schema is now version 1, with a state upgrader from version 0 (0.1.0 and 0.2.0 state).
+
+ENHANCEMENTS:
+
+* `arch_adapter`: changing `domain` updates the adapter in place instead of replacing it. The adapter's file doesn't depend on the domain.
+
+NOTES:
+
+* Every acceptance test checks that a plan after apply is empty (`util.AssertEmptyPlan`), and a new import test covers every resource in Go and TypeScript.
+
 ## 0.2.0 (Unreleased)
 
 FEATURES:

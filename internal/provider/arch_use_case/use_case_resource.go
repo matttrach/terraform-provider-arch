@@ -27,6 +27,8 @@ var (
 	_ resource.Resource                   = &useCaseResource{}
 	_ resource.ResourceWithConfigure      = &useCaseResource{}
 	_ resource.ResourceWithModifyPlan     = &useCaseResource{}
+	_ resource.ResourceWithImportState    = &useCaseResource{}
+	_ resource.ResourceWithUpgradeState   = &useCaseResource{}
 	_ resource.ResourceWithValidateConfig = &useCaseResource{}
 )
 
@@ -77,6 +79,7 @@ func (r *useCaseResource) Metadata(ctx context.Context, req resource.MetadataReq
 
 func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		Version: fragment.SchemaVersion,
 		MarkdownDescription: "Generates a use case from a behavior spec and synthesizes a test with one case per scenario: the " +
 			"core `scenarios`, then the `edge_scenarios`, which are bound to `spec_lock_id` by `edge_lock_id`. " +
 			"In Go it also generates a `New<Name>` constructor that takes the dependencies, so the composition root can inject them. " +
@@ -463,4 +466,17 @@ func scenariosFromModel(ctx context.Context, list types.List, diags *diag.Diagno
 // ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
 func (r *useCaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	fragment.ModifyPlan(ctx, req, resp)
+}
+
+// ImportState imports a use case by its `id`, `application/<Name>.<go|ts>#<Name>`.
+// The remaining attributes come from the configuration on the first apply after the import.
+func (r *useCaseResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	fragment.ImportState(ctx, req, resp, "application/<Name>.<go|ts>#<Name>", func(parts []string, symbol string) (map[string]string, string, bool) {
+		return map[string]string{"name": symbol}, r.refs(symbol, owned{})[0].ID(), true
+	})
+}
+
+// UpgradeState upgrades state written by earlier schema versions.
+func (r *useCaseResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return fragment.UpgradeState(ctx, r)
 }

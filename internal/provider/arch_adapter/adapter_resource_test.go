@@ -81,14 +81,11 @@ func TestAdapterResourceSchema(t *testing.T) {
 						t.Errorf("expected %s to be computed", computed)
 					}
 				}
-				for _, replace := range []string{"name", "domain"} {
-					a, ok := r.Schema.Attributes[replace].(schema.StringAttribute)
-					if !ok || len(a.PlanModifiers) == 0 {
-						t.Errorf("expected %s to require replacement", replace)
-					}
+				if a, ok := r.Schema.Attributes["name"].(schema.StringAttribute); !ok || len(a.PlanModifiers) == 0 {
+					t.Errorf("expected name to require replacement")
 				}
-				// Changing the port or type regenerates the adapter in place.
-				for _, update := range []string{"port", "type"} {
+				// The adapter's file doesn't depend on these, so changing them regenerates it in place.
+				for _, update := range []string{"domain", "port", "type"} {
 					a, ok := r.Schema.Attributes[update].(schema.StringAttribute)
 					if !ok || !a.IsRequired() || len(a.PlanModifiers) != 0 {
 						t.Errorf("expected %s to be required and updated in place", update)

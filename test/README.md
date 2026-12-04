@@ -54,7 +54,7 @@ test/
 
 1. The expected generated files exist (`util.CheckFileExists`).
 2. The generated target passes its own suite (`util.RunTargetSuite`: `go test ./...` or `npm test`). This is the product's core promise.
-3. A second plan has no changes (`terraform.PlanExitCodeE` returns 0).
+3. A second plan has no changes (`util.AssertEmptyPlan`, which logs the plan if it isn't empty).
 4. An explicit `terraform.DestroyE` removes the generated fragments, and the files left empty.
 
 ### Catalogue
@@ -75,6 +75,7 @@ test/
 | `TestUseCaseInvariants` (`use_case/invariants`) | `use_case_invariants` | go, typescript | `go_target`, `ts_target` |
 | `TestUseCaseEdge` (`use_case/edge`) | `use_case_edge` | go, typescript | `go_target`, `ts_target` |
 | `TestUseCaseDrift` (`use_case/drift`) | `use_case_basic` | go, typescript | `go_target`, `ts_target` |
+| `TestImport` (`import/basic`) | `entity_basic`, `composition_root_basic` | go, typescript | `go_target`, `ts_target` |
 | `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
 | `TestMultiRepoAliases` (`multi_repo/aliases`) | `multi_repo` | go, typescript | `go_target`, `ts_target` |
 | `TestMultiRepoMonorepo` (`multi_repo/monorepo`) | `multi_repo` | go | `go_target` |

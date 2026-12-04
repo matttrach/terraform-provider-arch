@@ -23,9 +23,11 @@ import (
 )
 
 var (
-	_ resource.Resource               = &entityResource{}
-	_ resource.ResourceWithConfigure  = &entityResource{}
-	_ resource.ResourceWithModifyPlan = &entityResource{}
+	_ resource.Resource                 = &entityResource{}
+	_ resource.ResourceWithConfigure    = &entityResource{}
+	_ resource.ResourceWithModifyPlan   = &entityResource{}
+	_ resource.ResourceWithImportState  = &entityResource{}
+	_ resource.ResourceWithUpgradeState = &entityResource{}
 )
 
 func NewEntityResource() resource.Resource {
@@ -53,6 +55,7 @@ func (r *entityResource) Metadata(ctx context.Context, req resource.MetadataRequ
 
 func (r *entityResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		Version:             fragment.SchemaVersion,
 		MarkdownDescription: "Generates zero-dependency domain aggregates and validated Value Objects.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
@@ -280,4 +283,21 @@ func (r *entityResource) entityPath(entity ir.Entity) string {
 // ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
 func (r *entityResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	fragment.ModifyPlan(ctx, req, resp)
+}
+
+// ImportState imports an entity by its `id`, `domain/<domain>/<Name>.<go|ts>#<Name>`.
+// The remaining attributes come from the configuration on the first apply after the import.
+func (r *entityResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	fragment.ImportState(ctx, req, resp, "domain/<domain>/<Name>.<go|ts>#<Name>", func(parts []string, symbol string) (map[string]string, string, bool) {
+		if len(parts) != 3 || !names.IsPackageName(parts[1]) {
+			return nil, "", false
+		}
+		return map[string]string{"name": symbol, "domain": parts[1]},
+			r.refs(ir.Entity{Name: symbol, Domain: parts[1]})[0].ID(), true
+	})
+}
+
+// UpgradeState upgrades state written by earlier schema versions.
+func (r *entityResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return fragment.UpgradeState(ctx, r)
 }
