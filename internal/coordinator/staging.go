@@ -15,37 +15,71 @@ import (
 
 // StagingWorkspace represents an isolated copy of a target repository
 // where generated code and tests are applied and verified before committing.
+//
+// The whole build root of the target (see BuildRoot) is staged, so a target in a
+// subdirectory of a module or workspace still sees its go.mod, go.work or package.json.
+// The target's copy is at StagingPath, inside StagingRoot.
 type StagingWorkspace struct {
-	OriginalPath string
-	StagingPath  string
+	OriginalPath string // the target, as given
+	StagingPath  string // the target's copy in staging, where code is generated and verified
+	Root         string // the build root that was staged, which contains the target
+	StagingRoot  string // the copy of Root
 
 	// manifest records what was copied into staging; Commit needs it to work
 	// out what changed. It is only set by NewStagingWorkspace.
 	manifest manifest
+	// linked holds the paths, relative to Root, of directories that were linked
+	// rather than copied (see linkedDirs). Commit never writes into them.
+	linked map[string]bool
 }
 
-// NewStagingWorkspace creates a temporary shadow copy of the target repository.
+// NewStagingWorkspace creates a temporary shadow copy of the target's build root.
 // Everything except .git is copied, and the state of each copied entry is recorded
-// so Commit can write back only what changed.
+// so Commit can write back only what changed. Dependency directories such as
+// node_modules are linked instead of copied, unless they contain the target.
 func NewStagingWorkspace(originalPath string) (*StagingWorkspace, error) {
 	absOriginal, err := filepath.Abs(originalPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve absolute path for %s: %w", originalPath, err)
 	}
+	target, err := canonicalPath(absOriginal)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve %s: %w", originalPath, err)
+	}
+	root, err := BuildRoot(target)
+	if err != nil {
+		return nil, fmt.Errorf("failed to find the build root of %s: %w", originalPath, err)
+	}
+	targetRel, err := filepath.Rel(root, target)
+	if err != nil {
+		return nil, fmt.Errorf("failed to locate %s inside %s: %w", target, root, err)
+	}
 
 	runID := uuid.New().String()
-	stagingPath := filepath.Join(os.TempDir(), fmt.Sprintf("arch-tx-%s", runID))
+	stagingRoot := filepath.Join(os.TempDir(), fmt.Sprintf("arch-tx-%s", runID))
 
-	m, err := copyTree(absOriginal, stagingPath)
+	// Never link the target or a directory that contains it: writes there must stay in staging.
+	link := func(rel string) bool {
+		return linkedDirs[filepath.Base(rel)] &&
+			targetRel != rel && !strings.HasPrefix(targetRel, rel+string(filepath.Separator))
+	}
+	m, linked, err := copyTree(root, stagingRoot, link)
 	if err != nil {
-		_ = os.RemoveAll(stagingPath)
+		_ = os.RemoveAll(stagingRoot)
 		return nil, fmt.Errorf("failed to copy repository to staging: %w", err)
+	}
+	linkedSet := make(map[string]bool, len(linked))
+	for _, rel := range linked {
+		linkedSet[rel] = true
 	}
 
 	return &StagingWorkspace{
 		OriginalPath: absOriginal,
-		StagingPath:  stagingPath,
+		StagingPath:  filepath.Join(stagingRoot, targetRel),
+		Root:         root,
+		StagingRoot:  stagingRoot,
 		manifest:     m,
+		linked:       linkedSet,
 	}, nil
 }
 
@@ -72,6 +106,15 @@ func (s *StagingWorkspace) Verify(language string) error {
 		}
 		cmd = exec.Command("npm", "test")
 	} else {
+		// A target inside a module may hold no Go packages: before anything is generated,
+		// or after a destroy removed the last file. go test fails when ./... matches nothing.
+		packages, err := goPackages(s.StagingPath)
+		if err != nil {
+			return fmt.Errorf("shadow staging verification failed:\n%w", err)
+		}
+		if len(packages) == 0 {
+			return nil
+		}
 		cmd = exec.Command("go", "test", "-race", "./...")
 	}
 	cmd.Dir = s.StagingPath
@@ -83,10 +126,24 @@ func (s *StagingWorkspace) Verify(language string) error {
 	return nil
 }
 
-// Commit writes what staging changed back onto the original repository: entries
+// goPackages lists the Go packages ./... matches in dir.
+func goPackages(dir string) ([]string, error) {
+	cmd := exec.Command("go", "list", "./...")
+	cmd.Dir = dir
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("listing packages: %s\n%w", stderr.String(), err)
+	}
+	return strings.Fields(string(out)), nil
+}
+
+// Commit writes what staging changed back onto the original build root: entries
 // added or modified in staging are written (files atomically, with their mode),
 // and entries removed from staging are deleted. Everything else in the original,
-// including .git and anything created there after staging was copied, is left alone.
+// including .git, linked directories and anything created there after staging was
+// copied, is left alone.
 //
 // It fails closed: if any entry it would write or delete changed in the original
 // since it was copied, it returns a *ConflictError without writing anything.
@@ -111,10 +168,15 @@ func (s *StagingWorkspace) Commit() error {
 	return nil
 }
 
-// Cleanup removes the temporary staging directory.
+// Cleanup removes the temporary staging directory. Linked directories are removed
+// as links; what they point to is not touched.
 func (s *StagingWorkspace) Cleanup() error {
-	if !strings.HasPrefix(s.StagingPath, os.TempDir()) {
-		return fmt.Errorf("safety check failed: refusing to delete non-temp directory %s", s.StagingPath)
+	dir := s.StagingRoot
+	if dir == "" {
+		dir = s.StagingPath
 	}
-	return os.RemoveAll(s.StagingPath)
+	if !strings.HasPrefix(dir, os.TempDir()) {
+		return fmt.Errorf("safety check failed: refusing to delete non-temp directory %s", dir)
+	}
+	return os.RemoveAll(dir)
 }

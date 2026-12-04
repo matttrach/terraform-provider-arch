@@ -75,6 +75,8 @@ test/
 | `TestUseCaseInvariants` (`use_case/invariants`) | `use_case_invariants` | go, typescript | `go_target`, `ts_target` |
 | `TestUseCaseEdge` (`use_case/edge`) | `use_case_edge` | go, typescript | `go_target`, `ts_target` |
 | `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
+| `TestMultiRepoAliases` (`multi_repo/aliases`) | `multi_repo` | go, typescript | `go_target`, `ts_target` |
+| `TestMultiRepoMonorepo` (`multi_repo/monorepo`) | `multi_repo` | go | `go_target` |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
 The adapter tests also check that the adapter declares it implements its port.

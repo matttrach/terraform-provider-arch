@@ -86,3 +86,50 @@ func TestOsWorkspaceClient_CommitRejectsOtherTarget(t *testing.T) {
 		t.Fatal("expected commit to a different target to fail")
 	}
 }
+
+// For a target inside a module, Open returns the target's staged directory and Cleanup removes
+// the whole staged module, not just the target.
+func TestOsWorkspaceClient_SubdirectoryTarget(t *testing.T) {
+	repo := t.TempDir()
+	for rel, content := range map[string]string{
+		".git/HEAD":              "ref: refs/heads/main\n",
+		"go.mod":                 "module example.com/mono\n",
+		"services/billing/a.txt": "old",
+	} {
+		p := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := filepath.Join(repo, "services", "billing")
+	c := &workspace_client.OsWorkspaceClient{}
+
+	staging, release, err := c.Open(target)
+	if err != nil {
+		t.Fatalf("open failed: %v", err)
+	}
+	defer release()
+	stagingRoot := filepath.Dir(filepath.Dir(staging))
+	if _, err := os.Stat(filepath.Join(stagingRoot, "go.mod")); err != nil {
+		t.Fatalf("expected go.mod to be staged above the target: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "a.txt"), []byte("new"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Commit(staging, target); err != nil {
+		t.Fatalf("commit failed: %v", err)
+	}
+	if err := c.Cleanup(staging); err != nil {
+		t.Fatalf("cleanup failed: %v", err)
+	}
+
+	if got, _ := os.ReadFile(filepath.Join(target, "a.txt")); string(got) != "new" {
+		t.Errorf("expected a.txt to be %q, got %q", "new", got)
+	}
+	if _, err := os.Stat(stagingRoot); !os.IsNotExist(err) {
+		t.Errorf("expected the staged module to be removed, got err=%v", err)
+	}
+}
