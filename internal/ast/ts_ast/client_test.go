@@ -324,6 +324,39 @@ func TestGenerateAdapter(t *testing.T) {
 			t.Errorf("expected an empty file:\n%s", src)
 		}
 	})
+
+	t.Run("Imports a port owned by another package from that package", func(t *testing.T) {
+		path := writeTS(t, "")
+		external := adapter
+		external.Module = "@acme/refunds"
+		if err := ts_ast.GenerateAdapter(path, external); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		src := readFile(t, path)
+		if want := `import type { PaymentReader } from "@acme/refunds/domain/refunds/PaymentReader";`; !strings.Contains(src, want) {
+			t.Errorf("expected %q:\n%s", want, src)
+		}
+		if strings.Contains(src, "../domain/") {
+			t.Errorf("expected no import from the target's own domain:\n%s", src)
+		}
+	})
+}
+
+func TestGenerateUseCasePortsFromAnotherPackage(t *testing.T) {
+	path := writeTS(t, "")
+	uc := &ir.UseCase{
+		Name:         "IssueRefund",
+		Domain:       "refunds",
+		Module:       "@acme/refunds",
+		Dependencies: map[string]ir.Dependency{"payments": {Port: "PaymentReader", Method: "Find"}},
+	}
+	if err := ts_ast.GenerateUseCase(path, uc); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	src := readFile(t, path)
+	if want := `import type { PaymentReader } from "@acme/refunds/domain/refunds/PaymentReader";`; !strings.Contains(src, want) {
+		t.Errorf("expected %q:\n%s", want, src)
+	}
 }
 
 func TestGenerateCompositionRoot(t *testing.T) {

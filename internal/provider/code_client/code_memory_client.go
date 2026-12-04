@@ -27,6 +27,8 @@ type MemoryCodeClient struct {
 	Order map[string][]string
 	// UseCases holds a copy of the last use case written to each path.
 	UseCases map[string]ir.UseCase
+	// Adapters holds the last adapter written to each path.
+	Adapters map[string]ir.Adapter
 	// TestScenarios holds a copy of the last scenarios written to each use case test path.
 	TestScenarios map[string][]ir.Scenario
 	// CompositionRoots holds a copy of the last composition root written to each path.
@@ -77,6 +79,10 @@ func (c *MemoryCodeClient) WriteUseCaseTest(path string, language string, uc *ir
 }
 
 func (c *MemoryCodeClient) WriteAdapter(path string, _ string, adapter ir.Adapter) error {
+	if c.Adapters == nil {
+		c.Adapters = make(map[string]ir.Adapter)
+	}
+	c.Adapters[path] = adapter
 	c.add(path, adapter.Name)
 	return nil
 }

@@ -35,7 +35,11 @@ func (c *OsWorkspaceClient) Open(target string) (string, func(), error) {
 }
 
 func (c *OsWorkspaceClient) Verify(staging string, language string) error {
-	sw := &coordinator.StagingWorkspace{StagingPath: staging}
+	sw, err := c.lookup(staging)
+	if err != nil {
+		// Not opened here: verify the directory on its own, without its original build root.
+		sw = &coordinator.StagingWorkspace{StagingPath: staging}
+	}
 	return sw.Verify(language)
 }
 

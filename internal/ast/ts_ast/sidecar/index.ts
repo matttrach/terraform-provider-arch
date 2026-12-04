@@ -146,6 +146,13 @@ function pruneImports(sourceFile: SourceFile, before: Set<string>) {
   }
 }
 
+// portSpecifier is the module specifier of a port imported from application/ or adapters/: the
+// target's own domain/<domain>/<Port> module, or the same layout inside the npm package `module`
+// when the port lives in another repository.
+function portSpecifier(module: string | undefined, domain: string, port: string): string {
+  return module ? `${module}/domain/${domain}/${port}` : `../domain/${domain}/${port}`;
+}
+
 // ensureTypeImport adds `import type { name } from "moduleSpecifier"`, or adds name to an
 // existing import from that module, unless it is already imported.
 function ensureTypeImport(sourceFile: SourceFile, name: string, moduleSpecifier: string) {
@@ -267,7 +274,7 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
 
   GenerateUseCase: (params: { filePath: string; uc: any }) => {
     const sourceFile = ensureFile(params.filePath);
-    const { Name, Domain, Dependencies } = params.uc;
+    const { Name, Domain, Module, Dependencies } = params.uc;
 
     let classDecl = sourceFile.getClass(Name);
     if (!classDecl) {
@@ -291,9 +298,10 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
         });
       }
 
-      // Use cases live in application/, beside domain/<domain>/<Port>.ts. The import is type-only,
-      // so it is erased at runtime and needs no file extension.
-      ensureTypeImport(sourceFile, portName, `../domain/${Domain}/${portName}`);
+      // Use cases live in application/, beside domain/<domain>/<Port>.ts, unless the ports are owned
+      // by another package (Module). The import is type-only, so it is erased at runtime and needs no
+      // file extension.
+      ensureTypeImport(sourceFile, portName, portSpecifier(Module, Domain, portName));
     }
 
     sourceFile.saveSync();
@@ -302,10 +310,11 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
 
   GenerateAdapter: (params: { filePath: string; adapter: any }) => {
     const sourceFile = ensureFile(params.filePath);
-    const { Name, Port, Domain } = params.adapter;
+    const { Name, Port, Domain, Module } = params.adapter;
 
-    // Adapters live in adapters/, beside domain/<domain>/<Port>.ts.
-    ensureTypeImport(sourceFile, Port, `../domain/${Domain}/${Port}`);
+    // Adapters live in adapters/, beside domain/<domain>/<Port>.ts, unless the port is owned by
+    // another package (Module).
+    ensureTypeImport(sourceFile, Port, portSpecifier(Module, Domain, Port));
     if (!sourceFile.getClass(Name)) {
       sourceFile.addClass({
         name: Name,

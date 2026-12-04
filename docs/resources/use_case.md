@@ -89,7 +89,7 @@ resource "arch_use_case" "issue_refund" {
 
 ### Required
 
-- `domain` (String) The domain whose ports the use case depends on. In Go it is imported as `<module>/domain/<domain>`, where `<module>` is read from the target's `go.mod`.
+- `domain` (String) The domain whose ports the use case depends on. In Go it is imported as `<module>/domain/<domain>`, where `<module>` is `module` if set, otherwise read from the target's `go.mod`.
 - `name` (String) The name of the use case.
 - `spec_lock_id` (String) The SHA-256 lock ID of the behavior specification.
 
@@ -100,6 +100,7 @@ resource "arch_use_case" "issue_refund" {
 - `edge_lock_id` (String) The `edge_lock_id` of the `arch_edge_scenarios` data source that holds `edge_scenarios`. It must be the lock ID of `spec_lock_id` and `edge_scenarios`, so edge scenarios that were changed, or that extend a different behavior spec, are rejected. Requires `edge_scenarios`.
 - `edge_scenarios` (Attributes List) Defensive given/when/then scenarios passed from the `arch_edge_scenarios` data source. They are tested after the core `scenarios`, in the same test, and invariants are evaluated on them too. No two scenarios, core or edge, may share an id or have the same `given` and `when`. Requires `edge_lock_id`. (see [below for nested schema](#nestedatt--edge_scenarios))
 - `invariants` (Map of String) The domain invariants passed from the behavior spec: a map from a snake_case name to a CEL expression over the contract inputs that returns a bool. Each one becomes a predicate method of `<Name>Input`, and `Validate()` (Go) or `validate()` (TypeScript) fails when any of them is false. The provider evaluates each invariant on each scenario's `when` values and generates a test that checks the generated code gets the same results.
+- `module` (String) The module that owns the domain's ports, when they live in another repository: a Go import path (ports are imported from `<module>/domain/<domain>`) or an npm package name (imported from `<module>/domain/<domain>/<port>`). Defaults to the target itself. The target must resolve the module on its own, e.g. with a `replace` directive or `go.work` (Go) or a workspace or `file:` dependency (TypeScript); the provider never edits `go.mod` or `package.json`.
 - `scenarios` (Attributes List) Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. (see [below for nested schema](#nestedatt--scenarios))
 
 ### Read-Only

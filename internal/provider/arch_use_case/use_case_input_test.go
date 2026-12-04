@@ -435,6 +435,7 @@ func getConfigValue(t *testing.T, in useCaseInput, scenarios []scenario, overrid
 		"name":           tftypes.NewValue(tftypes.String, ucName),
 		"spec_lock_id":   tftypes.NewValue(tftypes.String, "abc123"),
 		"domain":         tftypes.NewValue(tftypes.String, ucDomain),
+		"module":         tftypes.NewValue(tftypes.String, nil),
 		"scenarios":      getScenariosValue(scenarios),
 		"edge_scenarios": getScenariosValue(nil),
 		"edge_lock_id":   tftypes.NewValue(tftypes.String, nil),

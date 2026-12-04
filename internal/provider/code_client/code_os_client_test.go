@@ -222,6 +222,56 @@ func TestOsCodeClient_WriteUseCaseWithoutGoMod(t *testing.T) {
 	}
 }
 
+// Ports owned by another module (Module set) are imported from that module, not the target's;
+// the target's go.mod is not consulted for them.
+func TestOsCodeClient_PortsFromAnotherModule(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/acme/payments\n\ngo 1.26.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	client := &c.OsCodeClient{}
+
+	adapterPath := filepath.Join(root, "adapters", "LedgerSQL.go")
+	adapter := ir.Adapter{Name: "LedgerSQL", Port: "Ledger", Domain: "billing", Module: "github.com/acme/billing", Type: "sql"}
+	if err := client.WriteAdapter(adapterPath, "go", adapter); err != nil {
+		t.Fatalf("write adapter: %v", err)
+	}
+	ucPath := filepath.Join(root, "application", "ChargeCustomer.go")
+	uc := &ir.UseCase{
+		Name:         "ChargeCustomer",
+		Domain:       "billing",
+		Module:       "github.com/acme/billing",
+		Dependencies: map[string]ir.Dependency{"ledger": {Port: "Ledger"}},
+	}
+	if err := client.WriteUseCase(ucPath, "go", uc); err != nil {
+		t.Fatalf("write use case: %v", err)
+	}
+
+	for _, path := range []string{adapterPath, ucPath} {
+		src := readFile(t, path)
+		if !strings.Contains(src, `"github.com/acme/billing/domain/billing"`) {
+			t.Errorf("expected the port imported from the owning module:\n%s", src)
+		}
+		if strings.Contains(src, "github.com/acme/payments") {
+			t.Errorf("expected no import from the target's own module:\n%s", src)
+		}
+	}
+}
+
+// With Module set the target's go.mod is not needed to resolve the port's import path.
+func TestOsCodeClient_WriteAdapterFromAnotherModuleWithoutGoMod(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "adapters", "LedgerSQL.go")
+	client := &c.OsCodeClient{}
+	adapter := ir.Adapter{Name: "LedgerSQL", Port: "Ledger", Domain: "billing", Module: "github.com/acme/billing", Type: "sql"}
+
+	if err := client.WriteAdapter(path, "go", adapter); err != nil {
+		t.Fatalf("write adapter: %v", err)
+	}
+	if src := readFile(t, path); !strings.Contains(src, "var _ billing.Ledger = (*LedgerSQL)(nil)") {
+		t.Errorf("expected the interface assertion:\n%s", src)
+	}
+}
+
 func TestOsCodeClient_WriteCompositionRootUpserts(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/acme/shop\n\ngo 1.26.0\n"), 0644); err != nil {

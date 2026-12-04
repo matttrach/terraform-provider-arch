@@ -90,6 +90,8 @@ var typeScriptLayers = []string{"domain", "application", "adapters", "app"}
 // Verify runs tests inside the staging workspace to ensure changes are valid.
 // The dependency rule is checked first, so a layer that imports outward fails even when it
 // compiles. A TypeScript target is then type-checked, because its test runner only strips types.
+// A Go target is tested with relative go.work and go.mod paths that leave the build root
+// pointed at the originals (see goTool); that needs Root, which NewStagingWorkspace sets.
 func (s *StagingWorkspace) Verify(language string) error {
 	if err := checkDependencyRule(s.StagingPath, language); err != nil {
 		return fmt.Errorf("shadow staging dependency rule failed:\n%w", err)
@@ -106,16 +108,22 @@ func (s *StagingWorkspace) Verify(language string) error {
 		}
 		cmd = exec.Command("npm", "test")
 	} else {
+		// Relative go.work and go.mod paths that leave the build root must still find the originals.
+		tool, err := s.goTool()
+		if err != nil {
+			return fmt.Errorf("shadow staging verification failed:\n%w", err)
+		}
+		defer tool.cleanup()
 		// A target inside a module may hold no Go packages: before anything is generated,
 		// or after a destroy removed the last file. go test fails when ./... matches nothing.
-		packages, err := goPackages(s.StagingPath)
+		packages, err := goPackages(tool)
 		if err != nil {
 			return fmt.Errorf("shadow staging verification failed:\n%w", err)
 		}
 		if len(packages) == 0 {
 			return nil
 		}
-		cmd = exec.Command("go", "test", "-race", "./...")
+		cmd = tool.command("test", "-race", "./...")
 	}
 	cmd.Dir = s.StagingPath
 
@@ -126,10 +134,9 @@ func (s *StagingWorkspace) Verify(language string) error {
 	return nil
 }
 
-// goPackages lists the Go packages ./... matches in dir.
-func goPackages(dir string) ([]string, error) {
-	cmd := exec.Command("go", "list", "./...")
-	cmd.Dir = dir
+// goPackages lists the Go packages ./... matches in the tool's directory.
+func goPackages(tool goTool) ([]string, error) {
+	cmd := tool.command("list", "./...")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
