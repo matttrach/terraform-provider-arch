@@ -66,6 +66,11 @@ data "arch_edge_scenarios" "issue_refund" {
 # there is none) and returns an IssueRefundOutput. Failures are an
 # IssueRefundError with a kind and a message. ports passes the methods of each
 # port the steps call, so each call is checked.
+# With steps, each scenario's test runs Execute against the generated
+# FakePaymentReader: given says what each call step's dependency returns, by
+# step name (present, absent, error or a value), and then expects success,
+# output values, a failure kind, a broken invariant or a step's error. The
+# apply fails when a scenario isn't met.
 resource "arch_use_case" "issue_refund" {
   name           = "IssueRefund"
   domain         = data.arch_behavior_spec.issue_refund.domain

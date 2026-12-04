@@ -94,8 +94,8 @@ func invariantsAttribute() schema.MapAttribute {
 
 // ValidateConfig checks the scenarios when the scenario attributes are known, then compiles the
 // invariants and evaluates them on the scenarios when the contract and invariants are known too,
-// and, once everything they depend on is known, the steps and the result, so errors are reported
-// at plan time. Whether edge_scenarios and edge_lock_id are set together
+// and, once everything they depend on is known, the steps and the result, then the scenarios
+// against them, so errors are reported at plan time. Whether edge_scenarios and edge_lock_id are set together
 // is checked even when their values are unknown.
 func (r *useCaseResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var contract types.Object
@@ -114,7 +114,7 @@ func (r *useCaseResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if resp.Diagnostics.HasError() || !fullyKnown(ctx, contract) || !fullyKnown(ctx, invariants) {
 		return
 	}
-	compileInvariants(ctx, contract, invariants, scenarios, &resp.Diagnostics)
+	_, invs, cases := compileInvariants(ctx, contract, invariants, scenarios, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -126,7 +126,11 @@ func (r *useCaseResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if resp.Diagnostics.HasError() || !exec.known(ctx) {
 		return
 	}
-	compileExecute(ctx, exec, &resp.Diagnostics)
+	compiled := compileExecute(ctx, exec, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	compileScenarioCases(ctx, contract, compiled, invs, cases, scenarios, &resp.Diagnostics)
 }
 
 // compileInvariants validates the contract inputs and invariants, compiles each invariant, and

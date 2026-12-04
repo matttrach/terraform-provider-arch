@@ -118,9 +118,15 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Required:            true,
 			},
 			"scenarios": schema.ListNestedAttribute{
-				MarkdownDescription: "Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`.",
-				Optional:            true,
-				NestedObject:        scenarioObject(),
+				MarkdownDescription: "Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. " +
+					"With `steps`, each scenario is a test that runs the generated `Execute` against the generated fakes of the dependencies, so " +
+					"the apply fails when a scenario isn't met. `when` holds the input and its keys must be contract inputs. `given` says what " +
+					"each call step's dependency returns, by step name: `present`, `absent` (for an optional result), `error`, or a literal of the " +
+					"result's type. `then` holds `expect_success = \"true\"`; or `expect_error`, which is a failure kind, an invariant the input " +
+					"breaks (failing with `invalid_input`) or a step given `error`; or the value of each string, int, double or bool output on " +
+					"success. A scenario whose input breaks an invariant must expect it.",
+				Optional:     true,
+				NestedObject: scenarioObject(),
 			},
 			"edge_scenarios": edgeScenariosAttribute(),
 			"edge_lock_id":   edgeLockIDAttribute(),
@@ -329,7 +335,10 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 		return
 	}
 	ucIR.Execute, ucIR.Outputs, ucIR.Steps, ucIR.Results = exec.execute, exec.outputs, exec.steps, exec.results
-
+	ucIR.ScenarioCases = compileScenarioCases(ctx, data.Contract, exec, ucIR.Invariants, ucIR.InvariantCases, scenarios, diags)
+	if diags.HasError() {
+		return
+	}
 	staging, release, err := r.workspaceClient.Open(r.targetPath)
 	if err != nil {
 		diags.AddError("Staging Error", err.Error())

@@ -442,6 +442,7 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 - ✅ Domain invariants written in CEL are compiled into generated code: `arch_use_case` turns the spec's contract inputs and `invariants` into a `<Name>Input` type with one predicate per invariant and a validate method, plus a test that checks each predicate against each scenario, using the results CEL gives in the provider
 - ✅ Edge scenarios reach the generated code: `arch_use_case` checks `edge_lock_id` against its `edge_scenarios` and generates their tests in the same test function (`describe` block for TypeScript) as the core scenarios. Duplicate IDs and duplicate or contradictory scenarios are rejected before anything is generated.
 - ✅ Use cases have behavior: `steps` and `result` generate `Execute` (Go) or `execute` (TypeScript), which validates the input, calls the ports' methods, fails with a typed `<Name>Error` (`invalid_input`, `unauthorized`, `forbidden`, `not_found`, `conflict`) and returns a `<Name>Output`. Each call is checked at plan time against the methods passed in `ports`
+- ✅ Executable BDD: with steps, each core and edge scenario is a generated test that runs `Execute` against the generated fakes. `given` stubs what each call step's dependency returns, and `then` expects success and output values, a failure kind, a broken invariant or a dependency's error. The apply fails when a scenario isn't met, with no test written by hand
 - ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
 
 ### Known limitations
@@ -449,6 +450,7 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 - `arch_composition_root` doesn't generate decorators yet, and the Go `main` only builds the use cases.
 - Adapters implement none of their ports' methods yet: every adapter method fails as not implemented, and `type` only affects the Go adapter's doc comment.
 - Steps run in order and can't be conditional or loop. Expressions can pass any value whole, but can't select the fields of an entity, and only string, int, double and bool values can be used in CEL.
+- Scenarios can only give a call step's result as `present` (an empty value), `absent`, `error` or a scalar literal, and can only expect scalar outputs. A TypeScript use case whose ports come from another package (`module`) keeps scenario tests that only record each scenario, as Node can't import a dependency's `.ts` fakes.
 - Invariants support a subset of CEL (literals, inputs, logical and comparison operators, arithmetic, `size`, `startsWith`, `endsWith`, `contains`, and `in` over a list literal), and only over `string`, `uuid`, `int`, `number` and `bool` inputs. A generated `Execute` calls the validate method first.
 - Edge scenario tests are generated in the same test symbol as the core scenarios, so they can't yet be run or removed on their own. Separating them is planned.
 - The dependency rule only follows relative TypeScript imports; `tsconfig.json` path aliases aren't resolved.

@@ -170,16 +170,21 @@ func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase
 }
 
 // WriteUseCaseTest writes one test function holding every scenario, named by TestSymbol, and the
-// InputTestSymbol when HasInputTest.
+// InputTestSymbol when HasInputTest. When RunsExecute, each scenario runs Execute.
 func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.UseCase, scenarios []ir.Scenario) error {
 	if err := ensureDir(path); err != nil {
 		return err
 	}
 	symbol := TestSymbol(language, uc.Name)
 	inputSymbol := InputTestSymbol(language, uc.Name)
+	runs := RunsExecute(language, uc)
 	if language == "typescript" {
 		if err := upsertTS(path, []string{symbol, inputSymbol}, func() error {
-			if err := ts_ast.GenerateUseCaseTest(path, uc, scenarios); err != nil {
+			if runs {
+				if err := ts_ast.GenerateUseCaseScenarios(path, uc); err != nil {
+					return err
+				}
+			} else if err := ts_ast.GenerateUseCaseTest(path, uc, scenarios); err != nil {
 				return err
 			}
 			if HasInputTest(uc) {
@@ -191,20 +196,31 @@ func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.Use
 		}
 		return nil
 	}
-	// The input test imports the application package, so its path comes from the target's go.mod.
-	var modulePath string
-	if HasInputTest(uc) {
+	// The input and scenario tests import the application package, so its path comes from the
+	// target's go.mod; the fakes live beside the ports.
+	var modulePath, portModule string
+	if HasInputTest(uc) || runs {
 		var err error
 		if modulePath, err = targetImportPath(path, 1); err != nil {
 			return fmt.Errorf("resolving the target Go module: %w", err)
+		}
+	}
+	if runs {
+		var err error
+		if portModule, err = portImportPath(path, uc.Module); err != nil {
+			return err
 		}
 	}
 	var genErr error
 	if err := editGoFile(path, "application_test", func(e *go_ast.Editor) {
 		e.RemoveSymbol(symbol)
 		e.RemoveSymbol(inputSymbol)
-		e.GenerateUseCaseTest(uc, scenarios)
-		if HasInputTest(uc) {
+		if runs {
+			genErr = e.GenerateUseCaseScenarios(uc, modulePath, portModule)
+		} else {
+			e.GenerateUseCaseTest(uc, scenarios)
+		}
+		if HasInputTest(uc) && genErr == nil {
 			genErr = e.GenerateUseCaseInputTest(uc, modulePath)
 		}
 	}); err != nil {

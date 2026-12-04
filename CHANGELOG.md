@@ -1,3 +1,16 @@
+## 0.9.0 (Unreleased)
+
+FEATURES:
+
+* `arch_use_case`: with steps, the scenarios are executable. Each one becomes a test that runs the generated `Execute` (`execute` in TypeScript) against the generated `Fake<Port>` of each dependency a step calls, so the provider's TDD verification fails the apply when a scenario isn't met. No test is written by hand.
+* `arch_use_case`: with steps, `when` holds the input, and its keys must be contract inputs. `given` says what each call step's dependency returns, by step name: `present`, `absent` (for an optional result), `error`, or a literal of the result's type, such as `"41"`. Steps that call the same dependency get their results in order.
+* `arch_use_case`: with steps, `then` holds `expect_success = "true"`; or `expect_error`, which is a failure kind, an invariant the input breaks (failing with `invalid_input`), or a step given `error` (whose error Execute returns as is); or the value of each string, int, double or bool output on success. A scenario whose input breaks an invariant must expect it. Scenarios are checked at plan time.
+
+NOTES:
+
+* A TypeScript use case whose ports come from another package (`module`) keeps the scenario tests that only record each scenario, as Node can't import the `.ts` fakes of a dependency.
+* Re-checking `spec_lock_id` against the scenarios when they change is planned for a later release.
+
 ## 0.8.0 (Unreleased)
 
 FEATURES:
