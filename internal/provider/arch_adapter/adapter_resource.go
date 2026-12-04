@@ -24,9 +24,11 @@ import (
 )
 
 var (
-	_ resource.Resource               = &adapterResource{}
-	_ resource.ResourceWithConfigure  = &adapterResource{}
-	_ resource.ResourceWithModifyPlan = &adapterResource{}
+	_ resource.Resource                 = &adapterResource{}
+	_ resource.ResourceWithConfigure    = &adapterResource{}
+	_ resource.ResourceWithModifyPlan   = &adapterResource{}
+	_ resource.ResourceWithImportState  = &adapterResource{}
+	_ resource.ResourceWithUpgradeState = &adapterResource{}
 )
 
 func NewAdapterResource() resource.Resource {
@@ -57,6 +59,7 @@ func (r *adapterResource) Metadata(ctx context.Context, req resource.MetadataReq
 
 func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		Version: fragment.SchemaVersion,
 		MarkdownDescription: "Generates an adapter in `adapters/` that implements a port: a struct with a compile-time " +
 			"interface assertion (Go) or a class that `implements` the port (TypeScript).",
 		Attributes: map[string]schema.Attribute{
@@ -73,9 +76,6 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Validators:          []schemavalidator.String{names.PackageName()},
 				MarkdownDescription: "The domain the port belongs to.",
 				Required:            true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
 			},
 			"port": schema.StringAttribute{
 				Validators:          []schemavalidator.String{names.ExportedIdentifier()},
@@ -310,4 +310,17 @@ func (r *adapterResource) adapterPath(adapter ir.Adapter) string {
 // ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
 func (r *adapterResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	fragment.ModifyPlan(ctx, req, resp)
+}
+
+// ImportState imports an adapter by its `id`, `adapters/<Name>.<go|ts>#<Name>`.
+// The remaining attributes come from the configuration on the first apply after the import.
+func (r *adapterResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	fragment.ImportState(ctx, req, resp, "adapters/<Name>.<go|ts>#<Name>", func(parts []string, symbol string) (map[string]string, string, bool) {
+		return map[string]string{"name": symbol}, r.refs(ir.Adapter{Name: symbol})[0].ID(), true
+	})
+}
+
+// UpgradeState upgrades state written by earlier schema versions.
+func (r *adapterResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return fragment.UpgradeState(ctx, r)
 }

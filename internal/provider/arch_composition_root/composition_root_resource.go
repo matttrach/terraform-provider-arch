@@ -25,9 +25,11 @@ import (
 )
 
 var (
-	_ resource.Resource               = &compositionRootResource{}
-	_ resource.ResourceWithConfigure  = &compositionRootResource{}
-	_ resource.ResourceWithModifyPlan = &compositionRootResource{}
+	_ resource.Resource                 = &compositionRootResource{}
+	_ resource.ResourceWithConfigure    = &compositionRootResource{}
+	_ resource.ResourceWithModifyPlan   = &compositionRootResource{}
+	_ resource.ResourceWithImportState  = &compositionRootResource{}
+	_ resource.ResourceWithUpgradeState = &compositionRootResource{}
 )
 
 func NewCompositionRootResource() resource.Resource {
@@ -60,6 +62,7 @@ func (r *compositionRootResource) Metadata(ctx context.Context, req resource.Met
 
 func (r *compositionRootResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		Version: fragment.SchemaVersion,
 		MarkdownDescription: "Generates the composition root that wires concrete adapters into use cases. " +
 			"In Go it is `cmd/<name>/main.go`: a `<Name>` struct holding the wired use cases, a `New<Name>` " +
 			"constructor that calls each use case's `New<UseCase>` constructor with its adapters, and `main`. " +
@@ -326,4 +329,17 @@ func (r *compositionRootResource) rootPath(name string) string {
 // ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
 func (r *compositionRootResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	fragment.ModifyPlan(ctx, req, resp)
+}
+
+// ImportState imports a composition root by its `id`, `cmd/<name>/main.go#<Name> (Go) or app/<Name>.ts#<Name> (TypeScript)`.
+// The remaining attributes come from the configuration on the first apply after the import.
+func (r *compositionRootResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	fragment.ImportState(ctx, req, resp, "cmd/<name>/main.go#<Name> (Go) or app/<Name>.ts#<Name> (TypeScript)", func(parts []string, symbol string) (map[string]string, string, bool) {
+		return map[string]string{"name": symbol}, r.refs(symbol)[0].ID(), true
+	})
+}
+
+// UpgradeState upgrades state written by earlier schema versions.
+func (r *compositionRootResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	return fragment.UpgradeState(ctx, r)
 }
