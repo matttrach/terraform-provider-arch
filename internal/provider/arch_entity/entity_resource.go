@@ -43,12 +43,14 @@ type entityResource struct {
 }
 
 type entityResourceModel struct {
-	ID        types.String `tfsdk:"id"`
-	Name      types.String `tfsdk:"name"`
-	Domain    types.String `tfsdk:"domain"`
-	Fields    types.List   `tfsdk:"fields"`
-	Fragments types.List   `tfsdk:"fragments"`
-	Drift     types.List   `tfsdk:"drift"`
+	ID          types.String `tfsdk:"id"`
+	Name        types.String `tfsdk:"name"`
+	Domain      types.String `tfsdk:"domain"`
+	Kind        types.String `tfsdk:"kind"`
+	Fields      types.List   `tfsdk:"fields"`
+	Constraints types.List   `tfsdk:"constraints"`
+	Fragments   types.List   `tfsdk:"fragments"`
+	Drift       types.List   `tfsdk:"drift"`
 }
 
 func (r *entityResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -77,9 +79,11 @@ func (r *entityResource) Schema(ctx context.Context, req resource.SchemaRequest,
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
-			"fields":    fieldsAttribute(),
-			"fragments": fragment.ListAttribute(),
-			"drift":     fragment.DriftAttribute(),
+			"kind":        kindAttribute(),
+			"fields":      fieldsAttribute(),
+			"constraints": constraintsAttribute(),
+			"fragments":   fragment.ListAttribute(),
+			"drift":       fragment.DriftAttribute(),
 		},
 	}
 }
@@ -129,7 +133,7 @@ func (r *entityResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	refs := r.refs(r.entityIR(data))
+	refs := r.refs(r.entityIR(data), hasConstraints(data.Constraints))
 	fragments, drift, found, diags := fragment.Refresh(ctx, r.codeClient, r.targetPath, refs, data.Fragments)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -142,6 +146,10 @@ func (r *entityResource) Read(ctx context.Context, req resource.ReadRequest, res
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
 	data.Drift = drift
+	if data.Kind.IsNull() {
+		// State written before 0.6.0, or imported, has no kind: it was an entity.
+		data.Kind = types.StringValue(kindEntity)
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -186,7 +194,7 @@ func (r *entityResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	defer release()
 	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
 
-	if err := fragment.Remove(r.codeClient, staging, r.refs(r.entityIR(data))); err != nil {
+	if err := fragment.Remove(r.codeClient, staging, r.refs(r.entityIR(data), hasConstraints(data.Constraints))); err != nil {
 		resp.Diagnostics.AddError("Code Removal Error", err.Error())
 		return
 	}
@@ -222,6 +230,12 @@ func (r *entityResource) generate(ctx context.Context, data *entityResourceModel
 		return
 	}
 	entityIR.Fields = fields
+	constraints, d := parseConstraints(ctx, entityIR, data.Constraints)
+	diags.Append(d...)
+	if diags.HasError() {
+		return
+	}
+	entityIR.Constraints = constraints
 
 	if r.targetPath == "" {
 		diags.AddError("Configuration Error", "target_path is not set")
@@ -247,7 +261,7 @@ func (r *entityResource) generate(ctx context.Context, data *entityResourceModel
 		return
 	}
 
-	refs := r.refs(entityIR)
+	refs := r.refs(entityIR, len(entityIR.Constraints) > 0)
 	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
 	diags.Append(d...)
 	if diags.HasError() {
@@ -268,19 +282,20 @@ func (r *entityResource) generate(ctx context.Context, data *entityResourceModel
 	data.Drift = fragment.NoDrift()
 }
 
-// entityIR is the entity without its fields, which are parsed by generate; it is enough to name
-// the entity's fragments.
+// entityIR is the entity without its fields and constraints, which are parsed by generate; it is
+// enough to name the entity's fragments, with hasConstraints.
 func (r *entityResource) entityIR(data entityResourceModel) ir.Entity {
 	return ir.Entity{
-		Name:   data.Name.ValueString(),
-		Domain: data.Domain.ValueString(),
+		Name:        data.Name.ValueString(),
+		Domain:      data.Domain.ValueString(),
+		ValueObject: isValueObject(data.Kind),
 	}
 }
 
 // refs are the fragments the entity owns, its EntitySymbols; the first is the primary one named by `id`.
-func (r *entityResource) refs(entity ir.Entity) []fragment.Ref {
+func (r *entityResource) refs(entity ir.Entity, constrained bool) []fragment.Ref {
 	var refs []fragment.Ref
-	for _, symbol := range code_client.EntitySymbols(r.language, entity.Name) {
+	for _, symbol := range code_client.EntitySymbols(r.language, entity.Name, constrained) {
 		refs = append(refs, fragment.Ref{Path: r.entityPath(entity), Symbol: symbol})
 	}
 	return refs
@@ -308,7 +323,7 @@ func (r *entityResource) ImportState(ctx context.Context, req resource.ImportSta
 			return nil, "", false
 		}
 		return map[string]string{"name": symbol, "domain": parts[1]},
-			r.refs(ir.Entity{Name: symbol, Domain: parts[1]})[0].ID(), true
+			r.refs(ir.Entity{Name: symbol, Domain: parts[1]}, false)[0].ID(), true
 	})
 }
 

@@ -20,7 +20,7 @@ import (
 // methods are one symbol. The standard library packages the invariants use are imported.
 func (e *Editor) GenerateUseCaseInput(uc *ir.UseCase) error {
 	name := uc.Name + "Input"
-	r := &goRenderer{imports: make(map[string]bool)}
+	r := &goRenderer{recv: "in", imports: make(map[string]bool)}
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s holds the inputs of %s.\ntype %s struct {\n", name, uc.Name, name)
 	for _, in := range uc.Inputs {
@@ -192,6 +192,8 @@ var goStringFuncs = map[ir.Op]string{
 // goRenderer renders invariant expressions as Go over the receiver in, and records the packages
 // they use.
 type goRenderer struct {
+	// recv names the receiver whose fields the expressions read: in for use case inputs.
+	recv    string
 	imports map[string]bool
 	// err is set when an expression holds an operation the renderer doesn't know.
 	err error
@@ -229,7 +231,7 @@ func (r *goRenderer) expr(e ir.Expr) (string, int) {
 		return s, goPrecPrimary
 	case ir.OpInput:
 		name, _ := e.Value.(string)
-		return "in." + ir.GoName(name), goPrecPrimary
+		return r.recv + "." + ir.GoName(name), goPrecPrimary
 	case ir.OpNot, ir.OpNeg:
 		token := "!"
 		if e.Op == ir.OpNeg {

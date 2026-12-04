@@ -22,15 +22,18 @@ func (c *OsCodeClient) WriteEntity(path string, language string, entity ir.Entit
 	if err := ensureDir(path); err != nil {
 		return err
 	}
+	// Every symbol the entity could own is removed, so dropping its last constraint also drops
+	// its validation error type.
+	symbols := EntitySymbols(language, entity.Name, true)
 	if language == "typescript" {
-		if err := upsertTS(path, []string{entity.Name}, func() error { return ts_ast.GenerateEntity(path, entity) }); err != nil {
+		if err := upsertTS(path, symbols, func() error { return ts_ast.GenerateEntity(path, entity) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
 	}
 	var genErr error
 	if err := editGoFile(path, entity.Domain, func(e *go_ast.Editor) {
-		for _, symbol := range EntitySymbols(language, entity.Name) {
+		for _, symbol := range symbols {
 			e.RemoveSymbol(symbol)
 		}
 		genErr = e.GenerateEntity(entity)

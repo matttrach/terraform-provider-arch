@@ -85,16 +85,25 @@ func parseFields(ctx context.Context, entity string, list types.List) (fields []
 	return fields, diags
 }
 
-// ValidateConfig checks the fields at plan time once they and the entity name are known.
+// ValidateConfig checks the fields at plan time once they and the entity name are known, and the
+// constraints once the fields and the kind are known too.
 func (r *entityResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var name types.String
-	var fields types.List
+	var name, kind types.String
+	var fields, constraints types.List
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("name"), &name)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, kindPath, &kind)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, fieldsPath, &fields)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, constraintsPath, &constraints)...)
 	if resp.Diagnostics.HasError() || name.IsUnknown() {
 		return
 	}
-	_, diags := parseFields(ctx, name.ValueString(), fields)
+	parsed, diags := parseFields(ctx, name.ValueString(), fields)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() || kind.IsUnknown() || !fullyKnown(ctx, fields) {
+		return
+	}
+	entity := ir.Entity{Name: name.ValueString(), ValueObject: isValueObject(kind), Fields: parsed}
+	_, diags = parseConstraints(ctx, entity, constraints)
 	resp.Diagnostics.Append(diags...)
 }
 
