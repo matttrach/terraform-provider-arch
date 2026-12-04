@@ -5,7 +5,10 @@ package go_ast
 import (
 	"go/token"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dave/dst"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
@@ -220,19 +223,76 @@ func toCamelCase(s string) string {
 	return strings.Join(parts, "")
 }
 
-func buildAnonymousStruct(name string, data map[string]string) *dst.AssignStmt {
+// scenarioField pairs a scenario map key with the exported Go field name it
+// is rendered as.
+type scenarioField struct {
+	Key   string
+	Field string
+}
+
+// scenarioFields returns the keys of data in sorted order, each paired with a
+// unique, valid exported Go identifier. Sorting keeps the generated code
+// deterministic across applies (Go map iteration order is random).
+func scenarioFields(data map[string]string) []scenarioField {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	used := make(map[string]bool, len(keys))
+	out := make([]scenarioField, 0, len(keys))
+	for _, k := range keys {
+		base := toCamelCase(sanitizeIdent(k))
+		name := base
+		for i := 2; used[name]; i++ {
+			name = base + strconv.Itoa(i)
+		}
+		used[name] = true
+		out = append(out, scenarioField{Key: k, Field: name})
+	}
+	return out
+}
+
+// sanitizeIdent maps s to something toCamelCase turns into a valid exported
+// Go identifier: runs of characters that aren't letters or digits become a
+// single "_", and a leading digit (or an empty result) gets an "F" prefix.
+func sanitizeIdent(s string) string {
+	var b strings.Builder
+	lastUnderscore := false
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			lastUnderscore = false
+			continue
+		}
+		if !lastUnderscore {
+			b.WriteByte('_')
+			lastUnderscore = true
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "F"
+	}
+	if r, _ := utf8.DecodeRuneInString(out); !unicode.IsLetter(r) {
+		out = "F" + out
+	}
+	return out
+}
+
+func buildAnonymousStruct(name string, fieldsOf []scenarioField, data map[string]string) *dst.AssignStmt {
 	var fields []*dst.Field
 	var elts []dst.Expr
 
-	for k, v := range data {
-		camelKey := toCamelCase(k)
+	for _, f := range fieldsOf {
 		fields = append(fields, &dst.Field{
-			Names: []*dst.Ident{{Name: camelKey}},
+			Names: []*dst.Ident{{Name: f.Field}},
 			Type:  &dst.Ident{Name: "string"},
 		})
 		elts = append(elts, &dst.KeyValueExpr{
-			Key:   &dst.Ident{Name: camelKey},
-			Value: &dst.BasicLit{Kind: token.STRING, Value: `"` + v + `"`},
+			Key:   &dst.Ident{Name: f.Field},
+			Value: &dst.BasicLit{Kind: token.STRING, Value: strconv.Quote(data[f.Key])},
 		})
 	}
 
@@ -262,7 +322,7 @@ func (e *Editor) GenerateUseCaseTest(uc *ir.UseCase, scenarios []ir.Scenario) {
 		var testBody []dst.Stmt
 
 		if len(s.Given) > 0 {
-			testBody = append(testBody, buildAnonymousStruct("given", s.Given))
+			testBody = append(testBody, buildAnonymousStruct("given", scenarioFields(s.Given), s.Given))
 			testBody = append(testBody, &dst.AssignStmt{
 				Lhs: []dst.Expr{&dst.Ident{Name: "_"}},
 				Tok: token.ASSIGN,
@@ -271,7 +331,7 @@ func (e *Editor) GenerateUseCaseTest(uc *ir.UseCase, scenarios []ir.Scenario) {
 		}
 
 		if len(s.When) > 0 {
-			testBody = append(testBody, buildAnonymousStruct("when", s.When))
+			testBody = append(testBody, buildAnonymousStruct("when", scenarioFields(s.When), s.When))
 			testBody = append(testBody, &dst.AssignStmt{
 				Lhs: []dst.Expr{&dst.Ident{Name: "_"}},
 				Tok: token.ASSIGN,
@@ -280,15 +340,16 @@ func (e *Editor) GenerateUseCaseTest(uc *ir.UseCase, scenarios []ir.Scenario) {
 		}
 
 		if len(s.Then) > 0 {
-			testBody = append(testBody, buildAnonymousStruct("then", s.Then))
+			thenFields := scenarioFields(s.Then)
+			testBody = append(testBody, buildAnonymousStruct("then", thenFields, s.Then))
 			testBody = append(testBody, &dst.AssignStmt{
 				Lhs: []dst.Expr{&dst.Ident{Name: "_"}},
 				Tok: token.ASSIGN,
 				Rhs: []dst.Expr{&dst.Ident{Name: "then"}},
 			})
 
-			for k := range s.Then {
-				camelKey := toCamelCase(k)
+			for _, f := range thenFields {
+				camelKey := f.Field
 
 				cond := &dst.BinaryExpr{
 					X: &dst.SelectorExpr{
@@ -327,7 +388,7 @@ func (e *Editor) GenerateUseCaseTest(uc *ir.UseCase, scenarios []ir.Scenario) {
 				Sel: &dst.Ident{Name: "Run"},
 			},
 			Args: []dst.Expr{
-				&dst.BasicLit{Kind: token.STRING, Value: `"` + s.ID + `"`},
+				&dst.BasicLit{Kind: token.STRING, Value: strconv.Quote(s.ID)},
 				&dst.FuncLit{
 					Type: &dst.FuncType{
 						Params: &dst.FieldList{

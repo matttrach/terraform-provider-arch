@@ -3,6 +3,11 @@
 package go_ast_test
 
 import (
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"strings"
 	"testing"
 
@@ -283,6 +288,82 @@ func TestEditor_GenerateCompositionRoot(t *testing.T) {
 		}
 		if s := span("main"); !strings.HasPrefix(s, "func main()") {
 			t.Errorf("expected the main span to hold only main, got:\n%s", s)
+		}
+	})
+}
+
+func generateUseCaseTest(t *testing.T, scenarios []ir.Scenario) []byte {
+	t.Helper()
+	editor, err := go_ast.ParseSource([]byte("package application\n"))
+	if err != nil {
+		t.Fatalf("failed to parse: %v", err)
+	}
+	editor.GenerateUseCaseTest(&ir.UseCase{Name: "IssueRefund", Domain: "refunds"}, scenarios)
+	out, err := editor.Bytes()
+	if err != nil {
+		t.Fatalf("failed to restore: %v", err)
+	}
+	return out
+}
+
+func TestEditor_GenerateUseCaseTest(t *testing.T) {
+	t.Run("orders scenario fields by key", func(t *testing.T) {
+		scenarios := []ir.Scenario{{
+			ID:    "happy",
+			Given: map[string]string{"payment": "settled", "account": "open", "currency": "usd", "amount": "10"},
+			Then:  map[string]string{"status": "ok", "refund": "issued", "event": "sent"},
+		}}
+		first := string(generateUseCaseTest(t, scenarios))
+		// Map iteration order is randomized; repeat to catch non-determinism.
+		for i := 0; i < 20; i++ {
+			if got := string(generateUseCaseTest(t, scenarios)); got != first {
+				t.Fatalf("expected identical output on every run, got:\n%s\nthen:\n%s", first, got)
+			}
+		}
+		got := normalize([]byte(first))
+		want := `given := struct { Account string Amount string Currency string Payment string }`
+		if !strings.Contains(got, want) {
+			t.Errorf("expected %q, got:\n%s", want, got)
+		}
+		if a, b := strings.Index(got, "then.Event"), strings.Index(got, "then.Status"); a < 0 || b < 0 || a > b {
+			t.Errorf("expected then assertions in key order, got:\n%s", got)
+		}
+	})
+
+	t.Run("escapes values and maps keys to valid identifiers", func(t *testing.T) {
+		out := generateUseCaseTest(t, []ir.Scenario{{
+			ID: `quote " and \ backslash`,
+			When: map[string]string{
+				"note":       "say \"hi\"\n\\path",
+				"user-name":  "a",
+				"user_name":  "b",
+				"2fa":        "c",
+				"!!":         "d",
+				"unicode_ok": "café",
+			},
+		}})
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "x_test.go", out, 0)
+		if err != nil {
+			t.Fatalf("expected valid Go, got %v:\n%s", err, out)
+		}
+		conf := types.Config{Importer: importer.Default()}
+		if _, err := conf.Check("application", fset, []*ast.File{f}, nil); err != nil {
+			t.Fatalf("expected the generated test to type-check, got %v:\n%s", err, out)
+		}
+		got := normalize(out)
+		for _, want := range []string{
+			`t.Run("quote \" and \\ backslash"`,
+			`Note: "say \"hi\"\n\\path"`,
+			`UserName: "a"`,
+			`UserName2: "b"`,
+			`F2fa: "c"`,
+			`F: "d"`,
+			`UnicodeOk: "café"`,
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("expected %q, got:\n%s", want, got)
+			}
 		}
 	})
 }

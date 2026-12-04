@@ -3,13 +3,13 @@
 // Command pdftext extracts plain text from a PDF using only the Go standard library.
 //
 // It exists because common extractors (pdftotext, python, mdls) are not available
-// in the nix dev shell. It was written for technical_blueprint.pdf, which is
-// rendered with Skia Type3 fonts using 1-byte character codes, and it decodes text
-// through each font's ToUnicode CMap.
+// in the nix dev shell. It was written for PDFs rendered with Skia Type3 fonts
+// using 1-byte character codes (as Chrome's "Save as PDF" produces), and it
+// decodes text through each font's ToUnicode CMap.
 //
 // Usage (from the tools directory):
 //
-//	go run ./pdftext ../technical_blueprint.pdf > blueprint.txt
+//	go run ./pdftext ../some.pdf > some.txt
 //
 // Limitations: it handles uncompressed or Flate (zlib) encoded objects only (no
 // object streams or xref streams), assumes 1-byte character codes in Tj/TJ hex
