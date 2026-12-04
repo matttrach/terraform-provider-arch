@@ -151,6 +151,12 @@ flowchart LR
 - A kind registry, with each kind's config schema validated at plan time.
 - Kinds take their config from environment variables, add their SDK dependency to the catalog and get mock-based unit tests.
 - Ships with one simple kind as the proof (e.g. `memory` or `http_json`).
+- **As built:**
+  - `internal/kinds`: the registry. A kind has settings (with defaults and bounds, checked at plan time by `ValidateConfig`), the environment variables it reads (`<NAME>_<KEY>`) and the port methods it implements, with their signatures.
+  - `arch_adapter`: optional `kind` and `config`, computed `environment`. TypeScript only; a Go provider rejects `kind`. The kind's methods are generated as `override`s of `Unimplemented<Port>`, so the compiler checks the port declares them with the kind's signatures.
+  - `http_json`: `Get(path)` (a 404 returns nothing) and `Post(path, body)` with `fetch`, `<NAME>_BASE_URL` and `timeout_ms` (default 10000). Its generated spec, `adapters/<Name>.spec.ts`, tests it against a fake `fetch`.
+  - Example `adapter_http_json` and acceptance test `TestAdapterHTTPJSON`.
+  - The catalog SDK dependencies move to M18, with the first kind that needs one (`@aws-sdk/client-s3`), so esbuild can treat `@aws-sdk/*` as external.
 
 ## Phase D: Upload slice
 
@@ -241,10 +247,10 @@ flowchart LR
 | M11 Typed port methods and fakes | v0.7.0 | Merged |
 | M12 Use case execution | v0.8.0 | Merged |
 | M13 Executable BDD | v0.9.0 | Merged |
-| M14 Composition root wiring | v0.10.0 | In review |
-| M15 Lambda HTTP entry point | v0.11.0 | In review |
-| M16 E2E harness | none | In review |
-| M17 Adapter-kind framework | v0.12.0 | Not started |
+| M14 Composition root wiring | v0.10.0 | Merged |
+| M15 Lambda HTTP entry point | v0.11.0 | Merged |
+| M16 E2E harness | none | Merged |
+| M17 Adapter-kind framework | v0.12.0 | In review |
 | M18 S3 presign kind | v0.13.0 | Not started |
 | M19 Cognito auth kind | v0.14.0 | Not started |
 | M20 S3 events and DynamoDB | v0.15.0 | Not started |

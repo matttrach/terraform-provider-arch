@@ -33,11 +33,15 @@ resource "arch_adapter" "payment_reader_sql" {
 
 ### Optional
 
+- `config` (Map of String) The settings of the adapter's `kind`, checked at plan time. Settings that aren't given take the kind's defaults. Requires `kind`.
+- `kind` (String) Generates a working adapter of this kind, with a spec (`adapters/<Name>.spec.ts`) that tests it offline, instead of a class that only extends `Unimplemented<Port>`. TypeScript only, and the target needs Node's types (`install = true` on `arch_project`). The adapter overrides each of the kind's methods, so the port must declare all of them, with the same signature (otherwise staging fails with TS2416 or TS4113); its other methods still reject as not implemented. The kinds are:
+  - `http_json`: Calls a JSON HTTP API with `fetch`. `Get(path)` resolves to the response body, or to nothing on a 404; `Post(path, body)` sends `body` as JSON and resolves to the response body. Any other status that isn't 2xx rejects. Methods: `Get(path string) -> optional string`, `Post(path string, body string) -> string`. Settings: `timeout_ms` (How long a request may take, in milliseconds, before it is aborted (1 to 900000); default `10000`). Environment: `base_url` (The API's base URL. Request paths are appended to it).
 - `module` (String) The module that owns the port, when it lives in another repository: a Go import path (the port is imported from `<module>/domain/<domain>`) or an npm package name (imported from `<module>/domain/<domain>/<port>`). Defaults to the target itself. The target must resolve the module on its own, e.g. with a `replace` directive or `go.work` (Go) or a workspace or `file:` dependency (TypeScript); the provider never edits `go.mod` or `package.json`.
 
 ### Read-Only
 
 - `drift` (List of String) The fragments (as `<relpath>#<Symbol>`) whose code no longer matches what was generated, because it was edited outside Terraform. When it is not empty, the next plan updates the resource and apply regenerates them.
+- `environment` (Map of String) The environment variables the adapter reads at run time, by the kind's key: its name and the key in SCREAMING_SNAKE_CASE, such as `WEATHER_API_BASE_URL` for `WeatherApi` and `base_url`. Set them where the application runs, e.g. in a Lambda function's environment. Null without a `kind`.
 - `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
 - `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
 
