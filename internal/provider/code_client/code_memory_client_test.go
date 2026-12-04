@@ -148,15 +148,16 @@ func TestConstructorSymbol(t *testing.T) {
 func TestCompositionRootSymbols(t *testing.T) {
 	testCases := []struct {
 		language string
-		entry    bool
+		entry    string
 		want     []string
 	}{
-		{"go", false, []string{"RefundsAPI", "NewRefundsAPI", "main"}},
-		{"typescript", false, []string{"RefundsAPI", "createRefundsAPI"}},
-		{"typescript", true, []string{"RefundsAPI", "createRefundsAPI", "main"}},
+		{"go", "", []string{"RefundsAPI", "NewRefundsAPI", "main"}},
+		{"typescript", "", []string{"RefundsAPI", "createRefundsAPI"}},
+		{"typescript", ir.EntryCLI, []string{"RefundsAPI", "createRefundsAPI", "main"}},
+		{"typescript", ir.EntryLambdaHTTP, []string{"RefundsAPI", "createRefundsAPI", "handler"}},
 	}
 	for _, tc := range testCases {
-		t.Run(fmt.Sprintf("%s entry=%t", tc.language, tc.entry), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s entry=%q", tc.language, tc.entry), func(t *testing.T) {
 			if diff := cmp.Diff(tc.want, c.CompositionRootSymbols(tc.language, "RefundsAPI", tc.entry)); diff != "" {
 				t.Errorf("CompositionRootSymbols(%q) mismatch (-want +got):\n%s", tc.language, diff)
 			}

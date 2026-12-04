@@ -102,6 +102,57 @@ func TestCompositionRootResourceSchema(t *testing.T) {
 			t.Errorf("expected entry.%s to be required", required)
 		}
 	}
+	bundle, ok := r.Schema.Attributes["bundle"].(schema.SingleNestedAttribute)
+	if !ok || !bundle.IsComputed() || bundle.IsOptional() {
+		t.Fatalf("expected bundle to be a computed object, got %#v", r.Schema.Attributes["bundle"])
+	}
+	for _, computed := range []string{"entry_point", "out_file", "handler", "command"} {
+		if a, ok := bundle.Attributes[computed]; !ok || !a.IsComputed() {
+			t.Errorf("expected bundle.%s to be computed", computed)
+		}
+	}
+}
+
+func TestCompositionRootResourceModifyPlan(t *testing.T) {
+	bundleType := getBundleType()
+	testCases := []struct {
+		name  string
+		entry []string
+		plan  func(tftypes.Value) tftypes.Value
+		want  tftypes.Value
+	}{
+		{"A lambda_http entry plans the bundle", []string{"lambda_http", "IssueRefund"}, nil, getBundleValue(rootName, []string{"lambda_http", "IssueRefund"})},
+		{"A cli entry plans no bundle", []string{"cli", "IssueRefund"}, nil, tftypes.NewValue(bundleType, nil)},
+		{"No entry plans no bundle", nil, nil, tftypes.NewValue(bundleType, nil)},
+		{"An unknown entry plans an unknown bundle", nil, func(v tftypes.Value) tftypes.Value {
+			return withAttribute(t, v, "entry", tftypes.NewValue(getEntryType(), tftypes.UnknownValue))
+		}, tftypes.NewValue(bundleType, tftypes.UnknownValue)},
+		{"An unknown name plans an unknown bundle", []string{"lambda_http", "IssueRefund"}, func(v tftypes.Value) tftypes.Value {
+			return withAttribute(t, v, "name", tftypes.NewValue(tftypes.String, tftypes.UnknownValue))
+		}, tftypes.NewValue(bundleType, tftypes.UnknownValue)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := getEntryObjectValue(t, defaultID, rootName, defaultWirings, tc.entry, getFragmentsValue(t, nil), true)
+			if tc.plan != nil {
+				raw = tc.plan(raw)
+			}
+			schema := getResourceSchema().Schema
+			req := resource.ModifyPlanRequest{
+				State: tfsdk.State{Raw: tftypes.NewValue(getAttributeTypes(), nil), Schema: schema},
+				Plan:  tfsdk.Plan{Raw: raw, Schema: schema},
+			}
+			resp := resource.ModifyPlanResponse{Plan: tfsdk.Plan{Raw: raw.Copy(), Schema: schema}}
+			(&compositionRootResource{language: "typescript"}).ModifyPlan(context.Background(), req, &resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("ModifyPlan() diagnostics: %v", resp.Diagnostics)
+			}
+			got := attribute(t, resp.Plan.Raw, "bundle")
+			if !got.Equal(tc.want) {
+				t.Errorf("planned bundle is %v; want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestCompositionRootResourceCreate(t *testing.T) {
@@ -208,6 +259,26 @@ func TestCompositionRootResourceCreate(t *testing.T) {
 			func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 				assertWorkflow(t, ws, true)
 				want := &ir.Entry{Kind: "cli", UseCase: "IssueRefund"}
+				if diff := cmp.Diff(want, code.CompositionRoots[defaultTarget+"/"+rootTSPath].Entry); diff != "" {
+					t.Errorf("written entry mismatch (-want +got):\n%s", diff)
+				}
+			},
+		},
+		{
+			"A lambda_http entry writes handler and records the bundle",
+			newFit("typescript", nil),
+			getEntryCreateRequest(t, []string{"lambda_http", "IssueRefund"}),
+			resource.CreateResponse{State: tfsdk.State{
+				Raw: getEntryObjectValue(t, rootTSID, rootName, defaultWirings, []string{"lambda_http", "IssueRefund"}, getFragmentsValue(t, []map[string]string{
+					{"path": rootTSPath, "symbol": "RefundsAPI", "start_line": "3", "end_line": "12"},
+					{"path": rootTSPath, "symbol": "createRefundsAPI", "start_line": "14", "end_line": "23"},
+					{"path": rootTSPath, "symbol": "handler", "start_line": "25", "end_line": "34"},
+				}), false),
+				Schema: getResourceSchema().Schema,
+			}},
+			func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				assertWorkflow(t, ws, true)
+				want := &ir.Entry{Kind: "lambda_http", UseCase: "IssueRefund"}
 				if diff := cmp.Diff(want, code.CompositionRoots[defaultTarget+"/"+rootTSPath].Entry); diff != "" {
 					t.Errorf("written entry mismatch (-want +got):\n%s", diff)
 				}
@@ -452,21 +523,48 @@ func getObjectValue(t *testing.T, id string, name string, wirings []wiring, frag
 	return getEntryObjectValue(t, id, name, wirings, nil, fragments, plan)
 }
 
-// getEntryObjectValue is getObjectValue with an entry: {kind, use_case}, or nil for none.
+// getEntryObjectValue is getObjectValue with an entry: {kind, use_case}, or nil for none. The
+// bundle is unknown in a plan, as Create must compute it.
 func getEntryObjectValue(t *testing.T, id string, name string, wirings []wiring, entry []string, fragments tftypes.Value, plan bool) tftypes.Value {
 	t.Helper()
 	idValue := tftypes.NewValue(tftypes.String, id)
 	if plan && id == "" {
 		idValue = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
 	}
+	bundle := getBundleValue(name, entry)
+	if plan {
+		bundle = tftypes.NewValue(getBundleType(), tftypes.UnknownValue)
+	}
 	return tftypes.NewValue(getAttributeTypes(), map[string]tftypes.Value{
 		"id":        idValue,
 		"name":      tftypes.NewValue(tftypes.String, name),
 		"use_cases": getUseCasesValue(wirings),
 		"entry":     getEntryValue(entry),
+		"bundle":    bundle,
 		"fragments": fragments,
 		"drift":     driftValue(fragments, plan),
 	})
+}
+
+// withAttribute returns the object v with attribute name set to value.
+func withAttribute(t *testing.T, v tftypes.Value, name string, value tftypes.Value) tftypes.Value {
+	t.Helper()
+	values := map[string]tftypes.Value{}
+	if err := v.As(&values); err != nil {
+		t.Fatal(err)
+	}
+	values[name] = value
+	return tftypes.NewValue(v.Type(), values)
+}
+
+// attribute returns attribute name of the object v.
+func attribute(t *testing.T, v tftypes.Value, name string) tftypes.Value {
+	t.Helper()
+	values := map[string]tftypes.Value{}
+	if err := v.As(&values); err != nil {
+		t.Fatal(err)
+	}
+	return values[name]
 }
 
 // getFragmentsValue builds the fragments list; nil means unknown (a plan for a computed attribute).
@@ -571,6 +669,7 @@ func getAttributeTypes() tftypes.Object {
 		"name":      tftypes.String,
 		"use_cases": tftypes.List{ElementType: getWiringType()},
 		"entry":     getEntryType(),
+		"bundle":    getBundleType(),
 		"fragments": tftypes.List{ElementType: getFragmentType()},
 		"drift":     tftypes.List{ElementType: tftypes.String},
 	}}

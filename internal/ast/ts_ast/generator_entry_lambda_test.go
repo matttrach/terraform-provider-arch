@@ -1,0 +1,174 @@
+// Copyright matttrach 2026
+
+package ts_ast_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/matttrach/terraform-provider-arch/internal/ast/ts_ast"
+	"github.com/matttrach/terraform-provider-arch/internal/ir"
+)
+
+// httpResponse is what a generated lambda_http handler returns.
+type httpResponse struct {
+	StatusCode int               `json:"statusCode"`
+	Headers    map[string]string `json:"headers"`
+	Body       string            `json:"body"`
+}
+
+// driveTS calls the handler of app/<root>.ts with each event in its first argument (a JSON array)
+// and prints the responses as a JSON array.
+const driveTS = `const [file, events] = process.argv.slice(2);
+const { handler } = await import(file);
+const responses = [];
+for (const event of JSON.parse(events)) {
+    responses.push(await handler(event));
+}
+console.log(JSON.stringify(responses));
+`
+
+// invoke runs the handler of app/<file> with events, returning its responses and what it logged.
+func invoke(t *testing.T, root, file string, events ...map[string]any) ([]httpResponse, string) {
+	t.Helper()
+	b, err := json.Marshal(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, code := runEntry(t, root, "drive.mjs", "", "./"+file, string(b))
+	if code != 0 {
+		t.Fatalf("driving %s: code %d, stderr %s", file, code, errOut)
+	}
+	// The use case may print to stdout too; the driver prints the responses last.
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var responses []httpResponse
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &responses); err != nil {
+		t.Fatalf("decoding %q: %v", out, err)
+	}
+	return responses, errOut
+}
+
+func TestGenerateCompositionRootLambdaHTTPEntry(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	root := t.TempDir()
+	writeTarget(t, root, map[string]string{
+		"package.json":         `{"type": "module"}`,
+		"tsconfig.json":        entryTSConfig(t),
+		"app/drive.mjs":        driveTS,
+		"application/Greet.ts": greetTS,
+		"application/Ping.ts":  pingTS,
+	})
+	apiPath := filepath.Join(root, "app", "Api.ts")
+	api := ir.CompositionRoot{
+		Name:     "Api",
+		UseCases: []ir.UseCaseWiring{{Name: "Greet"}},
+		Entry:    &ir.Entry{Kind: ir.EntryLambdaHTTP, UseCase: "Greet", HasInput: true, HasOutput: true},
+	}
+	if err := ts_ast.GenerateCompositionRoot(apiPath, api); err != nil {
+		t.Fatal(err)
+	}
+	pingPath := filepath.Join(root, "app", "PingApi.ts")
+	ping := ir.CompositionRoot{
+		Name:     "PingApi",
+		UseCases: []ir.UseCaseWiring{{Name: "Ping"}},
+		Entry:    &ir.Entry{Kind: ir.EntryLambdaHTTP, UseCase: "Ping"},
+	}
+	if err := ts_ast.GenerateCompositionRoot(pingPath, ping); err != nil {
+		t.Fatal(err)
+	}
+	src := readFile(t, apiPath)
+
+	t.Run("Generates handler", func(t *testing.T) {
+		for _, want := range []string{
+			`import { Greet, GreetInput, GreetError } from "../application/Greet.ts";`,
+			"export async function handler(event: {",
+			"const output = await app.greet.execute(new GreetInput(init as ConstructorParameters<typeof GreetInput>[0]));",
+			"invalid_input: 400, unauthorized: 401, forbidden: 403, not_found: 404, conflict: 409",
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+		if strings.Contains(src, "import.meta.main") || strings.Contains(src, "function main") {
+			t.Errorf("expected no cli entry in:\n%s", src)
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		assertTypeChecks(t, root)
+	})
+
+	t.Run("Responds to requests", func(t *testing.T) {
+		json200 := map[string]string{"content-type": "application/json"}
+		hello := func(name, photo string) httpResponse {
+			return httpResponse{200, json200, `{"message":"Hello, ` + name + `","photo_id":"` + photo + `","at":"1970-01-01T00:00:00.000Z"}`}
+		}
+		failure := func(status int, kind, message string) httpResponse {
+			return httpResponse{status, json200, `{"kind":"` + kind + `","message":"` + message + `"}`}
+		}
+		body := func(s string) map[string]any { return map[string]any{"body": s} }
+		events := []map[string]any{
+			body(`{"name":"Ann","photo_id":"p1"}`),
+			{"body": base64.StdEncoding.EncodeToString([]byte(`{"name":"Bo","photo_id":"p2"}`)), "isBase64Encoded": true},
+			{"queryStringParameters": map[string]string{"name": "Cy", "photo_id": "p3"}},
+			body(`{"name":""}`),
+			body(`{"name":"unauthorized"}`),
+			body(`{"name":"forbidden"}`),
+			body(`{"name":"not_found"}`),
+			body(`{"name":"conflict"}`),
+			body(`{"name":"boom"}`),
+		}
+		want := []httpResponse{
+			hello("Ann", "p1"),
+			hello("Bo", "p2"),
+			hello("Cy", "p3"),
+			failure(400, "invalid_input", "name is empty"),
+			failure(401, "unauthorized", "greeting unauthorized failed"),
+			failure(403, "forbidden", "greeting forbidden failed"),
+			failure(404, "not_found", "greeting not_found failed"),
+			failure(409, "conflict", "greeting conflict failed"),
+			failure(500, "internal", "internal error"),
+		}
+		got, logged := invoke(t, root, "Api.ts", events...)
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("responses mismatch (-want +got):\n%s", diff)
+		}
+		if !strings.Contains(logged, "boom") {
+			t.Errorf("expected the internal error to be logged, got %q", logged)
+		}
+
+		got, _ = invoke(t, root, "Api.ts", body("not json"))
+		if len(got) != 1 || got[0].StatusCode != 400 || !strings.HasPrefix(got[0].Body, `{"kind":"invalid_input","message":"the request body is not JSON: `) {
+			t.Errorf("expected a body that is not JSON to fail with invalid_input, got %+v", got)
+		}
+
+		got, logged = invoke(t, root, "PingApi.ts", map[string]any{})
+		if diff := cmp.Diff([]httpResponse{{StatusCode: 204, Headers: map[string]string{}}}, got); diff != "" || logged != "" {
+			t.Errorf("expected Ping to respond 204 with no body (-want +got):\n%s\nlogged %q", diff, logged)
+		}
+	})
+
+	t.Run("Changing the kind replaces handler with main", func(t *testing.T) {
+		cli := api
+		cli.Entry = &ir.Entry{Kind: ir.EntryCLI, UseCase: "Greet", HasInput: true, HasOutput: true}
+		for _, symbol := range []string{"Api", "createApi", "main", "handler"} {
+			if _, _, err := ts_ast.RemoveSymbol(apiPath, symbol); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := ts_ast.GenerateCompositionRoot(apiPath, cli); err != nil {
+			t.Fatal(err)
+		}
+		after := readFile(t, apiPath)
+		if strings.Contains(after, "function handler") || !strings.Contains(after, "export async function main(") {
+			t.Errorf("expected main instead of handler:\n%s", after)
+		}
+	})
+}

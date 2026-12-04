@@ -274,10 +274,43 @@ type CompositionRoot struct {
 const (
 	// EntryCLI runs one use case from the command line: JSON in, JSON out.
 	EntryCLI = "cli"
+	// EntryLambdaHTTP runs one use case as an AWS Lambda handler behind a Function URL (or an API
+	// Gateway HTTP API): a JSON request body in, a JSON response with an HTTP status out.
+	EntryLambdaHTTP = "lambda_http"
 )
 
 // EntryKinds lists the entry kinds.
-var EntryKinds = []string{EntryCLI}
+var EntryKinds = []string{EntryCLI, EntryLambdaHTTP}
+
+// EntrySymbol names the function an entry of the given kind generates: main for cli, handler for
+// lambda_http. It is "" for an unknown kind.
+func EntrySymbol(kind string) string {
+	switch kind {
+	case EntryCLI:
+		return "main"
+	case EntryLambdaHTTP:
+		return "handler"
+	}
+	return ""
+}
+
+// HTTPStatus maps a failure kind to the HTTP status a lambda_http entry responds with. Kinds that
+// are not failure kinds, such as internal, map to 500.
+func HTTPStatus(kind string) int {
+	switch kind {
+	case FailInvalidInput:
+		return 400
+	case FailUnauthorized:
+		return 401
+	case FailForbidden:
+		return 403
+	case FailNotFound:
+		return 404
+	case FailConflict:
+		return 409
+	}
+	return 500
+}
 
 // Entry runs one of a composition root's use cases. HasInput and HasOutput describe the use case's
 // generated execute method; the code client reads them from the generated code.

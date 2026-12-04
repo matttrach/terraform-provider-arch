@@ -281,12 +281,13 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
   // bound adapters. Constructor arguments are ordered by dependency name, matching the use case
   // constructor parameters. The composition root lives in app/, beside application/ and adapters/.
   // These are value imports, which Node's type stripping only resolves with a .ts extension.
-  // An entry, rendered by the provider, adds main and the guard that runs it; it imports the
-  // named types of the use case it runs.
+  // An entry, rendered by the provider, adds its exported function (main, with the guard that runs
+  // it, or handler) unless the function named symbol exists; it imports the named types of the use
+  // case it runs.
   GenerateCompositionRoot: (params: {
     filePath: string;
     root: any;
-    entry?: { source: string; useCase: string; imports: string[] | null };
+    entry?: { source: string; useCase: string; imports: string[] | null; symbol: string };
   }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name } = params.root;
@@ -323,7 +324,7 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     }
 
     const entry = params.entry;
-    if (entry && !sourceFile.getFunction("main")) {
+    if (entry && !sourceFile.getFunction(entry.symbol)) {
       for (const name of entry.imports || []) {
         ensureValueImport(sourceFile, name, `../application/${entry.useCase}.ts`);
       }

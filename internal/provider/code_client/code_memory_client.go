@@ -147,7 +147,17 @@ func (c *MemoryCodeClient) WriteCompositionRoot(path string, language string, ro
 		recorded.UseCases = append(recorded.UseCases, wiring)
 	}
 	c.CompositionRoots[path] = recorded
-	for _, symbol := range CompositionRootSymbols(language, root.Name, root.Entry != nil) {
+	entryKind := ""
+	if root.Entry != nil {
+		entryKind = root.Entry.Kind
+		// As on disk, an entry's function replaces the function of the entry it had before.
+		for _, kind := range ir.EntryKinds {
+			if kind != entryKind {
+				_ = c.Remove(path, ir.EntrySymbol(kind))
+			}
+		}
+	}
+	for _, symbol := range CompositionRootSymbols(language, root.Name, entryKind) {
 		c.add(path, symbol)
 	}
 	return nil
