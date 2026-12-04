@@ -474,7 +474,7 @@ Planned capabilities beyond the current milestone:
 │   │                           # plus the code, workspace and fragment clients they share
 │   ├── ir/                     # Language-neutral Intermediate Representation
 │   ├── validator/              # Layer dependency rule and Google CEL policy rules
-│   ├── coordinator/            # Per-path locks, spec cache, shadow staging workspace
+│   ├── coordinator/            # Workspace locks, shadow staging workspace
 │   └── ast/
 │       ├── go_ast/             # dave/dst-based Go syntax tree editor and code generators
 │       └── ts_ast/             # Go client for the embedded ts-morph sidecar (sidecar/)
