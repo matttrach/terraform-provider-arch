@@ -1,3 +1,20 @@
+## 0.10.0 (Unreleased)
+
+FEATURES:
+
+* `arch_composition_root`: new `entry` attribute, `{ kind = "cli", use_case = "<UseCase>" }`, makes a TypeScript composition root a program that runs one of the use cases it wires. `app/<Name>.ts` gets an exported `main(args)`, which runs only when the file is the program (`import.meta.main`), so importing the file doesn't run it. `main` reads the input as JSON from its first argument, or from stdin, with the contract's snake_case keys. It prints the output as JSON and exits with 0, or prints `{"kind", "message"}` to stderr and exits with 1. Errors other than the use case's `<UseCase>Error` have the kind `internal`, and input that isn't JSON has the kind `invalid_input`. Removing the entry removes `main`.
+* `arch_composition_root`: the entry's use case must be wired in `use_cases` and have a generated `execute` (steps or a result), which is checked at plan and apply time.
+
+BUG FIXES:
+
+* `arch_project`: TypeScript 6 and later load no `@types` packages unless `tsconfig.json` lists them, so Node's types were missing from scaffolded TypeScript projects. Their `tsconfig.json` now has `"types": ["node"]`. The provider's type check ignores a listed types package that isn't installed yet.
+
+NOTES:
+
+* Entries are TypeScript only: a Go provider rejects `entry`. Other entry kinds (such as `lambda_http`) are planned.
+* The cli entry uses Node's types, so the project's dependencies must be installed (`arch_project`'s `install = true`).
+* Input and output keys, including map keys, are converted between snake_case and camelCase. Time inputs arrive in the use case as the strings given in the JSON.
+
 ## 0.9.0 (Unreleased)
 
 FEATURES:
