@@ -49,6 +49,7 @@ func TestFiles_TypeScript(t *testing.T) {
   ],
   "devDependencies": {
     "@types/node": "` + catalog.NodeTypes + `",
+    "esbuild": "` + catalog.ESBuild + `",
     "typescript": "` + catalog.TypeScript + `"
   }
 }

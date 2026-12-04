@@ -323,7 +323,7 @@ func TestOsCodeClient_WriteCompositionRootUpserts(t *testing.T) {
 	})
 
 	t.Run("removing every symbol deletes the file", func(t *testing.T) {
-		for _, symbol := range c.CompositionRootSymbols("go", cr.Name, false) {
+		for _, symbol := range c.CompositionRootSymbols("go", cr.Name, "") {
 			if _, _, err := client.Locate(path, symbol); err != nil {
 				t.Errorf("locate %s: %v", symbol, err)
 			}
@@ -426,7 +426,7 @@ func TestOsCodeClient_TypeScriptWriteCompositionRootUpserts(t *testing.T) {
 		t.Errorf("expected the dropped binding and its import to be gone:\n%s", src)
 	}
 
-	for _, symbol := range c.CompositionRootSymbols("typescript", cr.Name, true) {
+	for _, symbol := range c.CompositionRootSymbols("typescript", cr.Name, ir.EntryCLI) {
 		if err := client.Remove(path, symbol); err != nil {
 			t.Fatalf("remove %s: %v", symbol, err)
 		}
@@ -479,6 +479,24 @@ func TestOsCodeClient_TypeScriptWriteCompositionRootEntry(t *testing.T) {
 		}
 		if cr.Entry.HasInput || cr.Entry.HasOutput {
 			t.Errorf("expected the caller's entry to be left alone, got %+v", *cr.Entry)
+		}
+	})
+
+	t.Run("Changing the kind replaces main with handler", func(t *testing.T) {
+		lambda := cr
+		lambda.Entry = &ir.Entry{Kind: ir.EntryLambdaHTTP, UseCase: "Ping"}
+		if err := client.WriteCompositionRoot(path, "typescript", lambda); err != nil {
+			t.Fatal(err)
+		}
+		got := readFile(t, path)
+		if strings.Contains(got, "main") || strings.Count(got, "export async function handler(event: {") != 1 {
+			t.Errorf("expected handler instead of main:\n%s", got)
+		}
+		if err := client.WriteCompositionRoot(path, "typescript", cr); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, path); strings.Contains(got, "handler") || !strings.Contains(got, "if (import.meta.main) {") {
+			t.Errorf("expected main instead of handler:\n%s", got)
 		}
 	})
 

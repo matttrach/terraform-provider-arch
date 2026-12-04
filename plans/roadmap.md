@@ -127,6 +127,11 @@ flowchart LR
 - `lambda_http` entry kind (Function URL event → use case → HTTP response, error→status mapping).
 - Generated esbuild bundling config.
 - **Done when:** the handler's unit tests pass locally.
+- Design (as built):
+  - One composition root is one Lambda function, serving one use case: `entry = { kind = "lambda_http", use_case = "<UseCase>" }` adds `export async function handler(event)` to `app/<Name>.ts`, with the event and response types inline so the project needs no `@types/aws-lambda`. Changing the kind replaces `handler` with `main` (each kind owns its symbol).
+  - The input is the JSON body (base64 decoded when `isBase64Encoded`), or the query string without a body; snake_case keys as for `cli`. 200 with the JSON output, or 204 without an output. A `<UseCase>Error` responds `{"kind","message"}` with `ir.HTTPStatus` (400/401/403/404/409); anything else is logged with `console.error` and responds 500 `internal` with a generic message.
+  - esbuild 0.28.2 is in the catalog's dev dependencies. The computed `bundle` attribute (set in `ModifyPlan`, so it is known at plan time; null unless `lambda_http`) gives `entry_point`, `out_file` (`dist/<Name>/index.mjs`), `handler` (`index.handler`) and the `npx --no esbuild … --platform=node --target=node24 --format=esm --main-fields=module,main` command. M16's `terraform_data` runs it and zips `out_file`.
+  - The acceptance test drives the handler from source and from the bundle with plain node.
 
 ### M16: E2E harness *(no release: examples/CI only)*
 - Bootstrap doc for the test account: OIDC role, permissions boundary, budget alarm.
@@ -231,7 +236,7 @@ flowchart LR
 | M12 Use case execution | v0.8.0 | Merged |
 | M13 Executable BDD | v0.9.0 | Merged |
 | M14 Composition root wiring | v0.10.0 | In review |
-| M15 Lambda HTTP entry point | v0.11.0 | Not started |
+| M15 Lambda HTTP entry point | v0.11.0 | In review |
 | M16 E2E harness | none | Not started |
 | M17 Adapter-kind framework | v0.12.0 | Not started |
 | M18 S3 presign kind | v0.13.0 | Not started |

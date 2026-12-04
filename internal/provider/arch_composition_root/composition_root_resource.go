@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -60,6 +61,7 @@ type compositionRootResourceModel struct {
 	Name      types.String `tfsdk:"name"`
 	UseCases  types.List   `tfsdk:"use_cases"`
 	Entry     types.Object `tfsdk:"entry"`
+	Bundle    types.Object `tfsdk:"bundle"`
 	Fragments types.List   `tfsdk:"fragments"`
 	Drift     types.List   `tfsdk:"drift"`
 }
@@ -107,17 +109,24 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 				},
 			},
 			"entry": schema.SingleNestedAttribute{
-				MarkdownDescription: "Runs one of the wired use cases as a program (TypeScript only). It adds an exported `main` " +
+				MarkdownDescription: "Runs one of the wired use cases (TypeScript only). A `cli` entry adds an exported `main` " +
 					"to `app/<Name>.ts` and an `if (import.meta.main)` guard that calls it, so " +
-					"`node --experimental-transform-types app/<Name>.ts` runs it. The use case needs a generated `execute`: " +
-					"give it `steps` or a `result`.",
+					"`node --experimental-transform-types app/<Name>.ts` runs it. A `lambda_http` entry adds an exported " +
+					"`handler` for an AWS Lambda function URL; `bundle` says how to build it. The use case needs a " +
+					"generated `execute`: give it `steps` or a `result`.",
 				Optional: true,
 				Attributes: map[string]schema.Attribute{
 					"kind": schema.StringAttribute{
 						MarkdownDescription: "How the use case is run. `cli` reads the input as JSON, with snake_case keys, " +
 							"from the first argument or from stdin, and prints the output as JSON, with snake_case keys. It exits " +
 							"with 0 on success; otherwise it prints `{\"kind\": …, \"message\": …}` to stderr and exits with 1. A " +
-							"failure that is not the use case's error is of kind `internal`.",
+							"failure that is not the use case's error is of kind `internal`. `lambda_http` reads the input as JSON, " +
+							"with snake_case keys, from the request body (base64 decoded when the event says so) or, without a " +
+							"body, from the query string. It responds 200 with the output as JSON, with snake_case keys, or 204 " +
+							"when the use case has no output. A failure of the use case's error responds with its kind and message " +
+							"as JSON and the status of its kind: `invalid_input` 400, `unauthorized` 401, `forbidden` 403, " +
+							"`not_found` 404 and `conflict` 409. Any other error is logged and responds 500 with kind `internal`, " +
+							"hiding its message.",
 						Required: true,
 					},
 					"use_case": schema.StringAttribute{
@@ -129,6 +138,31 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 			},
 			"fragments": fragment.ListAttribute(),
 			"drift":     fragment.DriftAttribute(),
+			"bundle": schema.SingleNestedAttribute{
+				MarkdownDescription: "How to bundle a `lambda_http` entry into the single file AWS Lambda runs, with esbuild " +
+					"(a development dependency of the scaffolded project); null for any other entry. Run `command` in the " +
+					"target after `npm install`, zip `out_file`, and set the function's handler to `handler` (runtime " +
+					"`nodejs24.x`). Paths are relative to the target and use forward slashes.",
+				Computed: true,
+				Attributes: map[string]schema.Attribute{
+					"entry_point": schema.StringAttribute{
+						MarkdownDescription: "The file to bundle, `app/<Name>.ts`.",
+						Computed:            true,
+					},
+					"out_file": schema.StringAttribute{
+						MarkdownDescription: "The bundle esbuild writes, `dist/<Name>/index.mjs`, an ES module.",
+						Computed:            true,
+					},
+					"handler": schema.StringAttribute{
+						MarkdownDescription: "The Lambda handler setting for the bundle, `index.handler`.",
+						Computed:            true,
+					},
+					"command": schema.StringAttribute{
+						MarkdownDescription: "The command that writes `out_file`, run in the target.",
+						Computed:            true,
+					},
+				},
+			},
 		},
 	}
 }
@@ -178,7 +212,7 @@ func (r *compositionRootResource) Read(ctx context.Context, req resource.ReadReq
 		return
 	}
 
-	refs := r.refs(data.Name.ValueString(), hasEntry(data))
+	refs := r.refs(data.Name.ValueString(), entryKind(data))
 	fragments, drift, found, diags := fragment.Refresh(ctx, r.codeClient, r.targetPath, refs, data.Fragments)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -191,6 +225,7 @@ func (r *compositionRootResource) Read(ctx context.Context, req resource.ReadReq
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
 	data.Drift = drift
+	data.Bundle = bundle(data)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -236,7 +271,7 @@ func (r *compositionRootResource) Delete(ctx context.Context, req resource.Delet
 	defer release()
 	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
 
-	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString(), hasEntry(data))); err != nil {
+	if err := fragment.Remove(r.codeClient, staging, r.refs(data.Name.ValueString(), entryKind(data))); err != nil {
 		resp.Diagnostics.AddError("Code Removal Error", err.Error())
 		return
 	}
@@ -303,7 +338,7 @@ func (r *compositionRootResource) generate(ctx context.Context, data *compositio
 		return
 	}
 
-	refs := r.refs(rootIR.Name, rootIR.Entry != nil)
+	refs := r.refs(rootIR.Name, entryKind(*data))
 	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
 	diags.Append(d...)
 	if diags.HasError() {
@@ -322,6 +357,7 @@ func (r *compositionRootResource) generate(ctx context.Context, data *compositio
 	data.ID = types.StringValue(refs[0].ID())
 	data.Fragments = fragments
 	data.Drift = fragment.NoDrift()
+	data.Bundle = bundle(*data)
 }
 
 // compositionRootIR converts the model, keeping the configured use case order.
@@ -352,11 +388,23 @@ func hasEntry(data compositionRootResourceModel) bool {
 	return !data.Entry.IsNull() && !data.Entry.IsUnknown()
 }
 
+// entryKind is the kind of the composition root's entry, or "" when it has none.
+func entryKind(data compositionRootResourceModel) string {
+	if !hasEntry(data) {
+		return ""
+	}
+	kind, ok := data.Entry.Attributes()["kind"].(types.String)
+	if !ok {
+		return ""
+	}
+	return kind.ValueString()
+}
+
 // refs are the fragments the composition root owns; the first is the primary one named by `id`.
-func (r *compositionRootResource) refs(name string, entry bool) []fragment.Ref {
+func (r *compositionRootResource) refs(name string, entryKind string) []fragment.Ref {
 	path := r.rootPath(name)
 	var refs []fragment.Ref
-	for _, symbol := range code_client.CompositionRootSymbols(r.language, name, entry) {
+	for _, symbol := range code_client.CompositionRootSymbols(r.language, name, entryKind) {
 		refs = append(refs, fragment.Ref{Path: path, Symbol: symbol})
 	}
 	return refs
@@ -371,16 +419,61 @@ func (r *compositionRootResource) rootPath(name string) string {
 	return filepath.Join("cmd", strings.ToLower(name), "main.go")
 }
 
-// ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform.
+// ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform, and
+// plans the bundle, which only depends on the configuration.
 func (r *compositionRootResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	fragment.ModifyPlan(ctx, req, resp)
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var data compositionRootResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("bundle"), bundle(data))...)
+}
+
+// bundleAttrTypes are the attribute types of bundle.
+var bundleAttrTypes = map[string]attr.Type{
+	"entry_point": types.StringType,
+	"out_file":    types.StringType,
+	"handler":     types.StringType,
+	"command":     types.StringType,
+}
+
+// bundle says how to bundle the composition root's lambda_http entry with esbuild. It is unknown
+// until the name and the entry's kind are known, and null unless the entry is lambda_http.
+func bundle(data compositionRootResourceModel) types.Object {
+	if data.Name.IsUnknown() || data.Entry.IsUnknown() {
+		return types.ObjectUnknown(bundleAttrTypes)
+	}
+	if hasEntry(data) {
+		if kind, ok := data.Entry.Attributes()["kind"].(types.String); ok && kind.IsUnknown() {
+			return types.ObjectUnknown(bundleAttrTypes)
+		}
+	}
+	if entryKind(data) != ir.EntryLambdaHTTP {
+		return types.ObjectNull(bundleAttrTypes)
+	}
+	name := data.Name.ValueString()
+	entryPoint := "app/" + name + ".ts"
+	outFile := "dist/" + name + "/index.mjs"
+	command := "npx --no esbuild " + entryPoint + " --bundle --platform=node --target=node24 --format=esm " +
+		"--main-fields=module,main --outfile=" + outFile
+	return types.ObjectValueMust(bundleAttrTypes, map[string]attr.Value{
+		"entry_point": types.StringValue(entryPoint),
+		"out_file":    types.StringValue(outFile),
+		"handler":     types.StringValue("index.handler"),
+		"command":     types.StringValue(command),
+	})
 }
 
 // ImportState imports a composition root by its `id`, `cmd/<name>/main.go#<Name> (Go) or app/<Name>.ts#<Name> (TypeScript)`.
 // The remaining attributes come from the configuration on the first apply after the import.
 func (r *compositionRootResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	fragment.ImportState(ctx, req, resp, "cmd/<name>/main.go#<Name> (Go) or app/<Name>.ts#<Name> (TypeScript)", func(parts []string, symbol string) (map[string]string, string, bool) {
-		return map[string]string{"name": symbol}, r.refs(symbol, false)[0].ID(), true
+		return map[string]string{"name": symbol}, r.refs(symbol, "")[0].ID(), true
 	})
 }
 

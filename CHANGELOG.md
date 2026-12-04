@@ -1,3 +1,15 @@
+## 0.11.0 (Unreleased)
+
+FEATURES:
+
+* `arch_composition_root`: new entry kind `lambda_http` makes a TypeScript composition root an AWS Lambda function URL handler for one of the use cases it wires. `app/<Name>.ts` gets an exported `handler(event)`. It reads the input as JSON from the request body (base64 decoded when `isBase64Encoded` is set) or, without a body, from the query string, with the contract's snake_case keys. It responds 200 with the output as JSON, or 204 when the use case has no output. A `<UseCase>Error` responds `{"kind", "message"}` with the status of its kind: `invalid_input` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404 and `conflict` 409. Any other error is logged and responds 500 with the kind `internal` and a generic message. Changing the kind replaces `handler` with `main`, or the reverse.
+* `arch_composition_root`: new computed `bundle` attribute, set for a `lambda_http` entry and null otherwise. It holds `entry_point`, `out_file` (`dist/<Name>/index.mjs`), the Lambda `handler` setting (`index.handler`) and the esbuild `command` that writes the bundle, run in the target.
+* `arch_project`: scaffolded TypeScript projects have esbuild (0.28.2) as a development dependency, and it is listed in `versions`.
+
+NOTES:
+
+* The bundle is an ES module targeting Node.js 24, for the `nodejs24.x` runtime. The `dist/` directory isn't managed by Terraform.
+
 ## 0.10.0 (Unreleased)
 
 FEATURES:

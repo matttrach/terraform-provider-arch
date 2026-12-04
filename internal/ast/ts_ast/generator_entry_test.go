@@ -48,6 +48,9 @@ export class Greet {
         if (input.name === "boom") {
             throw new Error("boom");
         }
+        if (["unauthorized", "forbidden", "not_found", "conflict"].includes(input.name)) {
+            throw new GreetError(input.name, "greeting " + input.name + " failed");
+        }
         return { message: "Hello, " + input.name, photoId: input.photoId, at: new Date(0) };
     }
 }

@@ -264,7 +264,11 @@ func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Ada
 }
 
 func (c *OsCodeClient) WriteCompositionRoot(path string, language string, root ir.CompositionRoot) error {
-	symbols := CompositionRootSymbols(language, root.Name, root.Entry != nil)
+	entryKind := ""
+	if root.Entry != nil {
+		entryKind = root.Entry.Kind
+	}
+	symbols := CompositionRootSymbols(language, root.Name, entryKind)
 	if language == "typescript" {
 		if root.Entry != nil {
 			entry := *root.Entry
@@ -283,8 +287,9 @@ func (c *OsCodeClient) WriteCompositionRoot(path string, language string, root i
 		if err := ensureDir(path); err != nil {
 			return err
 		}
-		// main is always removed, so dropping the entry removes it too.
-		if err := upsertTS(path, CompositionRootSymbols(language, root.Name, true), func() error { return ts_ast.GenerateCompositionRoot(path, root) }); err != nil {
+		// Every entry function is removed, so dropping the entry or changing its kind removes the
+		// old one.
+		if err := upsertTS(path, compositionRootRemovals(root.Name), func() error { return ts_ast.GenerateCompositionRoot(path, root) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil

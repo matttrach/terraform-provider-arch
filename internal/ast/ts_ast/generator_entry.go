@@ -27,16 +27,63 @@ func DescribeExecute(filepath string, className string) (ExecuteShape, error) {
 	return shape, err
 }
 
-// renderEntry renders the entry of a composition root: an exported main function and the
-// `if (import.meta.main)` guard that runs it when the file is the program Node started. It
-// returns the source and the names main imports from the use case's module.
+// renderEntry renders the entry of a composition root, an exported function that runs a use case:
+// for cli, main and the `if (import.meta.main)` guard that runs it when the file is the program
+// Node started; for lambda_http, handler. It returns the source and the names the entry imports
+// from the use case's module.
 func renderEntry(root ir.CompositionRoot) (string, []string) {
 	entry := root.Entry
 	imports := []string{ir.ErrorName(entry.UseCase)}
 	if entry.HasInput {
 		imports = append([]string{entry.UseCase + "Input"}, imports...)
 	}
+	if entry.Kind == ir.EntryLambdaHTTP {
+		return renderLambdaHTTP(root.Name, entry), imports
+	}
 	return renderCLI(root.Name, entry), imports
+}
+
+// camelKeysTS is a nested function turning the snake_case keys of JSON input into property names.
+const camelKeysTS = `    // camelKeys turns the snake_case keys of the JSON input into the input's property names.
+    function camelKeys(value: unknown): unknown {
+        if (Array.isArray(value)) {
+            return value.map(camelKeys);
+        }
+        if (value === null || typeof value !== "object") {
+            return value;
+        }
+        return Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase()), camelKeys(v)]),
+        );
+    }
+
+`
+
+// snakeKeysTS is a nested function turning property names into snake_case JSON keys.
+const snakeKeysTS = `    // snakeKeys turns the output's property names into snake_case JSON keys.
+    function snakeKeys(value: unknown): unknown {
+        if (Array.isArray(value)) {
+            return value.map(snakeKeys);
+        }
+        if (value === null || typeof value !== "object" || value instanceof Date) {
+            return value;
+        }
+        return Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase()), snakeKeys(v)]),
+        );
+    }
+
+`
+
+// inputCall returns the call of the use case's execute method, constructing its input from init
+// when it has one.
+func inputCall(entry *ir.Entry) string {
+	call := "app." + lowerFirst(entry.UseCase) + ".execute("
+	if entry.HasInput {
+		inputName := entry.UseCase + "Input"
+		call += fmt.Sprintf("new %s(init as ConstructorParameters<typeof %s>[0])", inputName, inputName)
+	}
+	return call + ")"
 }
 
 // renderCLI renders a cli entry. main reads the input as JSON from its first argument or from
@@ -46,7 +93,6 @@ func renderEntry(root ir.CompositionRoot) (string, []string) {
 func renderCLI(rootName string, entry *ir.Entry) string {
 	uc := entry.UseCase
 	errName := ir.ErrorName(uc)
-	inputName := uc + "Input"
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "/**\n * main runs %s from the command line. ", uc)
@@ -74,39 +120,14 @@ func renderCLI(rootName string, entry *ir.Entry) string {
         return text;
     }
 
-    // camelKeys turns the snake_case keys of the JSON input into the input's property names.
-    function camelKeys(value: unknown): unknown {
-        if (Array.isArray(value)) {
-            return value.map(camelKeys);
-        }
-        if (value === null || typeof value !== "object") {
-            return value;
-        }
-        return Object.fromEntries(
-            Object.entries(value).map(([k, v]) => [k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase()), camelKeys(v)]),
-        );
-    }
-
 `)
+		b.WriteString(camelKeysTS)
 	}
 	if entry.HasOutput {
-		b.WriteString(`    // snakeKeys turns the output's property names into snake_case JSON keys.
-    function snakeKeys(value: unknown): unknown {
-        if (Array.isArray(value)) {
-            return value.map(snakeKeys);
-        }
-        if (value === null || typeof value !== "object" || value instanceof Date) {
-            return value;
-        }
-        return Object.fromEntries(
-            Object.entries(value).map(([k, v]) => [k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase()), snakeKeys(v)]),
-        );
-    }
-
-`)
+		b.WriteString(snakeKeysTS)
 	}
 	fmt.Fprintf(&b, "    const app = create%s();\n    try {\n", rootName)
-	call := "app." + lowerFirst(uc) + ".execute("
+	call := inputCall(entry)
 	if entry.HasInput {
 		fmt.Fprintf(&b, `        const text = args[0] ?? (process.stdin.isTTY ? "" : await readStdin());
         let init: unknown;
@@ -116,9 +137,7 @@ func renderCLI(rootName string, entry *ir.Entry) string {
             throw new %s(%q, "the input is not JSON: " + (err as Error).message);
         }
 `, errName, ir.FailInvalidInput)
-		call += fmt.Sprintf("new %s(init as ConstructorParameters<typeof %s>[0])", inputName, inputName)
 	}
-	call += ")"
 	if entry.HasOutput {
 		fmt.Fprintf(&b, "        const output = await %s;\n", call)
 		b.WriteString("        process.stdout.write(JSON.stringify(snakeKeys(output)) + \"\\n\");\n")
@@ -135,6 +154,90 @@ func renderCLI(rootName string, entry *ir.Entry) string {
 
 if (import.meta.main) {
     process.exitCode = await main(process.argv.slice(2));
+}
+`, errName)
+	return b.String()
+}
+
+// renderLambdaHTTP renders a lambda_http entry: handler serves a Lambda function URL request. It
+// reads the input as JSON, with snake_case keys, from the request body (base64 decoded when the
+// event says so), or from the query string when there is no body. It responds 200 with the output
+// as JSON, with snake_case keys, or 204 with no body when the use case has no output. A
+// <UseCase>Error responds with the status of its kind (see ir.HTTPStatus) and its kind and message
+// as JSON. Any other failure is logged and responds 500 with kind internal, hiding its message.
+func renderLambdaHTTP(rootName string, entry *ir.Entry) string {
+	uc := entry.UseCase
+	errName := ir.ErrorName(uc)
+
+	statuses := make([]string, 0, len(ir.FailureKinds))
+	for _, kind := range ir.FailureKinds {
+		statuses = append(statuses, fmt.Sprintf("%s: %d", kind, ir.HTTPStatus(kind)))
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "/**\n * handler runs %s for a Lambda function URL request. ", uc)
+	if entry.HasInput {
+		b.WriteString("It reads the input as JSON, with\n * snake_case keys, from the request body, or from the query string when there is no body. ")
+	}
+	if entry.HasOutput {
+		b.WriteString("It\n * responds 200 with the output as JSON, with snake_case keys.\n")
+	} else {
+		b.WriteString("It\n * responds 204 with no body.\n")
+	}
+	fmt.Fprintf(&b, " * A %s responds with the status of its kind and its kind and message as JSON. Any other\n"+
+		" * failure is logged and responds 500 with kind internal.\n */\n", errName)
+	param := "_event"
+	if entry.HasInput {
+		param = "event"
+	}
+	fmt.Fprintf(&b, `export async function handler(%s: {
+    body?: string;
+    isBase64Encoded?: boolean;
+    queryStringParameters?: Record<string, string | undefined>;
+}): Promise<{ statusCode: number; headers: Record<string, string>; body: string }> {
+    const statuses: Record<string, number> = { %s };
+
+    // respond builds a response with value as its JSON body.
+    function respond(statusCode: number, value: unknown) {
+        return { statusCode, headers: { "content-type": "application/json" }, body: JSON.stringify(value) };
+    }
+
+`, param, strings.Join(statuses, ", "))
+	if entry.HasInput {
+		b.WriteString(camelKeysTS)
+	}
+	if entry.HasOutput {
+		b.WriteString(snakeKeysTS)
+	}
+	fmt.Fprintf(&b, "    const app = create%s();\n    try {\n", rootName)
+	if entry.HasInput {
+		fmt.Fprintf(&b, `        let init: unknown;
+        if (event.body === undefined || event.body === "") {
+            init = camelKeys({ ...event.queryStringParameters });
+        } else {
+            const text = event.isBase64Encoded ? Buffer.from(event.body, "base64").toString("utf8") : event.body;
+            try {
+                init = camelKeys(JSON.parse(text));
+            } catch (err) {
+                throw new %s(%q, "the request body is not JSON: " + (err as Error).message);
+            }
+        }
+`, errName, ir.FailInvalidInput)
+	}
+	if entry.HasOutput {
+		fmt.Fprintf(&b, "        const output = await %s;\n", inputCall(entry))
+		b.WriteString("        return respond(200, snakeKeys(output));\n")
+	} else {
+		fmt.Fprintf(&b, "        await %s;\n", inputCall(entry))
+		b.WriteString("        return { statusCode: 204, headers: {}, body: \"\" };\n")
+	}
+	fmt.Fprintf(&b, `    } catch (err) {
+        if (err instanceof %s) {
+            return respond(statuses[err.kind] ?? 500, { kind: err.kind, message: err.message });
+        }
+        console.error(err);
+        return respond(500, { kind: "internal", message: "internal error" });
+    }
 }
 `, errName)
 	return b.String()

@@ -111,15 +111,26 @@ func EntitySymbols(language string, name string, constrained bool) []string {
 
 // CompositionRootSymbols names every symbol a composition root owns: the `<Name>` struct, its
 // `New<Name>` constructor and `main` in Go; the `<Name>` interface and its `create<Name>`
-// factory in TypeScript, and `main` (with the guard that runs it) when it has an entry.
-func CompositionRootSymbols(language string, name string, entry bool) []string {
+// factory in TypeScript, and the entry's function (ir.EntrySymbol) when it has an entry of the
+// given kind ("" for none): `main` with the guard that runs it, or `handler`.
+func CompositionRootSymbols(language string, name string, entryKind string) []string {
 	if language == "typescript" {
-		if entry {
-			return []string{name, "create" + name, "main"}
+		if symbol := ir.EntrySymbol(entryKind); symbol != "" {
+			return []string{name, "create" + name, symbol}
 		}
 		return []string{name, "create" + name}
 	}
 	return []string{name, "New" + name, "main"}
+}
+
+// compositionRootRemovals names every symbol a TypeScript composition root may own, whatever its
+// entry, so regenerating it drops the function of an entry that was removed or changed kind.
+func compositionRootRemovals(name string) []string {
+	symbols := []string{name, "create" + name}
+	for _, kind := range ir.EntryKinds {
+		symbols = append(symbols, ir.EntrySymbol(kind))
+	}
+	return symbols
 }
 
 type CodeClient interface {

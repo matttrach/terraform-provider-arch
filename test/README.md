@@ -72,6 +72,7 @@ test/
 | `TestCompositionRootBasic` (`composition_root/basic`) | `composition_root_basic` | go | `go_target` |
 | `TestCompositionRootTypescript` (`composition_root/typescript`) | `composition_root_basic` | typescript | `ts_target` |
 | `TestCompositionRootCLI` (`composition_root/cli`) | `composition_root_cli` | typescript | none: `arch_project` scaffolds the target |
+| `TestCompositionRootLambdaHTTP` (`composition_root/lambda_http`) | `composition_root_lambda_http` | typescript | none: `arch_project` scaffolds the target |
 | `TestUseCaseDependencyRule` (`use_case/dependency_rule`) | `use_case_basic` | go, typescript | `go_target`, `ts_target` |
 | `TestUseCaseInvariants` (`use_case/invariants`) | `use_case_invariants` | go, typescript | `go_target`, `ts_target` |
 | `TestUseCaseEdge` (`use_case/edge`) | `use_case_edge` | go, typescript | `go_target`, `ts_target` |
