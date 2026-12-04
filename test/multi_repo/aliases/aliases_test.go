@@ -88,8 +88,8 @@ func TestMultiRepoAliases(t *testing.T) {
 		}
 	}
 	for path, wants := range map[string][]string{
-		billingAdapter: {`"example.com/archtarget/domain/billing"`, "var _ billing.PaymentReader = (*PaymentReaderSQL)(nil)"},
-		ordersAdapter:  {"export class OrderStoreSQL implements OrderStore"},
+		billingAdapter: {`"example.com/archtarget/domain/billing"`, "var _ billing.PaymentReader = (*PaymentReaderSQL)(nil)", "billing.UnimplementedPaymentReader"},
+		ordersAdapter:  {"export class OrderStoreSQL extends UnimplementedOrderStore"},
 	} {
 		src, err := os.ReadFile(path)
 		if err != nil {
