@@ -242,7 +242,11 @@ const (
 	OpEndsWith   Op = "endsWith"   // the string Args[0] ends with Args[1]
 	OpContains   Op = "contains"   // the string Args[0] contains Args[1]
 	OpIn         Op = "in"         // Args[0] equals one of Args[1:], which all have Args[0]'s type
+	OpMap        Op = "map"        // a map(string) of key Args[2i] (a string literal) to value Args[2i+1]
 )
+
+// TypeStringMap is the value type of a map literal (OpMap): a map of strings.
+const TypeStringMap ValueType = "map(string)"
 
 // Expr is a language-neutral expression compiled from CEL. Every node is typed, and only
 // operations that cannot fail at run time (integer overflow aside) are allowed, so it means the
