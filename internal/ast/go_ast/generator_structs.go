@@ -3,6 +3,7 @@
 package go_ast
 
 import (
+	"fmt"
 	"go/token"
 	"sort"
 	"strconv"
@@ -14,40 +15,19 @@ import (
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
-// GeneratePort synthesizes a narrow consumer-specific interface (Port).
-func (e *Editor) GeneratePort(port ir.Port) {
-	// MVP: Generate an empty interface to be populated by the use case later.
-	e.AddInterface(port.Name, []*dst.Field{})
-}
-
-// GenerateAdapter synthesizes an empty adapter struct and a compile-time assertion that it
+// GenerateAdapter synthesizes an adapter struct and a compile-time assertion that it
 // implements its port, which is imported from the <modulePath>/domain/<adapter.Domain> package.
 // modulePath is the import path of the module owning the port: the target's own, or another
-// repository's when the port lives there.
-func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) {
+// repository's when the port lives there. The struct embeds the port's Unimplemented<Port>, so
+// the methods it doesn't define return a "not implemented" error, and it keeps compiling when
+// the port gains a method.
+func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) error {
 	e.EnsureImport(modulePath+"/domain/"+adapter.Domain, adapter.Domain)
-
-	structDecl := e.AddStruct(adapter.Name, nil)
-	structDecl.Decs.Start.Append("// " + adapter.Name + " is the " + adapter.Type + " adapter for " +
-		adapter.Domain + "." + adapter.Port + ".")
-
-	assertion := &dst.GenDecl{
-		Tok: token.VAR,
-		Specs: []dst.Spec{
-			&dst.ValueSpec{
-				Names: []*dst.Ident{{Name: "_"}},
-				Type:  &dst.SelectorExpr{X: &dst.Ident{Name: adapter.Domain}, Sel: &dst.Ident{Name: adapter.Port}},
-				Values: []dst.Expr{
-					&dst.CallExpr{
-						Fun:  &dst.ParenExpr{X: &dst.StarExpr{X: &dst.Ident{Name: adapter.Name}}},
-						Args: []dst.Expr{&dst.Ident{Name: "nil"}},
-					},
-				},
-			},
-		},
-	}
-	assertion.Decs.Before = dst.EmptyLine
-	e.File.Decls = append(e.File.Decls, assertion)
+	src := fmt.Sprintf("// %s is the %s adapter for %s.%s.\ntype %s struct {\n\t%s.%s\n}\n\nvar _ %s.%s = (*%s)(nil)\n",
+		adapter.Name, adapter.Type, adapter.Domain, adapter.Port,
+		adapter.Name, adapter.Domain, ir.UnimplementedName(adapter.Port),
+		adapter.Domain, adapter.Port, adapter.Name)
+	return e.appendSource(src, nil)
 }
 
 // GenerateUseCase synthesizes a use case struct holding port dependencies, and its

@@ -21,13 +21,23 @@ type valueImport struct {
 // appendStatements adds generated top-level statements to the end of the file, creating it when
 // it is missing, and adds the value imports they need.
 func appendStatements(filepath string, statements string, imports []valueImport) error {
+	return appendWithImports(filepath, statements, imports, nil)
+}
+
+// appendWithImports is appendStatements with type-only imports as well, for types such as
+// interfaces that do not exist at runtime.
+func appendWithImports(filepath string, statements string, imports []valueImport, typeImports []valueImport) error {
 	if imports == nil {
 		imports = []valueImport{}
+	}
+	if typeImports == nil {
+		typeImports = []valueImport{}
 	}
 	return callSidecar("AppendStatements", map[string]interface{}{
 		"filePath":     filepath,
 		"statements":   statements,
 		"valueImports": imports,
+		"typeImports":  typeImports,
 	}, nil)
 }
 

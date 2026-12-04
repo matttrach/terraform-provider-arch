@@ -16,8 +16,9 @@ type Entity struct {
 
 // Port represents an interface (e.g. Repository) in the application layer.
 type Port struct {
-	Name   string
-	Domain string
+	Name    string
+	Domain  string
+	Methods []Method // in order; a port without methods is an empty interface
 }
 
 // Dependency maps a dependency name to a Port and Method.

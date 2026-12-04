@@ -65,8 +65,8 @@ func TestMemoryCodeClient_WritePortRecordsTheFragment(t *testing.T) {
 	if start != 3 || end != 12 {
 		t.Errorf("expected PaymentReader at lines 3-12, got %d-%d", start, end)
 	}
-	if got := client.Order[path]; len(got) != 1 {
-		t.Errorf("expected a single fragment after two writes, got %v", got)
+	if got := client.Order[path]; len(got) != 2 || got[0] != "PaymentReader" || got[1] != "UnimplementedPaymentReader" {
+		t.Errorf("expected the port and its unimplemented base after two writes, got %v", got)
 	}
 }
 

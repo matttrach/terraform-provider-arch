@@ -107,6 +107,8 @@ type CodeClient interface {
 	WriteEntity(path string, language string, entity ir.Entity) error
 	// WritePort upserts the port's interface in the file at path, creating it if needed.
 	WritePort(path string, language string, port ir.Port) error
+	// WritePortFake upserts the port's Fake<Port> test double in the file at path, creating it if needed.
+	WritePortFake(path string, language string, port ir.Port) error
 	// WriteUseCase upserts the use case's declarations (and its ConstructorSymbol, if any)
 	// in the file at path, creating it if needed. Its InputSymbol is written when HasInput,
 	// and removed otherwise.
