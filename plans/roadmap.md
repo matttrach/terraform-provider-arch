@@ -156,7 +156,7 @@ flowchart LR
   - `arch_adapter`: optional `kind` and `config`, computed `environment`. TypeScript only; a Go provider rejects `kind`. The kind's methods are generated as `override`s of `Unimplemented<Port>`, so the compiler checks the port declares them with the kind's signatures.
   - `http_json`: `Get(path)` (a 404 returns nothing) and `Post(path, body)` with `fetch`, `<NAME>_BASE_URL` and `timeout_ms` (default 10000). Its generated spec, `adapters/<Name>.spec.ts`, tests it against a fake `fetch`.
   - Example `adapter_http_json` and acceptance test `TestAdapterHTTPJSON`.
-  - The catalog SDK dependencies move to M18, with the first kind that needs one (`@aws-sdk/client-s3`), so esbuild can treat `@aws-sdk/*` as external.
+  - The catalog SDK dependencies move to M18, with the first kind that needs one (`@aws-sdk/client-s3`), so esbuild can treat `@aws-sdk/*` as external. (M18 needed none; see M18.)
 
 ## Phase D: Upload slice
 
@@ -164,6 +164,12 @@ flowchart LR
 - `aws_s3_presign` kind and the `RequestUpload` use case.
 - Infra: originals bucket + CORS.
 - **E2E:** get a presigned POST, upload the fixture, the object exists.
+- **As built:**
+  - `aws_s3_presign`: `PostUrl()` and `PresignPost(file_name, content_type) -> map(string)`, an SDK-identical presigned POST signed with SigV4 using `node:crypto`. No AWS SDK, so no catalog dependency and no esbuild externals; the dependency mechanism moves to M21 (exifr), as `arch_project` declaring the kinds whose packages it installs. Settings `content_types`, `max_bytes`, `expires_seconds` and `key_prefix`; environment `<NAME>_BUCKET`, plus the `AWS_*` credentials Lambda sets. The generated spec includes a known-answer signature computed in Go, which a unit test checks against a vector from `@aws-sdk/s3-presigned-post`.
+  - Entry key conversion now only touches identifier-like keys, so presigned fields (`Content-Type`, `X-Amz-Signature`) survive a `map(string)` output.
+  - Example `adapter_s3_presign` and acceptance test `TestAdapterS3Presign`.
+  - bird_photography: `UploadSigner` port, `OriginalsUpload` adapter, `RequestUpload` use case (JPEG-only invariants, core and edge scenarios) and a second composition root `Uploads` with its own Lambda function and URL, since an entry serves one use case. The bundles and functions are `for_each` maps. Infra: the private `<name>-originals` bucket with CORS for POST, and `s3:PutObject` on `uploads/*` for the uploads role.
+  - E2E: get a presigned POST, upload a generated JPEG (S3 answers 204), the signer rejects a PNG with 400, and S3 rejects a tampered content type with 403. The object's processing is checked from M20 on.
 
 ### M19: Cognito auth kind → `v0.14.0`
 - `aws_cognito_auth` kind (JWT verify) and auth on `lambda_http`.
@@ -250,8 +256,8 @@ flowchart LR
 | M14 Composition root wiring | v0.10.0 | Merged |
 | M15 Lambda HTTP entry point | v0.11.0 | Merged |
 | M16 E2E harness | none | Merged |
-| M17 Adapter-kind framework | v0.12.0 | In review |
-| M18 S3 presign kind | v0.13.0 | Not started |
+| M17 Adapter-kind framework | v0.12.0 | Merged |
+| M18 S3 presign kind | v0.13.0 | In review |
 | M19 Cognito auth kind | v0.14.0 | Not started |
 | M20 S3 events and DynamoDB | v0.15.0 | Not started |
 | M21 Image metadata | v0.16.0 | Not started |

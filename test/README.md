@@ -71,6 +71,7 @@ test/
 | `TestAdapterBasic` (`adapter/basic`) | `adapter_basic` | go | `go_target` |
 | `TestAdapterTypescript` (`adapter/typescript`) | `adapter_basic` | typescript | `ts_target` |
 | `TestAdapterHTTPJSON` (`adapter/http_json`) | `adapter_http_json` | typescript | none: `arch_project` scaffolds the target |
+| `TestAdapterS3Presign` (`adapter/s3_presign`) | `adapter_s3_presign` | typescript | none: `arch_project` scaffolds the target |
 | `TestCompositionRootBasic` (`composition_root/basic`) | `composition_root_basic` | go | `go_target` |
 | `TestCompositionRootTypescript` (`composition_root/typescript`) | `composition_root_basic` | typescript | `ts_target` |
 | `TestCompositionRootCLI` (`composition_root/cli`) | `composition_root_cli` | typescript | none: `arch_project` scaffolds the target |
@@ -94,6 +95,8 @@ test/
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
 The adapter tests also check that the adapter builds on `Unimplemented<Port>` and declares it implements its port.
 The http_json adapter test checks the adapter calls `fetch` with the configured timeout, has a generated spec and that the `environment` output names its base URL variable, and runs the project suite. It removes the kind and checks the adapter is a stub again, the spec is removed, the environment is null, the suite still passes and the plan is empty.
+
+The s3_presign adapter test checks the adapter signs with `node:crypto` under the configured policy (content types, size, expiry and key prefix), has a generated spec and that the `environment` output names its bucket variable, and runs the project suite, whose spec includes a known-answer test of the signature. It removes the kind and checks the adapter is a stub again, the spec is removed, the environment is null, the suite still passes and the plan is empty.
 The project test starts from a target directory that doesn't exist and checks that destroy leaves it empty.
 The entity fields test checks the generated fields, runs the project suite (which type checks the entities), then adds a field and checks the entity is regenerated in place with an empty plan after.
 The entity constraints test checks the generated `Validate` methods, value object constructors and validation error types, then adds a hand-written test to the target that checks each constraint fails with the right error, and runs the project suite. It removes that test, drops the entity's constraints and checks the validation error type is removed.
@@ -113,7 +116,7 @@ The cross repo test copies `go_target` twice: once as the billing repository, wh
 
 ## E2E tier
 
-`TestBirdPhotography` (`test/e2e/health_test.go`) applies `examples/use-cases/bird_photography` from an empty target directory. The arch provider generates the application, `terraform_data` bundles it with esbuild, and the AWS provider deploys it to Lambda behind a public function URL. The test checks that `GET <function_url>/health` responds 200 and that a second plan is empty, then destroys everything. Later milestones add their checks as subtests.
+`TestBirdPhotography` (`test/e2e/health_test.go`) applies `examples/use-cases/bird_photography` from an empty target directory. The arch provider generates the application, `terraform_data` bundles it with esbuild, and the AWS provider deploys it to Lambda behind a public function URL. The test checks that `GET <function_url>/health` responds 200. The `upload` subtest (`test/e2e/upload_test.go`) asks the upload signer at `uploads_url` for a presigned POST form, posts a generated JPEG to the originals bucket with it and expects 204 from S3, and checks that the signer rejects a PNG with 400 and that S3 rejects a form whose content type was changed with 403. Then it checks that a second plan is empty, and destroys everything. Later milestones add their checks as subtests.
 
 It needs credentials for the AWS test account and the variables the E2E workflow sets: `AWS_REGION`, `E2E_PERMISSIONS_BOUNDARY_ARN`, and optionally `E2E_IAM_PATH` and `E2E_RUN_ID`. Without them it fails at once, before creating anything. [docs/e2e-bootstrap.md](../docs/e2e-bootstrap.md) sets up the account and GitHub.
 
