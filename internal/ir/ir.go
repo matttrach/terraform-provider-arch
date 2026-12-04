@@ -6,8 +6,12 @@ package ir
 type Entity struct {
 	Name   string
 	Domain string
+	// ValueObject is set for a value object: it has no id, is immutable and is compared by value.
+	ValueObject bool
 	// Fields are the entity's fields besides its id, in configuration order.
 	Fields []Field
+	// Constraints are the compiled constraints over the fields, in configuration order.
+	Constraints []Constraint
 }
 
 // Port represents an interface (e.g. Repository) in the application layer.

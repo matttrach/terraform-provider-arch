@@ -24,3 +24,33 @@ resource "arch_entity" "album" {
     { name = "tags", type = "map(string)", optional = true },
   ]
 }
+
+# A value object with constraints: it has no id, is immutable, compares by value, and its
+# constructor rejects dimensions that are not positive.
+resource "arch_entity" "dimensions" {
+  name   = "Dimensions"
+  domain = "catalog"
+  kind   = "value_object"
+  fields = [
+    { name = "width", type = "int" },
+    { name = "height", type = "int" },
+  ]
+  constraints = [
+    { name = "positive", rule = "width > 0 && height > 0", message = "dimensions must be positive" },
+  ]
+}
+
+# An entity with constraints gets Validate (validate in TypeScript), which reports the first
+# constraint that does not hold as a SightingValidationError.
+resource "arch_entity" "sighting" {
+  name   = "Sighting"
+  domain = "catalog"
+  fields = [
+    { name = "species", type = "string" },
+    { name = "count", type = "int" },
+  ]
+  constraints = [
+    { name = "species_set", rule = "size(species) > 0" },
+    { name = "count_positive", rule = "count > 0" },
+  ]
+}

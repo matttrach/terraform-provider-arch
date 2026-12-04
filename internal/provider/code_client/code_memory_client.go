@@ -46,9 +46,16 @@ func (c *MemoryCodeClient) WriteEntity(path string, language string, entity ir.E
 	if c.Entities == nil {
 		c.Entities = make(map[string]ir.Entity)
 	}
-	c.Entities[path] = ir.Entity{Name: entity.Name, Domain: entity.Domain, Fields: slices.Clone(entity.Fields)}
-	for _, symbol := range EntitySymbols(language, entity.Name) {
+	c.Entities[path] = ir.Entity{
+		Name: entity.Name, Domain: entity.Domain, ValueObject: entity.ValueObject,
+		Fields: slices.Clone(entity.Fields), Constraints: slices.Clone(entity.Constraints),
+	}
+	constrained := len(entity.Constraints) > 0
+	for _, symbol := range EntitySymbols(language, entity.Name, constrained) {
 		c.add(path, symbol)
+	}
+	if !constrained {
+		_ = c.Remove(path, ir.ValidationErrorName(entity.Name))
 	}
 	return nil
 }

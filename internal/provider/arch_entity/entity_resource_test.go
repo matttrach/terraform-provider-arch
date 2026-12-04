@@ -470,7 +470,60 @@ func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Valu
 	if _, ok := values["fields"]; !ok {
 		values["fields"] = getFieldsValue(nil)
 	}
+	if _, ok := values["kind"]; !ok {
+		values["kind"] = tftypes.NewValue(tftypes.String, kindEntity)
+	}
+	if _, ok := values["constraints"]; !ok {
+		values["constraints"] = getConstraintsValue(nil)
+	}
 	return tftypes.NewValue(getAttributeTypes(), values)
+}
+
+// withConstraints replaces the kind and constraints of a resource object.
+func withConstraints(v tftypes.Value, kind string, constraints []constraint) tftypes.Value {
+	values := map[string]tftypes.Value{}
+	if err := v.As(&values); err != nil {
+		panic(err)
+	}
+	values["kind"] = tftypes.NewValue(tftypes.String, kind)
+	values["constraints"] = getConstraintsValue(constraints)
+	return tftypes.NewValue(getAttributeTypes(), values)
+}
+
+// constraint is a configured entity constraint; an empty message is null.
+type constraint struct {
+	name    string
+	rule    string
+	message string
+}
+
+func getConstraintType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"name":    tftypes.String,
+		"rule":    tftypes.String,
+		"message": tftypes.String,
+	}}
+}
+
+// getConstraintsValue builds the constraints list; nil means null.
+func getConstraintsValue(constraints []constraint) tftypes.Value {
+	listType := tftypes.List{ElementType: getConstraintType()}
+	if constraints == nil {
+		return tftypes.NewValue(listType, nil)
+	}
+	elems := make([]tftypes.Value, 0, len(constraints))
+	for _, c := range constraints {
+		message := tftypes.NewValue(tftypes.String, nil)
+		if c.message != "" {
+			message = tftypes.NewValue(tftypes.String, c.message)
+		}
+		elems = append(elems, tftypes.NewValue(getConstraintType(), map[string]tftypes.Value{
+			"name":    tftypes.NewValue(tftypes.String, c.name),
+			"rule":    tftypes.NewValue(tftypes.String, c.rule),
+			"message": message,
+		}))
+	}
+	return tftypes.NewValue(listType, elems)
 }
 
 // withFields replaces the fields of a resource object.
@@ -594,12 +647,14 @@ func getFragmentType() tftypes.Object {
 
 func getAttributeTypes() tftypes.Object {
 	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-		"id":        tftypes.String,
-		"name":      tftypes.String,
-		"domain":    tftypes.String,
-		"fields":    tftypes.List{ElementType: getFieldType()},
-		"fragments": tftypes.List{ElementType: getFragmentType()},
-		"drift":     tftypes.List{ElementType: tftypes.String},
+		"id":          tftypes.String,
+		"name":        tftypes.String,
+		"domain":      tftypes.String,
+		"kind":        tftypes.String,
+		"fields":      tftypes.List{ElementType: getFieldType()},
+		"constraints": tftypes.List{ElementType: getConstraintType()},
+		"fragments":   tftypes.List{ElementType: getFragmentType()},
+		"drift":       tftypes.List{ElementType: tftypes.String},
 	}}
 }
 

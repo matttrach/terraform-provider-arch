@@ -43,20 +43,41 @@ type InvariantEnv struct {
 // InputType knows. Inputs of other types are left out, so an invariant that uses one fails to compile.
 func NewInvariantEnv(inputs map[string]string) (*InvariantEnv, error) {
 	declared := make(map[string]ir.ValueType)
-	var opts []cel.EnvOption
 	for name, contractType := range inputs {
 		t, ok := InputType(contractType)
 		if !ok {
 			continue
 		}
 		declared[name] = t
-		opts = append(opts, cel.Variable(name, celType(t)))
+	}
+	return newInvariantEnv(declared)
+}
+
+// NewConstraintEnv declares one CEL variable for each field an entity's constraints can use (see
+// ir.ConstraintInputs). Constraints compile and evaluate like invariants.
+func NewConstraintEnv(entity ir.Entity) (*InvariantEnv, error) {
+	return newInvariantEnv(ir.ConstraintInputs(entity))
+}
+
+func newInvariantEnv(declared map[string]ir.ValueType) (*InvariantEnv, error) {
+	opts := make([]cel.EnvOption, 0, len(declared))
+	for _, name := range sortedKeys(declared) {
+		opts = append(opts, cel.Variable(name, celType(declared[name])))
 	}
 	env, err := cel.NewEnv(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create CEL env: %w", err)
 	}
 	return &InvariantEnv{env: env, inputs: declared}, nil
+}
+
+func sortedKeys(m map[string]ir.ValueType) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func celType(t ir.ValueType) *cel.Type {

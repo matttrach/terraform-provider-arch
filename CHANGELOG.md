@@ -1,3 +1,15 @@
+## 0.6.0 (Unreleased)
+
+FEATURES:
+
+* `arch_entity`: new `constraints` attribute. Each constraint has a `name` (lower `snake_case`), a CEL `rule` over the entity's `id` and required `string`, `int`, `double` and `bool` fields, and an optional `message`. Rules are type-checked at plan time. Go entities get `Validate() error` and TypeScript entities get `validate(): void`. Both report the first rule that does not hold as a `<Name>ValidationError`, which names the constraint and is tracked as an extra fragment.
+* `arch_entity`: new `kind` attribute, `entity` (the default) or `value_object`. A value object has no `id` and compares by value. Its constructor validates its constraints. In Go, `New<Name>` returns `(<Name>, error)` and the type has an `Equal` method. In TypeScript, the class has readonly properties, freezes each instance and has an `equals` method.
+
+NOTES:
+
+* Fields can no longer be named `validate`, `equal`, `equals` or `constructor`, as these would clash with generated methods.
+* State written by 0.5.0 has no `kind`. The first refresh records `entity`, so upgrading plans no changes.
+
 ## 0.5.0 (Unreleased)
 
 FEATURES:

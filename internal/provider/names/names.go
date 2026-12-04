@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"go/token"
+	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 )
@@ -45,6 +47,14 @@ func PackageName() validator.String {
 	return stringCheck{
 		check: IsPackageName,
 		desc:  "must be a package name: a letter a-z followed by lowercase letters, digits or underscores, and not a Go keyword",
+	}
+}
+
+// OneOf validates that a string attribute is one of the values.
+func OneOf(values ...string) validator.String {
+	return stringCheck{
+		check: func(s string) bool { return slices.Contains(values, s) },
+		desc:  "must be one of " + strings.Join(values, ", "),
 	}
 }
 

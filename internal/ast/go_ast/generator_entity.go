@@ -4,6 +4,7 @@ package go_ast
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
@@ -14,16 +15,33 @@ import (
 // symbol) that takes the id and the required fields. Optional scalars and references are pointers;
 // optional fields are omitted from JSON when empty. The time package is imported when a field uses
 // it. Callers remove both symbols first.
+//
+// An entity with constraints also gets a Validate method, which returns a *<Name>ValidationError
+// (a third symbol) for the first constraint, in configuration order, that does not hold.
+//
+// A value object has no ID. Its New<Name> takes the required fields, then the optional ones as
+// pointers, returns the value and an error, and validates the value when it has constraints. An
+// Equal method compares two values field by field.
 func (e *Editor) GenerateEntity(entity ir.Entity) error {
-	src, imports := renderEntity(entity)
+	src, imports, err := renderEntity(entity)
+	if err != nil {
+		return err
+	}
 	return e.appendSource(src, imports)
 }
 
-func renderEntity(entity ir.Entity) (string, map[string]bool) {
+func renderEntity(entity ir.Entity) (string, map[string]bool, error) {
 	imports := map[string]bool{}
+	recv := "e"
+	kind := "an entity"
+	if entity.ValueObject {
+		recv, kind = "v", "a value object"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "// %s is an entity of the %s domain.\ntype %s struct {\n", entity.Name, entity.Domain, entity.Name)
-	b.WriteString("\tID string `json:\"id\"`\n")
+	fmt.Fprintf(&b, "// %s is %s of the %s domain.\ntype %s struct {\n", entity.Name, kind, entity.Domain, entity.Name)
+	if !entity.ValueObject {
+		b.WriteString("\tID string `json:\"id\"`\n")
+	}
 	for _, f := range entity.Fields {
 		if f.Type.Uses(ir.KindTime) {
 			imports["time"] = true
@@ -40,6 +58,44 @@ func renderEntity(entity ir.Entity) (string, map[string]bool) {
 	}
 	b.WriteString("}\n")
 
+	// Methods directly follow their type, so the type's symbol spans them and nothing else.
+	errName := ir.ValidationErrorName(entity.Name)
+	if len(entity.Constraints) > 0 {
+		r := &goRenderer{recv: recv, imports: imports}
+		fmt.Fprintf(&b, "\n// Validate returns a *%s for the first constraint that does not hold.\nfunc (%s %s) Validate() error {\n",
+			errName, recv, entity.Name)
+		for _, c := range entity.Constraints {
+			cond, prec := r.expr(c.Expr)
+			if prec < goPrecUnary {
+				cond = "(" + cond + ")"
+			}
+			fmt.Fprintf(&b, "\t// %s: %s\n\tif !%s {\n\t\treturn &%s{Constraint: %s, Message: %s}\n\t}\n",
+				c.Name, strings.Join(strings.Fields(c.CEL), " "), cond, errName,
+				strconv.Quote(c.Name), strconv.Quote(c.ErrorMessage(entity.Name)))
+		}
+		b.WriteString("\treturn nil\n}\n")
+		if r.err != nil {
+			return "", nil, r.err
+		}
+	}
+	if entity.ValueObject {
+		imports["reflect"] = true
+		fmt.Fprintf(&b, "\n// Equal reports whether two %s values hold the same fields.\nfunc (v %s) Equal(other %s) bool {\n\treturn reflect.DeepEqual(v, other)\n}\n",
+			entity.Name, entity.Name, entity.Name)
+		renderValueObjectConstructor(&b, entity)
+	} else {
+		renderEntityConstructor(&b, entity)
+	}
+
+	if len(entity.Constraints) > 0 {
+		fmt.Fprintf(&b, "\n// %s reports a constraint of %s that does not hold.\ntype %s struct {\n\tConstraint string\n\tMessage    string\n}\n",
+			errName, entity.Name, errName)
+		fmt.Fprintf(&b, "\n// Error returns the message of the constraint.\nfunc (e *%s) Error() string {\n\treturn e.Message\n}\n", errName)
+	}
+	return b.String(), imports, nil
+}
+
+func renderEntityConstructor(b *strings.Builder, entity ir.Entity) {
 	params := []string{"id string"}
 	elts := []string{"\t\tID: id,\n"}
 	for _, f := range entity.Fields {
@@ -50,9 +106,36 @@ func renderEntity(entity ir.Entity) (string, map[string]bool) {
 		params = append(params, p+" "+goFieldType(f.Type))
 		elts = append(elts, fmt.Sprintf("\t\t%s: %s,\n", ir.GoName(f.Name), p))
 	}
-	fmt.Fprintf(&b, "\n// New%s builds the %s entity from its id and required fields.\nfunc New%s(%s) *%s {\n\treturn &%s{\n%s\t}\n}\n",
+	fmt.Fprintf(b, "\n// New%s builds the %s entity from its id and required fields.\nfunc New%s(%s) *%s {\n\treturn &%s{\n%s\t}\n}\n",
 		entity.Name, entity.Name, entity.Name, strings.Join(params, ", "), entity.Name, entity.Name, strings.Join(elts, ""))
-	return b.String(), imports
+}
+
+func renderValueObjectConstructor(b *strings.Builder, entity ir.Entity) {
+	var params, optional, elts []string
+	for _, f := range entity.Fields {
+		p := ir.ParamName(f.Name)
+		typ := goFieldType(f.Type)
+		if f.Optional {
+			if !f.Type.Collection() {
+				typ = "*" + typ
+			}
+			optional = append(optional, p+" "+typ)
+		} else {
+			params = append(params, p+" "+typ)
+		}
+		elts = append(elts, fmt.Sprintf("\t\t%s: %s,\n", ir.GoName(f.Name), p))
+	}
+	params = append(params, optional...)
+	lit := entity.Name + "{}"
+	if len(elts) > 0 {
+		lit = entity.Name + "{\n" + strings.Join(elts, "") + "\t}"
+	}
+	fmt.Fprintf(b, "\n// New%s builds a %s value from its required fields, then its optional ones.\nfunc New%s(%s) (%s, error) {\n\tvo := %s\n",
+		entity.Name, entity.Name, entity.Name, strings.Join(params, ", "), entity.Name, lit)
+	if len(entity.Constraints) > 0 {
+		fmt.Fprintf(b, "\tif err := vo.Validate(); err != nil {\n\t\treturn %s{}, err\n\t}\n", entity.Name)
+	}
+	b.WriteString("\treturn vo, nil\n}\n")
 }
 
 // goFieldType is the Go type of a required field of type t.

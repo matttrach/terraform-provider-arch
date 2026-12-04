@@ -127,6 +127,9 @@ func ValidateFields(entity string, fields []Field) error {
 		if f.Name == "id" {
 			return fmt.Errorf("field %q is reserved: every entity has an id", f.Name)
 		}
+		if reservedMembers[GoName(f.Name)] || reservedMembers[TSName(f.Name)] {
+			return fmt.Errorf("field %q is reserved: it would clash with a generated method", f.Name)
+		}
 		for _, key := range []string{"name:" + f.Name, "go:" + GoName(f.Name), "ts:" + TSName(f.Name)} {
 			if other, ok := seen[key]; ok {
 				return fmt.Errorf("fields %q and %q clash", other, f.Name)
@@ -138,6 +141,12 @@ func ValidateFields(entity string, fields []Field) error {
 		}
 	}
 	return nil
+}
+
+// reservedMembers are the Go and TypeScript names of the methods generated on entities, which
+// fields can't take.
+var reservedMembers = map[string]bool{
+	"Validate": true, "Equal": true, "validate": true, "equals": true, "constructor": true,
 }
 
 // reservedParams are words that cannot name a parameter in Go or TypeScript (strict mode).
@@ -156,7 +165,7 @@ var reservedParams = map[string]bool{
 	"static": true, "super": true, "this": true, "throw": true, "true": true, "try": true,
 	"typeof": true, "void": true, "while": true, "with": true, "yield": true,
 	// Names generated code already uses.
-	"id": true, "json": true,
+	"id": true, "json": true, "vo": true,
 }
 
 // ParamName turns a snake_case field name into a lower camelCase parameter name that is valid in

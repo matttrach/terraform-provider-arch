@@ -79,12 +79,17 @@ func HasInputTest(uc *ir.UseCase) bool {
 }
 
 // EntitySymbols names every symbol an entity owns: the `<Name>` struct and its `New<Name>`
-// constructor in Go; the `<Name>` class, which holds its constructor, in TypeScript.
-func EntitySymbols(language string, name string) []string {
+// constructor in Go; the `<Name>` class, which holds its constructor, in TypeScript. A constrained
+// entity also owns its `<Name>ValidationError` type.
+func EntitySymbols(language string, name string, constrained bool) []string {
+	symbols := []string{name, "New" + name}
 	if language == "typescript" {
-		return []string{name}
+		symbols = []string{name}
 	}
-	return []string{name, "New" + name}
+	if constrained {
+		symbols = append(symbols, ir.ValidationErrorName(name))
+	}
+	return symbols
 }
 
 // CompositionRootSymbols names every symbol a composition root owns: the `<Name>` struct, its
