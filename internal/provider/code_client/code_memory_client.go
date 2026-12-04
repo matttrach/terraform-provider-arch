@@ -28,6 +28,8 @@ type MemoryCodeClient struct {
 	Order map[string][]string
 	// Entities holds a copy of the last entity written to each path.
 	Entities map[string]ir.Entity
+	// Ports holds a copy of the last port written to each path.
+	Ports map[string]ir.Port
 	// UseCases holds a copy of the last use case written to each path.
 	UseCases map[string]ir.UseCase
 	// Adapters holds the last adapter written to each path.
@@ -61,7 +63,17 @@ func (c *MemoryCodeClient) WriteEntity(path string, language string, entity ir.E
 }
 
 func (c *MemoryCodeClient) WritePort(path string, _ string, port ir.Port) error {
+	if c.Ports == nil {
+		c.Ports = make(map[string]ir.Port)
+	}
+	c.Ports[path] = ir.Port{Name: port.Name, Domain: port.Domain, Methods: slices.Clone(port.Methods)}
 	c.add(path, port.Name)
+	c.add(path, ir.UnimplementedName(port.Name))
+	return nil
+}
+
+func (c *MemoryCodeClient) WritePortFake(path string, _ string, port ir.Port) error {
+	c.add(path, ir.FakeName(port.Name))
 	return nil
 }
 

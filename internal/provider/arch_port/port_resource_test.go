@@ -97,7 +97,7 @@ func TestPortResourceCreate(t *testing.T) {
 				getCreateRequest(t, map[string]string{"id": defaultID, "name": "PaymentReader", "domain": "refunds"}),
 				// want
 				getCreateResponse(t, map[string]string{"id": portGoID, "name": "PaymentReader", "domain": "refunds"},
-					getFragmentsValue(t, []map[string]string{{"path": portGoPath, "symbol": "PaymentReader", "start_line": "3", "end_line": "12"}})),
+					portFragments(t, portGoPath)),
 				// check
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					assertWorkflow(t, ws, true)
@@ -113,7 +113,7 @@ func TestPortResourceCreate(t *testing.T) {
 				getCreateRequest(t, map[string]string{"id": defaultID, "name": "PaymentReader", "domain": "refunds"}),
 				// want
 				getCreateResponse(t, map[string]string{"id": "domain/refunds/PaymentReader.ts#PaymentReader", "name": "PaymentReader", "domain": "refunds"},
-					getFragmentsValue(t, []map[string]string{{"path": "domain/refunds/PaymentReader.ts", "symbol": "PaymentReader", "start_line": "3", "end_line": "12"}})),
+					portFragments(t, "domain/refunds/PaymentReader.ts")),
 				// check
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
 			},
@@ -159,7 +159,7 @@ func TestPortResourceCreate(t *testing.T) {
 func TestPortResourceRead(t *testing.T) {
 	t.Run("Read function", func(t *testing.T) {
 		state := map[string]string{"id": portGoID, "name": "PaymentReader", "domain": "refunds"}
-		fragments := getFragmentsValue(t, []map[string]string{{"path": portGoPath, "symbol": "PaymentReader", "start_line": "3", "end_line": "12"}})
+		fragments := portFragments(t, portGoPath)
 		testCases := []struct {
 			name  string
 			fit   portResource
@@ -169,7 +169,7 @@ func TestPortResourceRead(t *testing.T) {
 		}{
 			{
 				"Unchanged fragment keeps its state",
-				newFit("go", nil, seed{portGoPath, "PaymentReader", 3, 12}),
+				newFit("go", nil, seed{portGoPath, "PaymentReader", 3, 12}, seed{portGoPath, "UnimplementedPaymentReader", 14, 23}),
 				getReadRequest(t, state, fragments),
 				getReadResponse(t, state, fragments),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -180,10 +180,30 @@ func TestPortResourceRead(t *testing.T) {
 			},
 			{
 				"Moved fragment refreshes its line numbers",
-				newFit("go", nil, seed{portGoPath, "PaymentReader", 20, 29}),
+				newFit("go", nil, seed{portGoPath, "PaymentReader", 20, 29}, seed{portGoPath, "UnimplementedPaymentReader", 31, 40}),
 				getReadRequest(t, state, fragments),
 				getReadResponse(t, state,
-					getFragmentsValue(t, []map[string]string{{"path": portGoPath, "symbol": "PaymentReader", "start_line": "20", "end_line": "29"}})),
+					getFragmentsValue(t, []map[string]string{
+						{"path": portGoPath, "symbol": "PaymentReader", "start_line": "20", "end_line": "29"},
+						{"path": portGoPath, "symbol": "UnimplementedPaymentReader", "start_line": "31", "end_line": "40"},
+					})),
+				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
+			},
+			{
+				"Missing Unimplemented, as generated before 0.7, removes the resource from state",
+				newFit("go", nil, seed{portGoPath, "PaymentReader", 3, 12}),
+				getReadRequest(t, state, fragments),
+				getRemovedReadResponse(),
+				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
+			},
+			{
+				"Missing fake of a port with methods removes the resource from state",
+				newFit("go", nil, seed{portGoPath, "PaymentReader", 3, 12}, seed{portGoPath, "UnimplementedPaymentReader", 14, 23}),
+				resource.ReadRequest{State: tfsdk.State{
+					Raw:    withMethods(getObjectValue(t, state, fragments, false), []method{{name: "List", returns: "list(Payment)"}}),
+					Schema: getResourceSchema().Schema,
+				}},
+				getRemovedReadResponse(),
 				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
 			},
 			{
@@ -220,12 +240,12 @@ func TestPortResourceUpdate(t *testing.T) {
 		}{
 			{
 				"Update rewrites the port and refreshes fragments",
-				newFit("go", nil, seed{portGoPath, "PaymentReader", 3, 12}),
+				newFit("go", nil, seed{portGoPath, "PaymentReader", 3, 12}, seed{portGoPath, "UnimplementedPaymentReader", 14, 23}),
 				getUpdateRequest(t,
 					state, getFragmentsValue(t, []map[string]string{{"path": portGoPath, "symbol": "PaymentReader", "start_line": "1", "end_line": "1"}}),
 					state, getFragmentsValue(t, nil)),
 				getUpdateResponse(t, state,
-					getFragmentsValue(t, []map[string]string{{"path": portGoPath, "symbol": "PaymentReader", "start_line": "3", "end_line": "12"}})),
+					portFragments(t, portGoPath)),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
 			},
 		}
@@ -246,7 +266,7 @@ func TestPortResourceUpdate(t *testing.T) {
 func TestPortResourceDelete(t *testing.T) {
 	t.Run("Delete function", func(t *testing.T) {
 		state := map[string]string{"id": portGoID, "name": "PaymentReader", "domain": "refunds"}
-		fragments := getFragmentsValue(t, []map[string]string{{"path": portGoPath, "symbol": "PaymentReader", "start_line": "3", "end_line": "12"}})
+		fragments := portFragments(t, portGoPath)
 		testCases := []struct {
 			name  string
 			fit   portResource
@@ -256,7 +276,7 @@ func TestPortResourceDelete(t *testing.T) {
 		}{
 			{
 				"Delete removes the fragment and commits",
-				newFit("go", nil, seed{portGoPath, "PaymentReader", 3, 12}),
+				newFit("go", nil, seed{portGoPath, "PaymentReader", 3, 12}, seed{portGoPath, "UnimplementedPaymentReader", 14, 23}),
 				getDeleteRequest(t, state, fragments),
 				getDeleteResponse(),
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -271,7 +291,7 @@ func TestPortResourceDelete(t *testing.T) {
 			},
 			{
 				"Failed verification commits nothing",
-				newFit("go", errors.New("still referenced"), seed{portGoPath, "PaymentReader", 3, 12}),
+				newFit("go", errors.New("still referenced"), seed{portGoPath, "PaymentReader", 3, 12}, seed{portGoPath, "UnimplementedPaymentReader", 14, 23}),
 				getDeleteRequest(t, state, fragments),
 				withDeleteError(getDeleteResponse(), "TDD Verification Failed", "still referenced"),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, false) },
@@ -357,6 +377,86 @@ func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Valu
 	}
 	values["fragments"] = fragments
 	values["drift"] = driftValue(fragments, plan)
+	values["methods"] = getMethodsValue(nil)
+	return tftypes.NewValue(getAttributeTypes(), values)
+}
+
+// portFragments are the fragments of a port without methods at path, as the memory client writes
+// them: the interface, then its Unimplemented implementation.
+func portFragments(t *testing.T, path string) tftypes.Value {
+	t.Helper()
+	return getFragmentsValue(t, []map[string]string{
+		{"path": path, "symbol": "PaymentReader", "start_line": "3", "end_line": "12"},
+		{"path": path, "symbol": "UnimplementedPaymentReader", "start_line": "14", "end_line": "23"},
+	})
+}
+
+// method is a configured port method; params are name/type pairs.
+type method struct {
+	name            string
+	params          [][2]string
+	returns         string // "" is null and "?" unknown
+	returnsOptional bool
+}
+
+func getParamType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{"name": tftypes.String, "type": tftypes.String}}
+}
+
+func getMethodType() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"name":             tftypes.String,
+		"params":           tftypes.List{ElementType: getParamType()},
+		"returns":          tftypes.String,
+		"returns_optional": tftypes.Bool,
+	}}
+}
+
+// getMethodsValue builds the methods list; nil is null.
+func getMethodsValue(methods []method) tftypes.Value {
+	listType := tftypes.List{ElementType: getMethodType()}
+	if methods == nil {
+		return tftypes.NewValue(listType, nil)
+	}
+	elems := make([]tftypes.Value, 0, len(methods))
+	for _, m := range methods {
+		paramsType := tftypes.List{ElementType: getParamType()}
+		params := tftypes.NewValue(paramsType, nil)
+		if m.params != nil {
+			ps := make([]tftypes.Value, 0, len(m.params))
+			for _, p := range m.params {
+				ps = append(ps, tftypes.NewValue(getParamType(), map[string]tftypes.Value{
+					"name": tftypes.NewValue(tftypes.String, p[0]),
+					"type": tftypes.NewValue(tftypes.String, p[1]),
+				}))
+			}
+			params = tftypes.NewValue(paramsType, ps)
+		}
+		returns := tftypes.NewValue(tftypes.String, nil)
+		switch m.returns {
+		case "":
+		case "?":
+			returns = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+		default:
+			returns = tftypes.NewValue(tftypes.String, m.returns)
+		}
+		elems = append(elems, tftypes.NewValue(getMethodType(), map[string]tftypes.Value{
+			"name":             tftypes.NewValue(tftypes.String, m.name),
+			"params":           params,
+			"returns":          returns,
+			"returns_optional": tftypes.NewValue(tftypes.Bool, m.returnsOptional),
+		}))
+	}
+	return tftypes.NewValue(listType, elems)
+}
+
+// withMethods replaces the methods of a resource object.
+func withMethods(v tftypes.Value, methods []method) tftypes.Value {
+	values := map[string]tftypes.Value{}
+	if err := v.As(&values); err != nil {
+		panic(err)
+	}
+	values["methods"] = getMethodsValue(methods)
 	return tftypes.NewValue(getAttributeTypes(), values)
 }
 
@@ -474,6 +574,7 @@ func getAttributeTypes() tftypes.Object {
 		"id":        tftypes.String,
 		"name":      tftypes.String,
 		"domain":    tftypes.String,
+		"methods":   tftypes.List{ElementType: getMethodType()},
 		"fragments": tftypes.List{ElementType: getFragmentType()},
 		"drift":     tftypes.List{ElementType: tftypes.String},
 	}}

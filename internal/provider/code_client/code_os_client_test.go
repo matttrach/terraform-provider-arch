@@ -66,8 +66,10 @@ func TestOsCodeClient_WritePortUpserts(t *testing.T) {
 	if start < 1 || end < start {
 		t.Errorf("expected a valid line range, got %d-%d", start, end)
 	}
-	if err := client.Remove(path, "PaymentReader"); err != nil {
-		t.Fatalf("remove: %v", err)
+	for _, symbol := range []string{"PaymentReader", "UnimplementedPaymentReader"} {
+		if err := client.Remove(path, symbol); err != nil {
+			t.Fatalf("remove %s: %v", symbol, err)
+		}
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("expected %s to be deleted, got err=%v", path, err)
@@ -178,7 +180,7 @@ func TestOsCodeClient_WriteAdapterUpserts(t *testing.T) {
 	}
 	for _, want := range []string{
 		`"github.com/acme/shop/domain/refunds"`,
-		"type PaymentReaderSQL struct{}",
+		"type PaymentReaderSQL struct {\n\trefunds.UnimplementedPaymentReader\n}",
 		"var _ refunds.PaymentReader = (*PaymentReaderSQL)(nil)",
 	} {
 		if n := strings.Count(src, want); n != 1 {
@@ -572,8 +574,10 @@ func TestOsCodeClient_TypeScriptWritePortUpserts(t *testing.T) {
 	if start < 1 || end < start {
 		t.Errorf("expected a valid line range, got %d-%d", start, end)
 	}
-	if err := client.Remove(path, "PaymentReader"); err != nil {
-		t.Fatalf("remove: %v", err)
+	for _, symbol := range []string{"PaymentReader", "UnimplementedPaymentReader"} {
+		if err := client.Remove(path, symbol); err != nil {
+			t.Fatalf("remove %s: %v", symbol, err)
+		}
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("expected %s to be deleted, got err=%v", path, err)
@@ -594,13 +598,13 @@ func TestOsCodeClient_TypeScriptWriteAdapterUpserts(t *testing.T) {
 	}
 
 	src := readFile(t, path)
-	if n := strings.Count(src, "export class PaymentReaderSQL implements PaymentLookup"); n != 1 {
+	if n := strings.Count(src, "export class PaymentReaderSQL extends UnimplementedPaymentLookup {}"); n != 1 {
 		t.Errorf("expected exactly one PaymentReaderSQL class implementing the new port, got %d:\n%s", n, src)
 	}
 	if strings.Contains(src, "PaymentReader\"") {
 		t.Errorf("expected the stale PaymentReader import to be gone:\n%s", src)
 	}
-	if !strings.Contains(src, `import type { PaymentLookup } from "../domain/refunds/PaymentLookup";`) {
+	if !strings.Contains(src, `import { UnimplementedPaymentLookup } from "../domain/refunds/PaymentLookup.ts";`) {
 		t.Errorf("expected the PaymentLookup import:\n%s", src)
 	}
 	if err := client.Remove(path, "PaymentReaderSQL"); err != nil {

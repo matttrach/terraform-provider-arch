@@ -25,14 +25,16 @@ func TestEditor_GeneratePort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to parse: %v", err)
 	}
-	editor.GeneratePort(ir.Port{Name: "PaymentReader", Domain: "refunds"})
+	if err := editor.GeneratePort(ir.Port{Name: "PaymentReader", Domain: "refunds"}); err != nil {
+		t.Fatalf("failed to generate: %v", err)
+	}
 	out, err := editor.Bytes()
 	if err != nil {
 		t.Fatalf("failed to restore: %v", err)
 	}
 
 	got := normalize(out)
-	if want := "package refunds type PaymentReader interface{}"; got != want {
+	if want := "package refunds // PaymentReader is a port of the refunds domain. type PaymentReader interface{}"; got != want {
 		t.Errorf("expected %q, got %q", want, got)
 	}
 	if _, _, found, err := go_ast.LocateSymbol(out, "PaymentReader"); err != nil || !found {
@@ -167,7 +169,9 @@ func TestEditor_GenerateAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to parse: %v", err)
 	}
-	editor.GenerateAdapter(ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}, "github.com/acme/shop")
+	if err := editor.GenerateAdapter(ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}, "github.com/acme/shop"); err != nil {
+		t.Fatalf("failed to generate: %v", err)
+	}
 	out, err := editor.Bytes()
 	if err != nil {
 		t.Fatalf("failed to restore: %v", err)
@@ -176,7 +180,7 @@ func TestEditor_GenerateAdapter(t *testing.T) {
 	got := normalize(out)
 	for _, want := range []string{
 		`refunds "github.com/acme/shop/domain/refunds"`,
-		"// PaymentReaderSQL is the sql adapter for refunds.PaymentReader. type PaymentReaderSQL struct{}",
+		"// PaymentReaderSQL is the sql adapter for refunds.PaymentReader. type PaymentReaderSQL struct { refunds.UnimplementedPaymentReader }",
 		"var _ refunds.PaymentReader = (*PaymentReaderSQL)(nil)",
 	} {
 		if !strings.Contains(got, want) {

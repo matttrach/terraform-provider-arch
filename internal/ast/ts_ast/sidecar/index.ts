@@ -225,22 +225,6 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     return { removed: true, empty: isEmpty(sourceFile) };
   },
 
-  GeneratePort: (params: { filePath: string; port: any }) => {
-    const sourceFile = ensureFile(params.filePath);
-    const { Name: name } = params.port;
-
-    // Method signatures are not modelled yet, so a port is an empty interface.
-    if (!sourceFile.getInterface(name)) {
-      sourceFile.addInterface({
-        name,
-        isExported: true,
-      });
-    }
-
-    sourceFile.saveSync();
-    return { success: true };
-  },
-
   GenerateUseCase: (params: { filePath: string; uc: any }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name, Domain, Module, Dependencies } = params.uc;
@@ -271,25 +255,6 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       // by another package (Module). The import is type-only, so it is erased at runtime and needs no
       // file extension.
       ensureTypeImport(sourceFile, portName, portSpecifier(Module, Domain, portName));
-    }
-
-    sourceFile.saveSync();
-    return { success: true };
-  },
-
-  GenerateAdapter: (params: { filePath: string; adapter: any }) => {
-    const sourceFile = ensureFile(params.filePath);
-    const { Name, Port, Domain, Module } = params.adapter;
-
-    // Adapters live in adapters/, beside domain/<domain>/<Port>.ts, unless the port is owned by
-    // another package (Module).
-    ensureTypeImport(sourceFile, Port, portSpecifier(Module, Domain, Port));
-    if (!sourceFile.getClass(Name)) {
-      sourceFile.addClass({
-        name: Name,
-        isExported: true,
-        implements: [Port],
-      });
     }
 
     sourceFile.saveSync();
@@ -382,15 +347,20 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
   },
 
   // AppendStatements adds top-level statements rendered by the provider to the end of the file, and
-  // the value imports they need. Existing statements are left alone, so callers remove the symbol first.
+  // the value and type-only imports they need. Existing statements are left alone, so callers remove
+  // the symbol first.
   AppendStatements: (params: {
     filePath: string;
     statements: string;
     valueImports: { name: string; moduleSpecifier: string }[];
+    typeImports?: { name: string; moduleSpecifier: string }[];
   }) => {
     const sourceFile = ensureFile(params.filePath);
     for (const imp of params.valueImports || []) {
       ensureValueImport(sourceFile, imp.name, imp.moduleSpecifier);
+    }
+    for (const imp of params.typeImports || []) {
+      ensureTypeImport(sourceFile, imp.name, imp.moduleSpecifier);
     }
     // A blank line separates the statements from what the file already holds.
     const text = sourceFile.getFullText();

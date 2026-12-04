@@ -46,20 +46,68 @@ func (c *OsCodeClient) WriteEntity(path string, language string, entity ir.Entit
 	return nil
 }
 
+// WritePort upserts the port interface and its Unimplemented<Port> in the file at path.
 func (c *OsCodeClient) WritePort(path string, language string, port ir.Port) error {
 	if err := ensureDir(path); err != nil {
 		return err
 	}
+	unimplemented := ir.UnimplementedName(port.Name)
 	if language == "typescript" {
-		if err := upsertTS(path, []string{port.Name}, func() error { return ts_ast.GeneratePort(path, port) }); err != nil {
+		if err := upsertTS(path, []string{port.Name, unimplemented}, func() error {
+			if err := ts_ast.GeneratePort(path, port); err != nil {
+				return err
+			}
+			return ts_ast.GeneratePortUnimplemented(path, port)
+		}); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
 	}
-	return editGoFile(path, port.Domain, func(e *go_ast.Editor) {
+	var genErr error
+	if err := editGoFile(path, port.Domain, func(e *go_ast.Editor) {
 		e.RemoveSymbol(port.Name)
-		e.GeneratePort(port)
-	})
+		e.RemoveSymbol(unimplemented)
+		if genErr = e.GeneratePort(port); genErr == nil {
+			genErr = e.GeneratePortUnimplemented(port)
+		}
+	}); err != nil {
+		return err
+	}
+	if genErr != nil {
+		return fmt.Errorf("AST error: %w", genErr)
+	}
+	return nil
+}
+
+// WritePortFake upserts the port's Fake<Port> test double in the file at path, which sits in the
+// <domain>test directory beside the domain (domain/<domain>/<domain>test/), creating it if needed.
+func (c *OsCodeClient) WritePortFake(path string, language string, port ir.Port) error {
+	if err := ensureDir(path); err != nil {
+		return err
+	}
+	symbol := ir.FakeName(port.Name)
+	if language == "typescript" {
+		if err := upsertTS(path, []string{symbol}, func() error { return ts_ast.GeneratePortFake(path, port) }); err != nil {
+			return fmt.Errorf("TS AST error: %w", err)
+		}
+		return nil
+	}
+	// The fake imports the port's package, so its path comes from the target's go.mod.
+	modulePath, err := targetImportPath(path, 3)
+	if err != nil {
+		return fmt.Errorf("resolving the target Go module: %w", err)
+	}
+	var genErr error
+	if err := editGoFile(path, port.Domain+"test", func(e *go_ast.Editor) {
+		e.RemoveSymbol(symbol)
+		genErr = e.GeneratePortFake(port, modulePath)
+	}); err != nil {
+		return err
+	}
+	if genErr != nil {
+		return fmt.Errorf("AST error: %w", genErr)
+	}
+	return nil
 }
 
 func (c *OsCodeClient) WriteUseCase(path string, language string, uc *ir.UseCase) error {
@@ -171,10 +219,17 @@ func (c *OsCodeClient) WriteAdapter(path string, language string, adapter ir.Ada
 	if err := ensureDir(path); err != nil {
 		return err
 	}
-	return editGoFile(path, "adapters", func(e *go_ast.Editor) {
+	var genErr error
+	if err := editGoFile(path, "adapters", func(e *go_ast.Editor) {
 		e.RemoveSymbol(adapter.Name)
-		e.GenerateAdapter(adapter, modulePath)
-	})
+		genErr = e.GenerateAdapter(adapter, modulePath)
+	}); err != nil {
+		return err
+	}
+	if genErr != nil {
+		return fmt.Errorf("AST error: %w", genErr)
+	}
+	return nil
 }
 
 func (c *OsCodeClient) WriteCompositionRoot(path string, language string, root ir.CompositionRoot) error {

@@ -79,16 +79,18 @@ test/
 | `TestProjectBasic` (`project/basic`) | `project_basic` | go, typescript | none: the target doesn't exist |
 | `TestEntityFields` (`entity/fields`) | `entity_fields` | go, typescript | none: `arch_project` scaffolds the target |
 | `TestEntityConstraints` (`entity/constraints`) | `entity_constraints` | go, typescript | none: `arch_project` scaffolds the target |
+| `TestPortMethods` (`port/methods`) | `port_methods` | go, typescript | none: `arch_project` scaffolds the target |
 | `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
 | `TestMultiRepoAliases` (`multi_repo/aliases`) | `multi_repo` | go, typescript | `go_target`, `ts_target` |
 | `TestMultiRepoMonorepo` (`multi_repo/monorepo`) | `multi_repo` | go | `go_target` |
 | `TestMultiRepoCrossRepo` (`multi_repo/cross_repo`) | `cross_repo` | go | `go_target` (twice) |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
-The adapter tests also check that the adapter declares it implements its port.
+The adapter tests also check that the adapter builds on `Unimplemented<Port>` and declares it implements its port.
 The project test starts from a target directory that doesn't exist and checks that destroy leaves it empty.
 The entity fields test checks the generated fields, runs the project suite (which type checks the entities), then adds a field and checks the entity is regenerated in place with an empty plan after.
 The entity constraints test checks the generated `Validate` methods, value object constructors and validation error types, then adds a hand-written test to the target that checks each constraint fails with the right error, and runs the project suite. It removes that test, drops the entity's constraints and checks the validation error type is removed.
+The port methods test checks the port declares its methods beside `Unimplemented<Port>`, that it has a fake and that the adapter builds on `Unimplemented<Port>`. It adds a hand-written test that drives the fake and checks the adapter fails as not implemented, and runs the project suite. It removes that test, drops the methods and checks the fake is removed, the suite still passes and the plan is empty.
 The composition root tests also check that the generated file passes the adapter to the use case constructor. The target suite compiles it, so a wrong binding fails the test.
 The dependency rule test adds a hand-written domain file that imports `adapters/`, and checks that the apply fails and leaves the target untouched.
 The invariants test checks that the use case file declares the `<Name>Input` type with its predicates and validate method, and that the test file holds the input test. The target suite runs that test, so a generated predicate that disagrees with CEL on any scenario fails the test.

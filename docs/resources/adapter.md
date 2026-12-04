@@ -3,12 +3,12 @@
 page_title: "arch_adapter Resource - arch"
 subcategory: ""
 description: |-
-  Generates an adapter in adapters/ that implements a port: a struct with a compile-time interface assertion (Go) or a class that implements the port (TypeScript).
+  Generates an adapter in adapters/ that implements a port: a struct embedding the port's Unimplemented<Port> with a compile-time interface assertion (Go), or a class that extends Unimplemented<Port> (TypeScript). Methods the adapter doesn't define fail as not implemented, so the adapter keeps compiling as the port's methods change.
 ---
 
 # arch_adapter (Resource)
 
-Generates an adapter in `adapters/` that implements a port: a struct with a compile-time interface assertion (Go) or a class that `implements` the port (TypeScript).
+Generates an adapter in `adapters/` that implements a port: a struct embedding the port's `Unimplemented<Port>` with a compile-time interface assertion (Go), or a class that extends `Unimplemented<Port>` (TypeScript). Methods the adapter doesn't define fail as not implemented, so the adapter keeps compiling as the port's methods change.
 
 ## Example Usage
 

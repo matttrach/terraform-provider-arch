@@ -191,6 +191,10 @@ func TestGeneratePort(t *testing.T) {
 		path := writeTS(t, "export class User {}\n")
 		port := ir.Port{Name: "PaymentReader", Domain: "refunds"}
 		for i := 0; i < 2; i++ {
+			// The code client regenerates by removing the symbol first.
+			if _, _, err := ts_ast.RemoveSymbol(path, port.Name); err != nil {
+				t.Fatalf("remove %d: %v", i, err)
+			}
 			if err := ts_ast.GeneratePort(path, port); err != nil {
 				t.Fatalf("generate %d: %v", i, err)
 			}
@@ -288,17 +292,21 @@ func TestGenerateUseCaseTest(t *testing.T) {
 func TestGenerateAdapter(t *testing.T) {
 	adapter := ir.Adapter{Name: "PaymentReaderSQL", Port: "PaymentReader", Domain: "refunds", Type: "sql"}
 
-	t.Run("Adds a class implementing its imported port", func(t *testing.T) {
+	t.Run("Adds a class extending the unimplemented port", func(t *testing.T) {
 		path := writeTS(t, "export class Other {}\n")
 		for i := 0; i < 2; i++ {
+			// The code client regenerates by removing the symbol first.
+			if _, _, err := ts_ast.RemoveSymbol(path, adapter.Name); err != nil {
+				t.Fatalf("remove %d: %v", i, err)
+			}
 			if err := ts_ast.GenerateAdapter(path, adapter); err != nil {
 				t.Fatalf("generate %d: %v", i, err)
 			}
 		}
 		src := readFile(t, path)
 		for _, want := range []string{
-			`import type { PaymentReader } from "../domain/refunds/PaymentReader";`,
-			"export class PaymentReaderSQL implements PaymentReader {",
+			`import { UnimplementedPaymentReader } from "../domain/refunds/PaymentReader.ts";`,
+			"export class PaymentReaderSQL extends UnimplementedPaymentReader {}",
 		} {
 			if n := strings.Count(src, want); n != 1 {
 				t.Errorf("expected %q exactly once, got %d:\n%s", want, n, src)
@@ -333,7 +341,7 @@ func TestGenerateAdapter(t *testing.T) {
 			t.Fatalf("generate: %v", err)
 		}
 		src := readFile(t, path)
-		if want := `import type { PaymentReader } from "@acme/refunds/domain/refunds/PaymentReader";`; !strings.Contains(src, want) {
+		if want := `import { UnimplementedPaymentReader } from "@acme/refunds/domain/refunds/PaymentReader.ts";`; !strings.Contains(src, want) {
 			t.Errorf("expected %q:\n%s", want, src)
 		}
 		if strings.Contains(src, "../domain/") {
@@ -448,7 +456,11 @@ func TestTypeCheck(t *testing.T) {
 				return ts_ast.GenerateEntity(filepath.Join(domain, "Refund.ts"), ir.Entity{Name: "Refund", Domain: "refunds"})
 			},
 			func() error {
-				return ts_ast.GeneratePort(filepath.Join(domain, "PaymentReader.ts"), ir.Port{Name: "PaymentReader", Domain: "refunds"})
+				port := ir.Port{Name: "PaymentReader", Domain: "refunds"}
+				if err := ts_ast.GeneratePort(filepath.Join(domain, "PaymentReader.ts"), port); err != nil {
+					return err
+				}
+				return ts_ast.GeneratePortUnimplemented(filepath.Join(domain, "PaymentReader.ts"), port)
 			},
 			func() error { return ts_ast.GenerateUseCase(filepath.Join(application, "IssueRefund.ts"), uc) },
 			func() error {
@@ -497,10 +509,10 @@ func TestTypeCheck(t *testing.T) {
 		}
 	})
 
-	t.Run("Reports an adapter that does not implement its port", func(t *testing.T) {
+	t.Run("Reports a class that does not implement its port", func(t *testing.T) {
 		root := t.TempDir()
 		writeTarget(t, root, map[string]string{
-			"domain/refunds/PaymentReader.ts": "export interface PaymentReader {\n  read(): string;\n}\n",
+			"domain/refunds/PaymentReader.ts": "export interface PaymentReader {\n  read(): string;\n}\n\nexport class UnimplementedPaymentReader implements PaymentReader {}\n",
 		})
 		if err := os.MkdirAll(filepath.Join(root, "adapters"), 0755); err != nil {
 			t.Fatal(err)
@@ -513,8 +525,8 @@ func TestTypeCheck(t *testing.T) {
 		if err != nil {
 			t.Fatalf("type check: %v", err)
 		}
-		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "adapters/PaymentReaderSQL.ts") || !strings.Contains(diagnostics[0], "TS2420") {
-			t.Errorf("expected one TS2420 diagnostic for adapters/PaymentReaderSQL.ts, got:\n%s", strings.Join(diagnostics, "\n"))
+		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "domain/refunds/PaymentReader.ts") || !strings.Contains(diagnostics[0], "TS2420") {
+			t.Errorf("expected one TS2420 diagnostic for domain/refunds/PaymentReader.ts, got:\n%s", strings.Join(diagnostics, "\n"))
 		}
 	})
 

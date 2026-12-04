@@ -71,8 +71,10 @@ func TestAdapterBasic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error reading %s: %s", adapterFile, err)
 	}
-	if want := "var _ refunds.PaymentReader = (*PaymentReaderSQL)(nil)"; !strings.Contains(string(src), want) {
-		t.Errorf("Expected %s to contain %q, got:\n%s", adapterFile, want, src)
+	for _, want := range []string{"refunds.UnimplementedPaymentReader", "var _ refunds.PaymentReader = (*PaymentReaderSQL)(nil)"} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("Expected %s to contain %q, got:\n%s", adapterFile, want, src)
+		}
 	}
 
 	// 2. The generated target passes its own suite.

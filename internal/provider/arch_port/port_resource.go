@@ -23,11 +23,12 @@ import (
 )
 
 var (
-	_ resource.Resource                 = &portResource{}
-	_ resource.ResourceWithConfigure    = &portResource{}
-	_ resource.ResourceWithModifyPlan   = &portResource{}
-	_ resource.ResourceWithImportState  = &portResource{}
-	_ resource.ResourceWithUpgradeState = &portResource{}
+	_ resource.Resource                   = &portResource{}
+	_ resource.ResourceWithConfigure      = &portResource{}
+	_ resource.ResourceWithModifyPlan     = &portResource{}
+	_ resource.ResourceWithImportState    = &portResource{}
+	_ resource.ResourceWithUpgradeState   = &portResource{}
+	_ resource.ResourceWithValidateConfig = &portResource{}
 )
 
 func NewPortResource() resource.Resource {
@@ -45,6 +46,7 @@ type portResourceModel struct {
 	ID        types.String `tfsdk:"id"`
 	Name      types.String `tfsdk:"name"`
 	Domain    types.String `tfsdk:"domain"`
+	Methods   types.List   `tfsdk:"methods"`
 	Fragments types.List   `tfsdk:"fragments"`
 	Drift     types.List   `tfsdk:"drift"`
 }
@@ -55,8 +57,11 @@ func (r *portResource) Metadata(ctx context.Context, req resource.MetadataReques
 
 func (r *portResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Version:             fragment.SchemaVersion,
-		MarkdownDescription: "Generates narrow, consumer-specific interfaces (ISP) plus shared Liskov contract tests and test fakes.",
+		Version: fragment.SchemaVersion,
+		MarkdownDescription: "Generates a narrow, consumer-specific interface (ISP) in `domain/<domain>/<Name>.<go|ts>`, " +
+			"beside an `Unimplemented<Name>` implementation whose methods all fail as not implemented. Adapters embed " +
+			"(Go) or extend (TypeScript) it, so they keep compiling as the port's methods change. A port with methods " +
+			"also gets an in-memory `Fake<Name>` test double in `domain/<domain>/<domain>test/`.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
@@ -75,6 +80,7 @@ func (r *portResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
+			"methods":   methodsAttribute(),
 			"fragments": fragment.ListAttribute(),
 			"drift":     fragment.DriftAttribute(),
 		},
@@ -126,7 +132,7 @@ func (r *portResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		return
 	}
 
-	refs := r.refs(r.portIR(data))
+	refs := r.stateRefs(data)
 	fragments, drift, found, diags := fragment.Refresh(ctx, r.codeClient, r.targetPath, refs, data.Fragments)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -183,7 +189,7 @@ func (r *portResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	defer release()
 	defer func() { _ = r.workspaceClient.Cleanup(staging) }()
 
-	if err := fragment.Remove(r.codeClient, staging, r.refs(r.portIR(data))); err != nil {
+	if err := fragment.Remove(r.codeClient, staging, r.stateRefs(data)); err != nil {
 		resp.Diagnostics.AddError("Code Removal Error", err.Error())
 		return
 	}
@@ -213,6 +219,12 @@ func (r *portResource) defaultClients() {
 // staging copy, records the fragments, and commits it back.
 func (r *portResource) generate(ctx context.Context, data *portResourceModel, diags *diag.Diagnostics) {
 	portIR := r.portIR(*data)
+	methods, d := parseMethods(ctx, data.Methods)
+	diags.Append(d...)
+	if diags.HasError() {
+		return
+	}
+	portIR.Methods = methods
 
 	if r.targetPath == "" {
 		diags.AddError("Configuration Error", "target_path is not set")
@@ -232,13 +244,24 @@ func (r *portResource) generate(ctx context.Context, data *portResourceModel, di
 		diags.AddError("Code Generation Error", err.Error())
 		return
 	}
+	withFake := len(portIR.Methods) > 0
+	if withFake {
+		if err := r.codeClient.WritePortFake(filepath.Join(staging, r.fakePath(portIR)), r.language, portIR); err != nil {
+			diags.AddError("Code Generation Error", err.Error())
+			return
+		}
+	} else if err := fragment.Remove(r.codeClient, staging, []fragment.Ref{r.fakeRef(portIR)}); err != nil {
+		// The port has no methods (left), so it has no fake.
+		diags.AddError("Code Removal Error", err.Error())
+		return
+	}
 
 	if err := r.workspaceClient.Verify(staging, r.language); err != nil {
 		diags.AddError("TDD Verification Failed", err.Error())
 		return
 	}
 
-	refs := r.refs(portIR)
+	refs := r.refs(portIR, withFake)
 	fragments, found, d := fragment.Locate(ctx, r.codeClient, staging, refs)
 	diags.Append(d...)
 	if diags.HasError() {
@@ -266,9 +289,36 @@ func (r *portResource) portIR(data portResourceModel) ir.Port {
 	}
 }
 
-// refs are the fragments the port owns; the first is the primary one named by `id`.
-func (r *portResource) refs(port ir.Port) []fragment.Ref {
-	return []fragment.Ref{{Path: r.portPath(port), Symbol: port.Name}}
+// refs are the fragments the port owns; the first is the primary one named by `id`. Every port
+// owns its Unimplemented<Name>; one with methods owns its fake too.
+func (r *portResource) refs(port ir.Port, withFake bool) []fragment.Ref {
+	refs := []fragment.Ref{
+		{Path: r.portPath(port), Symbol: port.Name},
+		{Path: r.portPath(port), Symbol: ir.UnimplementedName(port.Name)},
+	}
+	if withFake {
+		refs = append(refs, r.fakeRef(port))
+	}
+	return refs
+}
+
+// stateRefs are the refs of the port recorded in data, which has a fake when it has methods.
+func (r *portResource) stateRefs(data portResourceModel) []fragment.Ref {
+	return r.refs(r.portIR(data), hasMethods(data.Methods))
+}
+
+func (r *portResource) fakeRef(port ir.Port) fragment.Ref {
+	return fragment.Ref{Path: r.fakePath(port), Symbol: ir.FakeName(port.Name)}
+}
+
+// fakePath is the file of the port's fake, relative to the target root: the <domain>test package
+// beside the domain, which only tests import.
+func (r *portResource) fakePath(port ir.Port) string {
+	ext := "go"
+	if r.language == "typescript" {
+		ext = "ts"
+	}
+	return filepath.Join("domain", port.Domain, port.Domain+"test", fmt.Sprintf("%s.%s", ir.FakeName(port.Name), ext))
 }
 
 // portPath is the port's file, relative to the target root. Ports sit beside the
@@ -294,7 +344,7 @@ func (r *portResource) ImportState(ctx context.Context, req resource.ImportState
 			return nil, "", false
 		}
 		return map[string]string{"name": symbol, "domain": parts[1]},
-			r.refs(ir.Port{Name: symbol, Domain: parts[1]})[0].ID(), true
+			r.refs(ir.Port{Name: symbol, Domain: parts[1]}, false)[0].ID(), true
 	})
 }
 

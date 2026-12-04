@@ -141,28 +141,10 @@ func callSidecar(method string, params interface{}, result interface{}) error {
 	return nil
 }
 
-// GeneratePort adds an empty exported interface named after the port, if it is missing.
-func GeneratePort(filepath string, port ir.Port) error {
-	return callSidecar("GeneratePort", map[string]interface{}{
-		"filePath": filepath,
-		"port":     port,
-	}, nil)
-}
-
 func GenerateUseCase(filepath string, uc *ir.UseCase) error {
 	return callSidecar("GenerateUseCase", map[string]interface{}{
 		"filePath": filepath,
 		"uc":       uc,
-	}, nil)
-}
-
-// GenerateAdapter adds an exported class named after the adapter that implements its port,
-// importing the port type from ../domain/<Domain>/<Port>, or from <Module>/domain/<Domain>/<Port>
-// when the port is owned by another package. Both are added only if missing.
-func GenerateAdapter(filepath string, adapter ir.Adapter) error {
-	return callSidecar("GenerateAdapter", map[string]interface{}{
-		"filePath": filepath,
-		"adapter":  adapter,
 	}, nil)
 }
 

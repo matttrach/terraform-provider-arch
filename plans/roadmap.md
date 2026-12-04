@@ -86,6 +86,7 @@ flowchart LR
 ### M11: Typed port methods and fakes → `v0.7.0`
 - Ports declare method signatures.
 - The provider generates **in-memory fakes** for each port.
+- Design change: adapters do not declare their own method stubs. Each port gets an `Unimplemented<Port>` beside it (gRPC style), which adapters embed (Go) or extend (TypeScript). Staging compiles the whole target, so stubs that had to match the port would make a port change fail before its adapters could follow. With `Unimplemented<Port>`, adding or removing a port method never breaks an adapter.
 
 ### M12: Use case execution (`steps` DSL) → `v0.8.0`
 - Input and output types, plus a generated `execute`.
@@ -207,7 +208,7 @@ flowchart LR
 | M8 Project scaffolding | v0.4.0 | In review |
 | M9 Entity fields | v0.5.0 | In review |
 | M10 Entity constraints and value objects | v0.6.0 | In review |
-| M11 Typed port methods and fakes | v0.7.0 | Not started |
+| M11 Typed port methods and fakes | v0.7.0 | In review |
 | M12 Use case execution | v0.8.0 | Not started |
 | M13 Executable BDD | v0.9.0 | Not started |
 | M14 Composition root wiring | v0.10.0 | Not started |

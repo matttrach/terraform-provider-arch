@@ -72,7 +72,7 @@ func TestAdapterTypescript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error reading %s: %s", adapterFile, err)
 	}
-	if want := "export class PaymentReaderSQL implements PaymentReader"; !strings.Contains(string(src), want) {
+	if want := "export class PaymentReaderSQL extends UnimplementedPaymentReader"; !strings.Contains(string(src), want) {
 		t.Errorf("Expected %s to contain %q, got:\n%s", adapterFile, want, src)
 	}
 

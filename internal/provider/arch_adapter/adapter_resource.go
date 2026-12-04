@@ -60,8 +60,10 @@ func (r *adapterResource) Metadata(ctx context.Context, req resource.MetadataReq
 func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Version: fragment.SchemaVersion,
-		MarkdownDescription: "Generates an adapter in `adapters/` that implements a port: a struct with a compile-time " +
-			"interface assertion (Go) or a class that `implements` the port (TypeScript).",
+		MarkdownDescription: "Generates an adapter in `adapters/` that implements a port: a struct embedding the port's " +
+			"`Unimplemented<Port>` with a compile-time interface assertion (Go), or a class that extends " +
+			"`Unimplemented<Port>` (TypeScript). Methods the adapter doesn't define fail as not implemented, so the " +
+			"adapter keeps compiling as the port's methods change.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
