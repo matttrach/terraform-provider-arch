@@ -1,0 +1,114 @@
+# End-to-end workflow: deploys examples/use-cases/bird_photography to the AWS test account,
+# checks it works, and destroys it. See docs/e2e-bootstrap.md for the account and GitHub setup.
+name: E2E
+
+# It spends real money, so it never runs on pull requests. It runs nightly from main, on
+# release tags, and on demand. Manual and tag runs wait for a reviewer in the 'e2e'
+# environment; nightly runs use the 'e2e-nightly' environment, which has no reviewers.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 7 * * *"
+  push:
+    tags:
+      - "v*"
+
+# Only the e2e job gets an OIDC token.
+permissions:
+  contents: read
+
+# One run at a time: runs share the account and the e2e domain, and the sweeper's
+# --orphans pass assumes no other run is live. Queued runs wait instead of cancelling a
+# run that is half way through creating resources.
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: "E2E: bird_photography"
+    runs-on: ubuntu-latest
+    # The test step has 75 minutes, CloudFront deletes can take 20 more, and the rest is setup.
+    timeout-minutes: 150
+    environment:
+      name: ${{ github.event_name == 'schedule' && 'e2e-nightly' || 'e2e' }}
+    permissions:
+      contents: read
+      id-token: write # to assume the AWS role through GitHub OIDC
+    env:
+      AWS_REGION: ${{ vars.AWS_E2E_REGION }}
+      # Lowercase and S3-safe. Every resource is named arch-e2e-<run id>-* and tagged with it.
+      E2E_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}
+      E2E_DOMAIN: ${{ vars.E2E_DOMAIN }}
+      E2E_HOSTED_ZONE_NAME: ${{ vars.E2E_HOSTED_ZONE_NAME }}
+      E2E_PERMISSIONS_BOUNDARY_ARN: ${{ vars.AWS_E2E_PERMISSIONS_BOUNDARY_ARN }}
+      E2E_IAM_PATH: /arch-e2e/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: true
+      # The TS sidecar and the generated TypeScript application are built with npm.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: internal/ast/ts_ast/sidecar/package-lock.json
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.*"
+          terraform_wrapper: false
+      - run: go mod download
+      # Build before getting credentials, so a broken build fails without touching AWS.
+      - run: make build
+
+      - name: Configure AWS credentials
+        id: aws
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_E2E_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_E2E_REGION }}
+          role-session-name: arch-e2e-${{ github.run_id }}
+          # Long enough for the test, the destroy and the sweep.
+          role-duration-seconds: 10800
+
+      # The test destroys what it created when it ends, and keeps its state under
+      # test/data/<run id> when the destroy fails, for the next step.
+      - name: Run the e2e tests
+        run: make teste2e
+        timeout-minutes: 75
+
+      # Retries the destroy for any state the test left behind, e.g. because it timed out.
+      - name: Destroy leftover state
+        if: always() && steps.aws.outcome == 'success'
+        env:
+          TF_IN_AUTOMATION: "1"
+          TF_CLI_CONFIG_FILE: ${{ github.workspace }}/test/.terraformrc
+        run: |
+          shopt -s nullglob
+          # test/.terraformrc points at ../../../bin, relative to the example directory.
+          cd examples/use-cases/bird_photography
+          rc=0
+          for d in "$GITHUB_WORKSPACE"/test/data/*/; do
+            d="${d%/}"
+            [[ -f "$d/tfstate" && -f "$d/terraform.tfvars.json" ]] || continue
+            echo "==> Destroying $d"
+            export TF_DATA_DIR="$d"
+            terraform init -input=false -no-color -backend-config="path=$d/tfstate" || { rc=1; continue; }
+            terraform destroy -auto-approve -input=false -no-color -var-file="$d/terraform.tfvars.json" || rc=1
+          done
+          exit "$rc"
+
+      # The safety net: deletes anything of this run that is still there, and anything of an
+      # older run that died before destroying. It fails the job if it can't delete something.
+      - name: Sweep leftover resources
+        if: always() && steps.aws.outcome == 'success'
+        run: >-
+          bash .github/workflows/scripts/e2e-sweep.sh
+          --apply
+          --run-id "$E2E_RUN_ID"
+          --older-than-hours 6
+          --domain "$E2E_DOMAIN"
+          --hosted-zone-name "$E2E_HOSTED_ZONE_NAME"
+          --orphans
