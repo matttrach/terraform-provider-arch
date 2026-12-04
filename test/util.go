@@ -131,6 +131,36 @@ func RunTargetSuite(targetDir string, language string) (string, error) {
 	return string(out), err
 }
 
+// AssertEmptyPlan fails the test unless a plan of options has no changes, which shows
+// that the provider's output is deterministic and its state matches the code it wrote.
+// The plan is logged when it is not empty.
+func AssertEmptyPlan(t *testing.T, options *terraform.Options) {
+	t.Helper()
+	exitCode, err := terraform.PlanExitCodeE(t, options)
+	if err != nil {
+		t.Errorf("Error running the plan: %s", err)
+		return
+	}
+	if exitCode != 0 {
+		out, _ := terraform.PlanE(t, options)
+		t.Errorf("Expected an empty plan (exit code 0), got exit code %d:\n%s", exitCode, out)
+	}
+}
+
+// Import runs `terraform import <address> <id>` with the variables of options.
+func Import(t *testing.T, options *terraform.Options, address string, id string) (string, error) {
+	t.Helper()
+	// The flags FormatArgs adds must precede the positional arguments.
+	args := append(terraform.FormatArgs(options, "import", "-input=false"), address, id)
+	return terraform.RunTerraformCommandE(t, options, args...)
+}
+
+// StateRemove runs `terraform state rm` on the addresses, leaving the code they generated in place.
+func StateRemove(t *testing.T, options *terraform.Options, addresses ...string) (string, error) {
+	t.Helper()
+	return terraform.RunTerraformCommandE(t, options, append([]string{"state", "rm"}, addresses...)...)
+}
+
 func GetID() string {
 	id := os.Getenv("IDENTIFIER")
 	if id == "" {

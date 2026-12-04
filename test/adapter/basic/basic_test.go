@@ -82,13 +82,7 @@ func TestAdapterBasic(t *testing.T) {
 	}
 
 	// 3. Idempotency: a second plan has no changes.
-	exitCode, err := terraform.PlanExitCodeE(t, terraformOptions)
-	if err != nil {
-		t.Errorf("Error running second plan: %s", err)
-	}
-	if exitCode != 0 {
-		t.Errorf("Expected an empty second plan (exit code 0), got exit code %d", exitCode)
-	}
+	util.AssertEmptyPlan(t, terraformOptions)
 	adapterID, err := terraform.OutputE(t, terraformOptions, "adapter_id")
 	if err != nil {
 		t.Fatalf("Error reading adapter_id: %s", err)

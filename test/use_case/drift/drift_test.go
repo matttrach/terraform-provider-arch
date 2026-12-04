@@ -115,13 +115,7 @@ func TestUseCaseDrift(t *testing.T) {
 			}
 
 			// 4. The plan after the restore is empty.
-			exitCode, err = terraform.PlanExitCodeE(t, terraformOptions)
-			if err != nil {
-				t.Errorf("Error running the plan after the restore: %s", err)
-			}
-			if exitCode != 0 {
-				t.Errorf("Expected an empty plan after the restore (exit code 0), got exit code %d", exitCode)
-			}
+			util.AssertEmptyPlan(t, terraformOptions)
 		})
 	}
 }

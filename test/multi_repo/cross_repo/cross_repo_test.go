@@ -133,13 +133,7 @@ func TestMultiRepoCrossRepo(t *testing.T) {
 	}
 
 	// 3. Idempotency: a second plan has no changes.
-	exitCode, err := terraform.PlanExitCodeE(t, terraformOptions)
-	if err != nil {
-		t.Errorf("Error running second plan: %s", err)
-	}
-	if exitCode != 0 {
-		t.Errorf("Expected an empty second plan (exit code 0), got exit code %d", exitCode)
-	}
+	util.AssertEmptyPlan(t, terraformOptions)
 	for output, want := range map[string]string{
 		"port_id":     "domain/billing/PaymentReader.go#PaymentReader",
 		"adapter_id":  "adapters/PaymentReaderHTTP.go#PaymentReaderHTTP",

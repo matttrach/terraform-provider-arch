@@ -71,13 +71,7 @@ func TestPortBasic(t *testing.T) {
 	}
 
 	// 3. Idempotency: a second plan has no changes.
-	exitCode, err := terraform.PlanExitCodeE(t, terraformOptions)
-	if err != nil {
-		t.Errorf("Error running second plan: %s", err)
-	}
-	if exitCode != 0 {
-		t.Errorf("Expected an empty second plan (exit code 0), got exit code %d", exitCode)
-	}
+	util.AssertEmptyPlan(t, terraformOptions)
 	portID, err := terraform.OutputE(t, terraformOptions, "port_id")
 	if err != nil {
 		t.Fatalf("Error reading port_id: %s", err)
