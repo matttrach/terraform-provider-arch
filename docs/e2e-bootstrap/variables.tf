@@ -32,7 +32,7 @@ variable "budget_email" {
 
 variable "monthly_budget_usd" {
   type        = number
-  description = "Monthly cost budget for the whole test account, in USD."
+  description = "Monthly budget for the costs of resources tagged arch-e2e=true, in USD."
   default     = 25
 }
 
@@ -56,6 +56,6 @@ variable "max_session_duration" {
 
 variable "block_public_s3" {
   type        = bool
-  description = "Whether to turn on S3 Block Public Access for the whole account. The bird app only serves through CloudFront OAC, so it doesn't need public buckets."
+  description = "Whether to turn on S3 Block Public Access for the whole account, which affects every bucket in it. The bird app only serves through CloudFront OAC, so it doesn't need public buckets."
   default     = true
 }

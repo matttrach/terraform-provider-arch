@@ -1,8 +1,17 @@
 # Copyright matttrach 2026
 
-locals {
-  bootstrap = jsondecode(file(var.bootstrap_output_path))
+# The e2e AWS bootstrap (infra/bootstrap) publishes the values the workflow needs as its
+# github_variables output. Reading its state needs AWS credentials that can read the bucket.
+data "terraform_remote_state" "bootstrap" {
+  backend = "s3"
+  config = {
+    bucket = var.bootstrap_state.bucket
+    key    = var.bootstrap_state.key
+    region = var.bootstrap_state.region
+  }
+}
 
+locals {
   # The variables the e2e workflow (.github/workflows/e2e.yml) reads.
   e2e_variable_names = [
     "AWS_E2E_ROLE_ARN",
@@ -12,7 +21,8 @@ locals {
     "E2E_DOMAIN",
   ]
   e2e_variables = {
-    for name in local.e2e_variable_names : name => local.bootstrap.github_variables.value[name]
+    for name in local.e2e_variable_names :
+    name => data.terraform_remote_state.bootstrap.outputs.github_variables[name]
   }
 }
 

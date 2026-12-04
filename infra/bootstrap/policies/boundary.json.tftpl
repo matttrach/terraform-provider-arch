@@ -1,0 +1,234 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "S3E2EBuckets",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::arch-e2e-*",
+        "arn:aws:s3:::arch-e2e-*/*"
+      ]
+    },
+    {
+      "Sid": "LambdaE2EFunctions",
+      "Effect": "Allow",
+      "Action": "lambda:*",
+      "Resource": "arn:aws:lambda:*:${account_id}:function:arch-e2e-*"
+    },
+    {
+      "Sid": "DynamoDBE2ETables",
+      "Effect": "Allow",
+      "Action": "dynamodb:*",
+      "Resource": "arn:aws:dynamodb:*:${account_id}:table/arch-e2e-*"
+    },
+    {
+      "Sid": "CodeBuildE2EProjects",
+      "Effect": "Allow",
+      "Action": "codebuild:*",
+      "Resource": [
+        "arn:aws:codebuild:*:${account_id}:project/arch-e2e-*",
+        "arn:aws:codebuild:*:${account_id}:build/arch-e2e-*"
+      ]
+    },
+    {
+      "Sid": "LogsE2EGroups",
+      "Effect": "Allow",
+      "Action": "logs:*",
+      "Resource": [
+        "arn:aws:logs:*:${account_id}:log-group:arch-e2e-*",
+        "arn:aws:logs:*:${account_id}:log-group:/aws/lambda/arch-e2e-*",
+        "arn:aws:logs:*:${account_id}:log-group:/aws/codebuild/arch-e2e-*"
+      ]
+    },
+    {
+      "Sid": "AccountLevelReads",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListAllMyBuckets",
+        "lambda:ListFunctions",
+        "lambda:GetAccountSettings",
+        "dynamodb:ListTables",
+        "dynamodb:DescribeLimits",
+        "dynamodb:DescribeEndpoints",
+        "codebuild:ListProjects",
+        "codebuild:ListBuilds",
+        "codebuild:ListCuratedEnvironmentImages",
+        "logs:DescribeLogGroups",
+        "route53:ListHostedZones",
+        "route53:ListHostedZonesByName",
+        "route53:GetChange",
+        "cloudfront:ListFunctions",
+        "cloudfront:ListOriginAccessControls",
+        "tag:GetResources",
+        "tag:GetTagKeys",
+        "tag:GetTagValues",
+        "iam:Get*",
+        "iam:List*",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Route53ZoneReads",
+      "Effect": "Allow",
+      "Action": [
+        "route53:GetHostedZone",
+        "route53:ListResourceRecordSets",
+        "route53:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:route53:::hostedzone/${hosted_zone_id}"
+    },
+    {
+      "Sid": "Route53E2ERecords",
+      "Effect": "Allow",
+      "Action": "route53:ChangeResourceRecordSets",
+      "Resource": "arn:aws:route53:::hostedzone/${hosted_zone_id}",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "route53:ChangeResourceRecordSetsNormalizedRecordNames": [
+            "${domain}",
+            "*.${domain}"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "IAMRolesWithBoundary",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:PutRolePermissionsBoundary",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::${account_id}:role/arch-e2e/*",
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::${account_id}:policy/arch-e2e-ci/arch-e2e-boundary"
+        }
+      }
+    },
+    {
+      "Sid": "IAMRoleLifecycle",
+      "Effect": "Allow",
+      "Action": [
+        "iam:DeleteRole",
+        "iam:UpdateRole",
+        "iam:UpdateRoleDescription",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "Resource": "arn:aws:iam::${account_id}:role/arch-e2e/*"
+    },
+    {
+      "Sid": "IAMPassRoleToWorkloads",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::${account_id}:role/arch-e2e/*",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": [
+            "lambda.amazonaws.com",
+            "codebuild.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "IAMPolicies",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+        "iam:TagPolicy",
+        "iam:UntagPolicy"
+      ],
+      "Resource": "arn:aws:iam::${account_id}:policy/arch-e2e/*"
+    },
+    {
+      "Sid": "DenyOutsideRegions",
+      "Effect": "Deny",
+      "NotAction": [
+        "iam:*",
+        "sts:*",
+        "route53:*",
+        "cloudfront:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": [
+            "${region}",
+            "us-east-1"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DenyUntaggedCreates",
+      "Effect": "Deny",
+      "Action": [
+        "lambda:CreateFunction",
+        "codebuild:CreateProject",
+        "cognito-idp:CreateUserPool",
+        "acm:RequestCertificate",
+        "iam:CreateRole",
+        "iam:CreatePolicy"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestTag/arch-e2e": "true"
+        }
+      }
+    },
+    {
+      "Sid": "DenyRemovingTheE2ETag",
+      "Effect": "Deny",
+      "Action": [
+        "lambda:UntagResource",
+        "dynamodb:UntagResource",
+        "cognito-idp:UntagResource",
+        "acm:RemoveTagsFromCertificate",
+        "cloudfront:UntagResource",
+        "logs:UntagResource",
+        "iam:UntagRole",
+        "iam:UntagPolicy"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEquals": {
+          "aws:TagKeys": "arch-e2e"
+        }
+      }
+    },
+    {
+      "Sid": "DenyBoundaryAndCIRoleChanges",
+      "Effect": "Deny",
+      "NotAction": [
+        "iam:Get*",
+        "iam:List*"
+      ],
+      "Resource": [
+        "arn:aws:iam::${account_id}:policy/arch-e2e-ci/*",
+        "arn:aws:iam::${account_id}:role/arch-e2e-ci/*"
+      ]
+    },
+    {
+      "Sid": "DenyRemovingBoundaries",
+      "Effect": "Deny",
+      "Action": [
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:DeleteUserPermissionsBoundary"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

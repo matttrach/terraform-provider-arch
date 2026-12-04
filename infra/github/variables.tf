@@ -12,14 +12,21 @@ variable "repository" {
   default     = "terraform-provider-arch"
 }
 
-variable "bootstrap_output_path" {
-  type        = string
+variable "bootstrap_state" {
+  type = object({
+    bucket = string
+    key    = string
+    region = string
+  })
   description = <<-EOT
-    Path to the output of `terraform output -json` from the e2e AWS bootstrap
-    (docs/e2e-bootstrap/). Its github_variables output becomes the Actions variables. Relative
-    paths are relative to this directory.
+    S3 location of the e2e AWS bootstrap's state (infra/bootstrap/backend.tf). Its
+    github_variables output becomes the Actions variables.
   EOT
-  default     = "../../bootstrap-output.json"
+  default = {
+    bucket = "arch-provider-870"
+    key    = "bootstrap.tfstate"
+    region = "us-east-1"
+  }
 }
 
 variable "e2e_reviewers" {
