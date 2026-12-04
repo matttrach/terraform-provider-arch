@@ -115,7 +115,7 @@ func TestProviderConfigure(t *testing.T) {
 
 func TestProviderResources(t *testing.T) {
 	t.Run("Resources function", func(t *testing.T) {
-		want := []string{"arch_entity", "arch_port", "arch_use_case", "arch_adapter", "arch_composition_root"}
+		want := []string{"arch_entity", "arch_port", "arch_use_case", "arch_adapter", "arch_composition_root", "arch_project"}
 		var got []string
 		for _, newResource := range (&ArchProvider{}).Resources(context.Background()) {
 			res := resource.MetadataResponse{}
