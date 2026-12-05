@@ -669,11 +669,11 @@ resource "terraform_data" "catalog" {
 }
 
 # The site's buildspec. CodeBuild gives the build its role's credentials through the container
-# credentials endpoint, which the generated adapters don't read, so it exports them first. It
-# writes photos.json with Catalog, builds the Astro site from it, indexes the pages for search
-# with Pagefind, syncs the pages to the site bucket (leaving the processor's images/ alone) and
-# invalidates CloudFront's cache. The infrastructure sets SITE_URL, which the sitemap and the
-# structured data use, SITE_BUCKET and SITE_DISTRIBUTION_ID.
+# credentials endpoint, which the generated adapters read. It writes photos.json with Catalog,
+# builds the Astro site from it, indexes the pages for search with Pagefind, syncs the pages to
+# the site bucket (leaving the processor's images/ alone) and invalidates CloudFront's cache. The
+# infrastructure sets SITE_URL, which the sitemap and the structured data use, SITE_BUCKET and
+# SITE_DISTRIBUTION_ID.
 resource "file_local" "buildspec" {
   directory   = file_local_directory.site.path
   name        = "buildspec.yml"
@@ -689,7 +689,6 @@ resource "file_local" "buildspec" {
           nodejs: 24
       build:
         commands:
-          - eval "$(aws configure export-credentials --format env)"
           - node catalog.mjs '{}' > photos.json
           - npm install --no-audit --no-fund
           - npm run build
