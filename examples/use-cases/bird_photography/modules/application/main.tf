@@ -670,9 +670,10 @@ resource "terraform_data" "catalog" {
 
 # The site's buildspec. CodeBuild gives the build its role's credentials through the container
 # credentials endpoint, which the generated adapters don't read, so it exports them first. It
-# writes photos.json with Catalog, builds the Astro site from it, syncs the pages to the site
-# bucket (leaving the processor's images/ alone) and invalidates CloudFront's cache. The
-# infrastructure sets SITE_BUCKET and SITE_DISTRIBUTION_ID.
+# writes photos.json with Catalog, builds the Astro site from it, indexes the pages for search
+# with Pagefind, syncs the pages to the site bucket (leaving the processor's images/ alone) and
+# invalidates CloudFront's cache. The infrastructure sets SITE_URL, which the sitemap and the
+# structured data use, SITE_BUCKET and SITE_DISTRIBUTION_ID.
 resource "file_local" "buildspec" {
   directory   = file_local_directory.site.path
   name        = "buildspec.yml"
@@ -692,6 +693,7 @@ resource "file_local" "buildspec" {
           - node catalog.mjs '{}' > photos.json
           - npm install --no-audit --no-fund
           - npm run build
+          - npx pagefind --site dist
           - aws s3 sync dist/ "s3://$SITE_BUCKET/" --delete --exclude "images/*"
           - aws cloudfront create-invalidation --distribution-id "$SITE_DISTRIBUTION_ID" --paths "/*"
   EOT

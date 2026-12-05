@@ -5,16 +5,20 @@
 import { readFileSync } from "node:fs";
 
 // The build runs in the site directory, beside photos.json.
-export const photos = JSON.parse(readFileSync("photos.json", "utf8")).photos.sort((a, b) =>
-  (a.title ?? "").localeCompare(b.title ?? ""),
-);
+export const photos = JSON.parse(
+  readFileSync("photos.json", "utf8"),
+).photos.sort((a, b) => (a.title ?? "").localeCompare(b.title ?? ""));
 
 // species groups the photos by species_slug, sorted by species name.
 export function species() {
   const groups = new Map();
   for (const photo of photos) {
     if (!groups.has(photo.species_slug)) {
-      groups.set(photo.species_slug, { slug: photo.species_slug, name: photo.species, photos: [] });
+      groups.set(photo.species_slug, {
+        slug: photo.species_slug,
+        name: photo.species,
+        photos: [],
+      });
     }
     groups.get(photo.species_slug).photos.push(photo);
   }
@@ -29,4 +33,25 @@ export function image(photo, variant) {
     height: photo[`${variant}_height`],
     alt: photo.title,
   };
+}
+
+// keywords returns a photo's keywords, which the record holds as a JSON array.
+export function keywords(photo) {
+  try {
+    const list = JSON.parse(photo.keywords ?? "[]");
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+// paths returns the path of every page: the home page, then each species page and its photos.
+export function paths() {
+  return [
+    "/",
+    ...species().flatMap((s) => [
+      `/birds/${s.slug}/`,
+      ...s.photos.map((photo) => `/birds/${s.slug}/${photo.photo_id}/`),
+    ]),
+  ];
 }

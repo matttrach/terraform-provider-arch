@@ -10,7 +10,7 @@ export function getStaticPaths() {
 const { s } = Astro.props;
 ---
 
-<Layout title={s.name}>
+<Layout title={s.name} description={`Photographs of the ${s.name}.`}>
   <ul class="grid">
     {
       s.photos.map((photo) => (

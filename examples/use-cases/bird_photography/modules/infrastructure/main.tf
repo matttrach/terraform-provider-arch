@@ -517,6 +517,12 @@ resource "aws_codebuild_project" "site" {
       }
     }
 
+    # The site's address, which its sitemap and structured data link to.
+    environment_variable {
+      name  = "SITE_URL"
+      value = "https://${aws_cloudfront_distribution.site.domain_name}"
+    }
+
     # Where the buildspec publishes the site.
     environment_variable {
       name  = "SITE_BUCKET"

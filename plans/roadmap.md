@@ -260,6 +260,12 @@ flowchart LR
 - Pagefind index + search bar.
 - Infra: ACM (us-east-1) + Route53 on the hosted zone.
 - **E2E:** on the custom domain, the sitemap lists the photo, the JSON-LD parses and Pagefind finds "lark".
+- Split in two: M26a (SEO and search) needs no new AWS permissions; M26b (the custom domain) needs an ACM grant in the e2e boundary and a bootstrap apply.
+- **As built (M26a):**
+  - No provider change. The site's sources gain hand-written Astro endpoints for `sitemap.xml` (every page, with an image entry for each photo's full image) and `robots.txt` (allow all, with the sitemap's address). The photo page has `ImageObject` JSON-LD (name, caption, absolute content and thumbnail URLs, width, height, keywords) and shows the description and keywords. Every page has a description, a canonical link and the Pagefind search box at the top.
+  - Absolute URLs come from Astro's `site`, which `astro.config.mjs` reads from `SITE_URL`. The infrastructure sets it in the CodeBuild environment to the distribution's address (the custom domain in M26b).
+  - The buildspec runs `npx pagefind --site dist` (Pagefind is pinned in `package.json`) after the Astro build, so the sync publishes the index and the search UI under `/pagefind/`. Pagefind indexes each page's `main`.
+  - E2E: the `site` subtest also checks the photo page's JSON-LD, that the sitemap lists the photo page and its full image, that robots.txt points to the sitemap, and that a search for "lark" through the published index finds the photo page. The search runs `test/e2e/testdata/pagefind_search.mjs` with node, which loads the site's `pagefind.js` the way the search box does.
 
 ### M27: Upload page → `v0.22.0`
 - Generated upload page: Cognito SRP login, drag-and-drop, presigned POST.
@@ -311,10 +317,10 @@ flowchart LR
 | M20 S3 events and DynamoDB | v0.15.0 | Merged |
 | M21 Image metadata | v0.16.0 | Merged |
 | M22 Image transforms | v0.17.0 | Merged |
-| M23 Static-site build trigger | v0.18.0 | In review |
-| M24 Site data | v0.19.0 | In review |
-| M25 Astro site + CloudFront | v0.20.0 | In review |
-| M26 SEO, custom domain, search | v0.21.0 | Not started |
+| M23 Static-site build trigger | v0.18.0 | Merged |
+| M24 Site data | v0.19.0 | Merged |
+| M25 Astro site + CloudFront | v0.20.0 | Merged |
+| M26 SEO, custom domain, search | v0.21.0 | In progress (M26a SEO and search in review) |
 | M27 Upload page | v0.22.0 | Not started |
 | M28 Hardening | v0.23.0 | In progress (container credentials in review) |
 | M29 Release candidates | v1.0.0 | Not started |
