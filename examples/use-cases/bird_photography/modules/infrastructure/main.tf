@@ -201,23 +201,31 @@ resource "aws_lambda_function_url" "function" {
 }
 
 # A public function URL needs both permissions: invoking the URL, and invoking the function
-# through it.
+# through it. Recent AWS provider versions add both themselves when they create a URL with
+# authorization_type NONE, as FunctionURLAllowPublicAccess and FunctionURLAllowInvokeAction,
+# and leave them behind on destroy; older ones don't. So these use their own statement ids,
+# and wait for the URL: two concurrent changes to a function's policy fail with a conflict.
 resource "aws_lambda_permission" "url" {
   for_each               = local.public_functions
-  statement_id           = "FunctionURLAllowPublicAccess"
+  statement_id           = "ArchFunctionURLPublicAccess"
   action                 = "lambda:InvokeFunctionUrl"
   function_name          = aws_lambda_function.function[each.key].function_name
   principal              = "*"
   function_url_auth_type = "NONE"
+
+  depends_on = [aws_lambda_function_url.function]
 }
 
 resource "aws_lambda_permission" "invoke" {
   for_each                 = local.public_functions
-  statement_id             = "FunctionURLAllowInvokeAction"
+  statement_id             = "ArchFunctionURLInvoke"
   action                   = "lambda:InvokeFunction"
   function_name            = aws_lambda_function.function[each.key].function_name
   principal                = "*"
   invoked_via_function_url = true
+
+  # After the other permission too, for the same reason.
+  depends_on = [aws_lambda_permission.url]
 }
 
 # The photo table holds a record of each photo, by photo_id.
