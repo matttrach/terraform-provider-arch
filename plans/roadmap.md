@@ -248,6 +248,12 @@ flowchart LR
 - A buildspec that syncs to the public bucket.
 - Infra: CloudFront + OAC + rewrite function.
 - **E2E:** `/birds/horned-lark/` returns 200 with the image.
+- **As built:**
+  - No provider change. The site's sources (`package.json` pinning Astro, `astro.config.mjs`, a layout, the home, species and photo pages, and `photos.mjs`, which reads `photos.json`) live in the example's application module and are written into `site/` with a `file_local` per file (`fileset`), beside the M24 buildspec and `catalog.mjs`. They're hand-written, since non-code files aren't arch's job.
+  - The buildspec writes `photos.json` with `Catalog`, runs `npm install` and `astro build`, syncs `dist/` to the site bucket (deleting stale pages but never `images/`) and invalidates the distribution. The M24 check that the list is non-empty is gone: the e2e checks the pages instead.
+  - Infra: the images bucket is also the site bucket. A CloudFront distribution (default domain, `PriceClass_100`, the managed CachingOptimized policy) reads it through an origin access control, with a bucket policy that allows only that distribution. A viewer-request CloudFront function maps `/x/` and `/x` to `/x/index.html`. The CodeBuild role may list, get, put and delete the bucket's objects, and invalidate the distribution, and its environment gets `SITE_BUCKET` and `SITE_DISTRIBUTION_ID`. New output `site_url`. The custom domain and its certificate are M26.
+  - The e2e boundary gets `CloudFrontE2ESite`: CloudFront on distributions, origin access controls and `arch-e2e-*` functions, without a tag condition (see `docs/e2e-bootstrap.md`). It needs a bootstrap apply.
+  - E2E: the `site` subtest fetches the home, species (with and without the trailing slash) and photo pages through CloudFront until they show the photo's image and alt text, then fetches each WebP variant.
 
 ### M26: SEO, custom domain, search → `v0.21.0`
 - `ImageObject` JSON-LD, alt text, `sitemap.xml`, robots.txt.
@@ -304,7 +310,7 @@ flowchart LR
 | M22 Image transforms | v0.17.0 | Merged |
 | M23 Static-site build trigger | v0.18.0 | In review |
 | M24 Site data | v0.19.0 | In review |
-| M25 Astro site + CloudFront | v0.20.0 | Not started |
+| M25 Astro site + CloudFront | v0.20.0 | In review |
 | M26 SEO, custom domain, search | v0.21.0 | Not started |
 | M27 Upload page | v0.22.0 | Not started |
 | M28 Hardening | v0.23.0 | Not started |

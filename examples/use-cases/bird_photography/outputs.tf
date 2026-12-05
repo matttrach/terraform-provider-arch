@@ -37,3 +37,8 @@ output "build_project" {
   description = "The name of the site's CodeBuild project. Uploading a JPEG under uploads/ in the originals bucket starts a build of it, unless one is in progress."
   value       = module.infrastructure.build_project
 }
+
+output "site_url" {
+  description = "The site's URL. Each site build publishes a page per species at /birds/<species_slug>/ and per photo at /birds/<species_slug>/<photo_id>/."
+  value       = module.infrastructure.site_url
+}
