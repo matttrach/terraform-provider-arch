@@ -240,7 +240,7 @@ flowchart LR
 - **E2E:** the build succeeds only if `Catalog` lists the uploaded photo.
 - **As built:**
   - `arch_composition_root`'s `bundle` is now set for a `cli` entry too: the same esbuild command, with a null `handler` and no `dependencies` installed (they're for Lambda). `TestCompositionRootCLI` bundles the program and runs it alone with plain node; `TestCompositionRootLambdaHTTP` expects a cli bundle without a handler.
-  - bird_photography: `ListPhotos` (PhotoTable `List`, scenarios `core_listed` and `core_unreadable`) and `Catalog`, bound to `PhotoRecords`. `terraform_data.catalog` bundles it and copies it into `site/`, made by `file_local_directory`, beside a `file_local` `buildspec.yml`. The site source zip is that directory. The buildspec (Node 24 on `standard:8.0`) exports the role's credentials with `aws configure export-credentials`, since the generated adapters only read credentials from the environment, runs `node catalog.mjs '{}'` and fails unless the list is non-empty. The project's environment comes from the `PhotoRecords` environment output.
+  - bird_photography: `ListPhotos` (PhotoTable `List`, scenarios `core_listed` and `core_unreadable`) and `Catalog`, bound to `PhotoRecords`. `terraform_data.catalog` bundles it and copies it into `site/`, made by `file_local_directory`, beside a `file_local` `buildspec.yml`. The site source zip is that directory. The buildspec (Node 24 on `standard:8.0`) exports the role's credentials with `aws configure export-credentials`, since the generated adapters only read credentials from the environment (until M28, which reads the container credentials endpoint and drops the export), runs `node catalog.mjs '{}'` and fails unless the list is non-empty. The project's environment comes from the `PhotoRecords` environment output.
   - Fix: staging skips target entries removed while it copies them. Terraform destroys resources concurrently, so a `terraform_data` provisioner deleting `dist/` made an arch resource fail with "failed to copy repository to staging".
 
 ### M25: Astro site + CloudFront → `v0.20.0`
@@ -282,7 +282,7 @@ flowchart LR
 - A compatibility policy doc (what 1.x promises about schema and generated code).
 - The AWS adapter kinds read the container credentials endpoint (CodeBuild, ECS, EKS Pod Identity) when the environment has no credentials, so a build needs no `aws configure export-credentials`.
 
-**As built (so far):** the AWS-signing kinds (`aws_dynamodb_repository`, `aws_s3_image_metadata`, `aws_s3_image_transform`, `aws_s3_presign`, `aws_codebuild_trigger`) share a `#credentials()` method. It uses `AWS_ACCESS_KEY_ID` and the rest of the environment when set, as before. Otherwise it fetches `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` from `169.254.170.2`, or `AWS_CONTAINER_CREDENTIALS_FULL_URI` (HTTPS or a local host only) with `AWS_CONTAINER_AUTHORIZATION_TOKEN` or `_TOKEN_FILE`, and keeps the credentials until 5 minutes before they expire. `aws_s3_presign` takes a `fetch` as its third constructor argument for it. Each kind's generated spec has a shared "container credentials" block, and mutations of the method fail it. The bird example's buildspec still exports the credentials until a release has this.
+**As built (so far):** the AWS-signing kinds (`aws_dynamodb_repository`, `aws_s3_image_metadata`, `aws_s3_image_transform`, `aws_s3_presign`, `aws_codebuild_trigger`) share a `#credentials()` method. It uses `AWS_ACCESS_KEY_ID` and the rest of the environment when set, as before. Otherwise it fetches `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` from `169.254.170.2`, or `AWS_CONTAINER_CREDENTIALS_FULL_URI` (HTTPS or a local host only) with `AWS_CONTAINER_AUTHORIZATION_TOKEN` or `_TOKEN_FILE`, and keeps the credentials until 5 minutes before they expire. `aws_s3_presign` takes a `fetch` as its third constructor argument for it. Each kind's generated spec has a shared "container credentials" block, and mutations of the method fail it. The bird example's buildspec no longer exports the credentials, so the e2e build exercises the endpoint.
 
 ### M29: Release candidates → `v1.0.0`
 - Tag `v1.0.0-rc.N` until the full bird e2e passes on **3 nightly runs in a row**, then tag **`v1.0.0`**.
@@ -322,5 +322,5 @@ flowchart LR
 | M25 Astro site + CloudFront | v0.20.0 | Merged |
 | M26 SEO, custom domain, search | v0.21.0 | In progress (M26a SEO and search in review) |
 | M27 Upload page | v0.22.0 | Not started |
-| M28 Hardening | v0.23.0 | In progress (container credentials in review) |
+| M28 Hardening | v0.23.0 | In progress (container credentials merged) |
 | M29 Release candidates | v1.0.0 | Not started |
