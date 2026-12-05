@@ -5,6 +5,8 @@ package arch_adapter
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -86,6 +88,23 @@ func environment(data adapterResourceModel) types.Map {
 	return types.MapValueMust(types.StringType, values)
 }
 
+// dependencies is the npm packages the adapter loads at run time, by name, with their versions. Like
+// the environment, it is unknown until the kind is known and null without a kind.
+func dependencies(data adapterResourceModel) types.Map {
+	if data.Kind.IsUnknown() {
+		return types.MapUnknown(types.StringType)
+	}
+	k, ok := kinds.Get(data.Kind.ValueString())
+	if data.Kind.IsNull() || !ok {
+		return types.MapNull(types.StringType)
+	}
+	values := map[string]attr.Value{}
+	for name, version := range k.Dependencies {
+		values[name] = types.StringValue(version)
+	}
+	return types.MapValueMust(types.StringType, values)
+}
+
 func kindLanguageError(language string) string {
 	return fmt.Sprintf("kind is only supported for TypeScript targets, and the provider's language is %q", language)
 }
@@ -118,6 +137,13 @@ func kindDescription() string {
 				env = append(env, fmt.Sprintf("`%s` (%s)", e.Key, strings.TrimSuffix(e.Description, ".")))
 			}
 			fmt.Fprintf(&b, " Environment: %s.", strings.Join(env, ", "))
+		}
+		if len(k.Dependencies) > 0 {
+			var deps []string
+			for _, name := range slices.Sorted(maps.Keys(k.Dependencies)) {
+				deps = append(deps, fmt.Sprintf("`%s` %s", name, k.Dependencies[name]))
+			}
+			fmt.Fprintf(&b, " Dependencies: %s.", strings.Join(deps, ", "))
 		}
 		b.WriteString("\n")
 	}

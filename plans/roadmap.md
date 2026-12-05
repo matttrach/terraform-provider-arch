@@ -213,6 +213,13 @@ flowchart LR
 - arm64 native packaging.
 - Infra: public bucket.
 - **E2E:** 3 variants exist under `images/horned-lark/`, with no GPS data.
+- **As built:**
+  - The kind is `aws_s3_image_transform`. `Transform(bucket, key, photo) -> map(string)` gets the original with a signed S3 GetObject, and for each variant rotates it upright, shrinks it without enlarging, encodes WebP with no metadata (sharp's default, so no EXIF, GPS or XMP; sharp converts to sRGB rather than keeping the ICC profile) and puts it at `<key_prefix><species_slug>/<photo_id>-<variant>.webp` with an immutable `Cache-Control`. It returns `photo` plus `<variant>_key`, `_width` and `_height`. Settings `variants` (default `thumb:400,medium:1200,full:2400`), `quality` (80), `key_prefix` (`images/`), `fallback_slug` (`bird`); environment `<NAME>_BUCKET` for the destination.
+  - sharp is loaded with `await import(name)`, so esbuild leaves it out, and the spec injects a fake resize, so the target project doesn't need sharp.
+  - The npm runtime dependency mechanism: kinds declare `Dependencies` (sharp 0.35.6, from the catalog), shown in `arch_adapter`'s computed `dependencies`. `arch_composition_root` takes an optional `dependencies` map (checked as npm names and exact versions), and for a Lambda entry its `bundle` ends with an `npm install --prefix dist/<Name> --omit=dev --os=linux --cpu=arm64 --libc=glibc`, so the zip has the arm64 binaries whatever the build host is.
+  - Example `adapter_s3_image_transform` and acceptance test `TestAdapterS3ImageTransform`.
+  - bird_photography: the `ImageResizer` port and `PhotoImages` adapter. `ProcessPhoto` describes, transforms, then records the transformed photo; new scenario `core_unresizable`. Infra: the `<name>-images` bucket (private for now; CloudFront serves it in M25), `s3:PutObject` on `images/*`, and the processor gets 2048 MB and 60 seconds.
+  - E2E: the test JPEG is 1600x1200 with an EXIF GPS position. The record has each variant's key and size (thumb 400, medium 1200, full 1600, as it isn't enlarged), and each WebP in the images bucket has the right content type and cache control, the right width, and no EXIF or XMP chunk.
 
 ### M23: Static-site build trigger → `v0.18.0`
 - `aws_codebuild_trigger` kind (start a build only if idle).
@@ -281,8 +288,8 @@ flowchart LR
 | M18 S3 presign kind | v0.13.0 | Merged |
 | M19 Cognito auth kind | v0.14.0 | Merged |
 | M20 S3 events and DynamoDB | v0.15.0 | Merged |
-| M21 Image metadata | v0.16.0 | In review |
-| M22 Image transforms | v0.17.0 | Not started |
+| M21 Image metadata | v0.16.0 | Merged |
+| M22 Image transforms | v0.17.0 | In review |
 | M23 Static-site build trigger | v0.18.0 | Not started |
 | M24 Whole-file templates | v0.19.0 | Not started |
 | M25 Astro site + CloudFront | v0.20.0 | Not started |

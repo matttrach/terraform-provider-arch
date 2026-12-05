@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/matttrach/terraform-provider-arch/internal/catalog"
 	cc "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 )
 
@@ -52,6 +53,46 @@ func TestAdapterResourceSchemaKind(t *testing.T) {
 	}
 	if a, ok := s.Attributes["environment"].(schema.MapAttribute); !ok || !a.IsComputed() || a.IsOptional() {
 		t.Errorf("expected environment to be a computed map")
+	}
+	if a, ok := s.Attributes["dependencies"].(schema.MapAttribute); !ok || !a.IsComputed() || a.IsOptional() {
+		t.Errorf("expected dependencies to be a computed map")
+	}
+}
+
+func TestAdapterResourceModifyPlanDependencies(t *testing.T) {
+	stringMap := tftypes.Map{ElementType: tftypes.String}
+	testCases := []struct {
+		name string
+		data map[string]string
+		want types.Map
+	}{
+		{"No kind has no dependencies", adapterData(defaultID), types.MapNull(types.StringType)},
+		{"An unknown kind has unknown dependencies", withKind(adapterData(defaultID), ""), types.MapUnknown(types.StringType)},
+		{"A kind without dependencies has none", kindData(defaultID, nil), types.MapValueMust(types.StringType, map[string]attr.Value{})},
+		{"aws_s3_image_transform depends on sharp", withKind(kindData(defaultID, nil), "aws_s3_image_transform"),
+			types.MapValueMust(types.StringType, map[string]attr.Value{"sharp": types.StringValue(catalog.Sharp)})},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFit("typescript", nil)
+			raw := withAttribute(t, getObjectValue(t, tc.data, getFragmentsValue(t, nil), true), "dependencies",
+				tftypes.NewValue(stringMap, tftypes.UnknownValue))
+			s := getResourceSchema().Schema
+			resp := resource.ModifyPlanResponse{Plan: tfsdk.Plan{Raw: raw.Copy(), Schema: s}}
+			r.ModifyPlan(context.Background(), resource.ModifyPlanRequest{
+				Config: tfsdk.Config{Raw: raw, Schema: s},
+				Plan:   tfsdk.Plan{Raw: raw, Schema: s},
+				State:  tfsdk.State{Raw: tftypes.NewValue(getAttributeTypes(), nil), Schema: s},
+			}, &resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("ModifyPlan() errors: %v", resp.Diagnostics)
+			}
+			var got types.Map
+			resp.Diagnostics.Append(resp.Plan.GetAttribute(context.Background(), path.Root("dependencies"), &got)...)
+			if !got.Equal(tc.want) {
+				t.Errorf("expected dependencies %v, got %v", tc.want, got)
+			}
+		})
 	}
 }
 

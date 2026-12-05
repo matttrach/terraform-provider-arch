@@ -1,19 +1,27 @@
 locals {
-  # Each Lambda function, by key: its bundle, and the variables its environment sets.
+  # Each Lambda function, by key: its bundle, the variables its environment sets, and its size.
   functions = {
     api = {
       bundle    = var.api
       variables = {}
+      memory    = 256
+      timeout   = 10
     }
     uploads = {
       bundle = var.uploads
       # The upload signer's adapters name the variables they read by key; the infrastructure
       # gives each one its value.
       variables = { for key, name in var.uploads.environment : name => local.settings[key] }
+      memory    = 256
+      timeout   = 10
     }
     processor = {
-      bundle    = var.processor
-      variables = { for key, name in var.processor.environment : name => local.settings[key] }
+      bundle = var.processor
+      # The processor's bucket is the one it publishes images to.
+      variables = { for key, name in var.processor.environment : name => merge(local.settings, { bucket = aws_s3_bucket.images.bucket })[key] }
+      # Decoding a large photo and encoding three WebP images needs memory, and memory brings CPU.
+      memory  = 2048
+      timeout = 60
     }
   }
   # The functions browsers call through a public function URL. S3 invokes the processor.
@@ -159,8 +167,8 @@ resource "aws_lambda_function" "function" {
   handler          = each.value.bundle.handler
   filename         = each.value.bundle.zip_path
   source_code_hash = each.value.bundle.zip_sha256
-  timeout          = 10
-  memory_size      = 256
+  timeout          = each.value.timeout
+  memory_size      = each.value.memory
 
   dynamic "environment" {
     for_each = length(each.value.variables) > 0 ? [each.value.variables] : []
@@ -223,7 +231,22 @@ resource "aws_dynamodb_table" "photos" {
   }
 }
 
-# The processor writes the record of each original.
+# The images bucket holds the web images the processor publishes of each original, under
+# images/. It is private for now; the website serves it through CloudFront.
+resource "aws_s3_bucket" "images" {
+  bucket        = "${var.name}-images"
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_public_access_block" "images" {
+  bucket                  = aws_s3_bucket.images.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# The processor reads each original, publishes its images and writes its record.
 data "aws_iam_policy_document" "processor" {
   statement {
     actions   = ["dynamodb:PutItem"]
@@ -232,6 +255,10 @@ data "aws_iam_policy_document" "processor" {
   statement {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.originals.arn}/uploads/*"]
+  }
+  statement {
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.images.arn}/images/*"]
   }
 }
 

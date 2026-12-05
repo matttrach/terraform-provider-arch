@@ -5,7 +5,9 @@ package arch_composition_root
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -19,6 +21,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/kinds"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/fragment"
 	"github.com/matttrach/terraform-provider-arch/internal/provider/names"
@@ -28,11 +31,12 @@ import (
 )
 
 var (
-	_ resource.Resource                 = &compositionRootResource{}
-	_ resource.ResourceWithConfigure    = &compositionRootResource{}
-	_ resource.ResourceWithModifyPlan   = &compositionRootResource{}
-	_ resource.ResourceWithImportState  = &compositionRootResource{}
-	_ resource.ResourceWithUpgradeState = &compositionRootResource{}
+	_ resource.Resource                   = &compositionRootResource{}
+	_ resource.ResourceWithConfigure      = &compositionRootResource{}
+	_ resource.ResourceWithModifyPlan     = &compositionRootResource{}
+	_ resource.ResourceWithValidateConfig = &compositionRootResource{}
+	_ resource.ResourceWithImportState    = &compositionRootResource{}
+	_ resource.ResourceWithUpgradeState   = &compositionRootResource{}
 )
 
 func NewCompositionRootResource() resource.Resource {
@@ -58,13 +62,14 @@ type entryModel struct {
 }
 
 type compositionRootResourceModel struct {
-	ID        types.String `tfsdk:"id"`
-	Name      types.String `tfsdk:"name"`
-	UseCases  types.List   `tfsdk:"use_cases"`
-	Entry     types.Object `tfsdk:"entry"`
-	Bundle    types.Object `tfsdk:"bundle"`
-	Fragments types.List   `tfsdk:"fragments"`
-	Drift     types.List   `tfsdk:"drift"`
+	ID           types.String `tfsdk:"id"`
+	Name         types.String `tfsdk:"name"`
+	UseCases     types.List   `tfsdk:"use_cases"`
+	Entry        types.Object `tfsdk:"entry"`
+	Bundle       types.Object `tfsdk:"bundle"`
+	Dependencies types.Map    `tfsdk:"dependencies"`
+	Fragments    types.List   `tfsdk:"fragments"`
+	Drift        types.List   `tfsdk:"drift"`
 }
 
 func (r *compositionRootResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -153,11 +158,21 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 			},
 			"fragments": fragment.ListAttribute(),
 			"drift":     fragment.DriftAttribute(),
+			"dependencies": schema.MapAttribute{
+				ElementType: types.StringType,
+				MarkdownDescription: "The npm packages the bundle loads at run time instead of inlining them, by name, with " +
+					"exact versions, usually `merge(arch_adapter.<x>.dependencies, ...)` over the bound adapters. With a " +
+					"`lambda_http` or `lambda_s3_event` entry, `bundle.command` installs them into `dist/<Name>/node_modules` " +
+					"for Lambda on Linux arm64 (`architectures = [\"arm64\"]`), so zip the whole `dist/<Name>` directory. " +
+					"Ignored for any other entry.",
+				Optional: true,
+			},
 			"bundle": schema.SingleNestedAttribute{
 				MarkdownDescription: "How to bundle a `lambda_http` or `lambda_s3_event` entry into the single file AWS Lambda runs, with esbuild " +
 					"(a development dependency of the scaffolded project); null for any other entry. Run `command` in the " +
-					"target after `npm install`, zip `out_file`, and set the function's handler to `handler` (runtime " +
-					"`nodejs24.x`). Paths are relative to the target and use forward slashes.",
+					"target after `npm install`, zip `out_file` (or its directory, `dist/<Name>`, with `dependencies`), and " +
+					"set the function's handler to `handler` (runtime `nodejs24.x`). Paths are relative to the target and " +
+					"use forward slashes.",
 				Computed: true,
 				Attributes: map[string]schema.Attribute{
 					"entry_point": schema.StringAttribute{
@@ -173,7 +188,7 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 						Computed:            true,
 					},
 					"command": schema.StringAttribute{
-						MarkdownDescription: "The command that writes `out_file`, run in the target.",
+						MarkdownDescription: "The command that writes `out_file`, and installs `dependencies` beside it, run in the target.",
 						Computed:            true,
 					},
 				},
@@ -458,7 +473,8 @@ var bundleAttrTypes = map[string]attr.Type{
 }
 
 // bundle says how to bundle the composition root's Lambda entry with esbuild. It is unknown
-// until the name and the entry's kind are known, and null unless the entry runs on Lambda.
+// until the name, the entry's kind and the dependencies are known, and null unless the entry
+// runs on Lambda.
 func bundle(data compositionRootResourceModel) types.Object {
 	if data.Name.IsUnknown() || data.Entry.IsUnknown() {
 		return types.ObjectUnknown(bundleAttrTypes)
@@ -471,17 +487,71 @@ func bundle(data compositionRootResourceModel) types.Object {
 	if !ir.EntryIsLambda(entryKind(data)) {
 		return types.ObjectNull(bundleAttrTypes)
 	}
+	packages, known := installPackages(data.Dependencies)
+	if !known {
+		return types.ObjectUnknown(bundleAttrTypes)
+	}
 	name := data.Name.ValueString()
 	entryPoint := "app/" + name + ".ts"
 	outFile := "dist/" + name + "/index.mjs"
 	command := "npx --no esbuild " + entryPoint + " --bundle --platform=node --target=node24 --format=esm " +
 		"--main-fields=module,main --outfile=" + outFile
+	if len(packages) > 0 {
+		// The packages are for Lambda (Linux, arm64, glibc), whatever machine bundles them, and the
+		// directory gets no package.json, so the bundle stays an ES module by its .mjs extension.
+		command += " && npm install --prefix dist/" + name + " --no-save --no-package-lock --omit=dev " +
+			"--os=linux --cpu=arm64 --libc=glibc " + strings.Join(packages, " ")
+	}
 	return types.ObjectValueMust(bundleAttrTypes, map[string]attr.Value{
 		"entry_point": types.StringValue(entryPoint),
 		"out_file":    types.StringValue(outFile),
 		"handler":     types.StringValue("index.handler"),
 		"command":     types.StringValue(command),
 	})
+}
+
+// dependenciesPath is the path of the dependencies attribute.
+var dependenciesPath = path.Root("dependencies")
+
+// ValidateConfig checks each known dependency is an npm package with an exact version, so the
+// bundle command installs exactly what the adapters were written against.
+func (r *compositionRootResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var deps types.Map
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, dependenciesPath, &deps)...)
+	if resp.Diagnostics.HasError() || deps.IsNull() || deps.IsUnknown() {
+		return
+	}
+	elements := deps.Elements()
+	for _, name := range slices.Sorted(maps.Keys(elements)) {
+		version, ok := elements[name].(types.String)
+		if !ok || version.IsNull() || version.IsUnknown() {
+			continue
+		}
+		if err := kinds.NpmDependency(name, version.ValueString()); err != nil {
+			resp.Diagnostics.AddAttributeError(dependenciesPath.AtMapKey(name), "Invalid Composition Root Dependencies", err.Error())
+		}
+	}
+}
+
+// installPackages are the dependencies as sorted `name@version` arguments to npm install, and
+// whether they are known. Invalid ones, which ValidateConfig rejects, are left out.
+func installPackages(deps types.Map) ([]string, bool) {
+	if deps.IsUnknown() {
+		return nil, false
+	}
+	elements := deps.Elements()
+	var packages []string
+	for _, name := range slices.Sorted(maps.Keys(elements)) {
+		version, ok := elements[name].(types.String)
+		if !ok || version.IsUnknown() {
+			return nil, false
+		}
+		if version.IsNull() || kinds.NpmDependency(name, version.ValueString()) != nil {
+			continue
+		}
+		packages = append(packages, name+"@"+version.ValueString())
+	}
+	return packages, true
 }
 
 // ImportState imports a composition root by its `id`, `cmd/<name>/main.go#<Name> (Go) or app/<Name>.ts#<Name> (TypeScript)`.

@@ -111,6 +111,59 @@ func TestCompositionRootResourceSchema(t *testing.T) {
 			t.Errorf("expected bundle.%s to be computed", computed)
 		}
 	}
+	if a, ok := r.Schema.Attributes["dependencies"].(schema.MapAttribute); !ok || !a.IsOptional() || a.IsComputed() {
+		t.Errorf("expected dependencies to be an optional map, got %#v", r.Schema.Attributes["dependencies"])
+	}
+}
+
+// dependenciesValue is a dependencies map; nil is null, and a value of "" is unknown.
+func dependenciesValue(deps map[string]string) tftypes.Value {
+	stringMap := tftypes.Map{ElementType: tftypes.String}
+	if deps == nil {
+		return tftypes.NewValue(stringMap, nil)
+	}
+	values := map[string]tftypes.Value{}
+	for name, version := range deps {
+		values[name] = tftypes.NewValue(tftypes.String, version)
+		if version == "" {
+			values[name] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+		}
+	}
+	return tftypes.NewValue(stringMap, values)
+}
+
+func TestCompositionRootResourceValidateConfig(t *testing.T) {
+	testCases := []struct {
+		name string
+		deps tftypes.Value
+		errs []string
+	}{
+		{"No dependencies", dependenciesValue(nil), nil},
+		{"Unknown dependencies", tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, tftypes.UnknownValue), nil},
+		{"An unknown version", dependenciesValue(map[string]string{"sharp": ""}), nil},
+		{"Exact versions", dependenciesValue(map[string]string{"sharp": "0.35.6", "@scope/pkg": "1.2.3-rc.1"}), nil},
+		{"A range", dependenciesValue(map[string]string{"sharp": "^0.35.6"}), []string{"Invalid Composition Root Dependencies"}},
+		{"A shell word", dependenciesValue(map[string]string{"sharp;rm": "0.35.6"}), []string{"Invalid Composition Root Dependencies"}},
+		{"Two bad entries", dependenciesValue(map[string]string{"A": "1.0.0", "b": "latest"}),
+			[]string{"Invalid Composition Root Dependencies", "Invalid Composition Root Dependencies"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := withAttribute(t, getEntryObjectValue(t, defaultID, rootName, defaultWirings, []string{"lambda_http", "IssueRefund"},
+				getFragmentsValue(t, nil), true), "dependencies", tc.deps)
+			resp := resource.ValidateConfigResponse{}
+			(&compositionRootResource{}).ValidateConfig(context.Background(), resource.ValidateConfigRequest{
+				Config: tfsdk.Config{Raw: raw, Schema: getResourceSchema().Schema},
+			}, &resp)
+			var errs []string
+			for _, d := range resp.Diagnostics.Errors() {
+				errs = append(errs, d.Summary())
+			}
+			if diff := cmp.Diff(tc.errs, errs); diff != "" {
+				t.Errorf("ValidateConfig() errors mismatch (-want +got):\n%s\n%v", diff, resp.Diagnostics)
+			}
+		})
+	}
 }
 
 func TestCompositionRootResourceModifyPlan(t *testing.T) {
@@ -131,6 +184,21 @@ func TestCompositionRootResourceModifyPlan(t *testing.T) {
 		{"An unknown name plans an unknown bundle", []string{"lambda_http", "IssueRefund"}, func(v tftypes.Value) tftypes.Value {
 			return withAttribute(t, v, "name", tftypes.NewValue(tftypes.String, tftypes.UnknownValue))
 		}, tftypes.NewValue(bundleType, tftypes.UnknownValue)},
+		{"Dependencies are installed next to the bundle, sorted", []string{"lambda_s3_event", "IssueRefund"}, func(v tftypes.Value) tftypes.Value {
+			return withAttribute(t, v, "dependencies", dependenciesValue(map[string]string{"sharp": "0.35.6", "@img/x": "1.0.0"}))
+		}, getInstallBundleValue(rootName, []string{"lambda_s3_event", "IssueRefund"}, "@img/x@1.0.0 sharp@0.35.6")},
+		{"No dependencies install nothing", []string{"lambda_http", "IssueRefund"}, func(v tftypes.Value) tftypes.Value {
+			return withAttribute(t, v, "dependencies", dependenciesValue(map[string]string{}))
+		}, getBundleValue(rootName, []string{"lambda_http", "IssueRefund"})},
+		{"Unknown dependencies plan an unknown bundle", []string{"lambda_http", "IssueRefund"}, func(v tftypes.Value) tftypes.Value {
+			return withAttribute(t, v, "dependencies", tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, tftypes.UnknownValue))
+		}, tftypes.NewValue(bundleType, tftypes.UnknownValue)},
+		{"An unknown version plans an unknown bundle", []string{"lambda_http", "IssueRefund"}, func(v tftypes.Value) tftypes.Value {
+			return withAttribute(t, v, "dependencies", dependenciesValue(map[string]string{"sharp": ""}))
+		}, tftypes.NewValue(bundleType, tftypes.UnknownValue)},
+		{"A cli entry ignores dependencies", []string{"cli", "IssueRefund"}, func(v tftypes.Value) tftypes.Value {
+			return withAttribute(t, v, "dependencies", dependenciesValue(map[string]string{"sharp": "0.35.6"}))
+		}, tftypes.NewValue(bundleType, nil)},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -569,13 +637,14 @@ func getEntryObjectValue(t *testing.T, id string, name string, wirings []wiring,
 		bundle = tftypes.NewValue(getBundleType(), tftypes.UnknownValue)
 	}
 	return tftypes.NewValue(getAttributeTypes(), map[string]tftypes.Value{
-		"id":        idValue,
-		"name":      tftypes.NewValue(tftypes.String, name),
-		"use_cases": getUseCasesValue(wirings),
-		"entry":     getEntryValue(entry),
-		"bundle":    bundle,
-		"fragments": fragments,
-		"drift":     driftValue(fragments, plan),
+		"id":           idValue,
+		"name":         tftypes.NewValue(tftypes.String, name),
+		"use_cases":    getUseCasesValue(wirings),
+		"entry":        getEntryValue(entry),
+		"bundle":       bundle,
+		"dependencies": tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, nil),
+		"fragments":    fragments,
+		"drift":        driftValue(fragments, plan),
 	})
 }
 
@@ -698,13 +767,14 @@ func getWiringType() tftypes.Object {
 
 func getAttributeTypes() tftypes.Object {
 	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-		"id":        tftypes.String,
-		"name":      tftypes.String,
-		"use_cases": tftypes.List{ElementType: getWiringType()},
-		"entry":     getEntryType(),
-		"bundle":    getBundleType(),
-		"fragments": tftypes.List{ElementType: getFragmentType()},
-		"drift":     tftypes.List{ElementType: tftypes.String},
+		"id":           tftypes.String,
+		"name":         tftypes.String,
+		"use_cases":    tftypes.List{ElementType: getWiringType()},
+		"entry":        getEntryType(),
+		"bundle":       getBundleType(),
+		"dependencies": tftypes.Map{ElementType: tftypes.String},
+		"fragments":    tftypes.List{ElementType: getFragmentType()},
+		"drift":        tftypes.List{ElementType: tftypes.String},
 	}}
 }
 
