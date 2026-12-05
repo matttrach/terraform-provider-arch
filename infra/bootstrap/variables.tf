@@ -42,6 +42,17 @@ variable "github_repository" {
   default     = "matttrach/terraform-provider-arch"
 }
 
+variable "github_subject_prefix" {
+  type        = string
+  description = "Prefix of the sub claim of github_repository's OIDC tokens, before ':environment:<name>'. Repositories with immutable subject claims (the default for new repositories) use 'repo:<owner>@<owner id>/<name>@<repository id>', which keeps working after a rename and can't be reused by another repository with the same name; others use 'repo:<owner>/<name>'. Get it with: gh api repos/<owner>/<name>/actions/oidc/customization/sub --jq .sub_claim_prefix"
+  default     = "repo:matttrach@6484852/terraform-provider-arch@1478231342"
+
+  validation {
+    condition     = can(regex("^repo:[^:]+/[^:]+$", var.github_subject_prefix))
+    error_message = "github_subject_prefix must look like 'repo:<owner>/<name>' or 'repo:<owner>@<id>/<name>@<id>'."
+  }
+}
+
 variable "create_oidc_provider" {
   type        = bool
   description = "Whether to create the GitHub OIDC identity provider. Set to false if the account already has one for token.actions.githubusercontent.com (there can only be one per URL)."

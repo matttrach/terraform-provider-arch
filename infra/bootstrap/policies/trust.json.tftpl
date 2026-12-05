@@ -12,8 +12,8 @@
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
           "token.actions.githubusercontent.com:sub": [
-            "repo:${github_repository}:environment:e2e",
-            "repo:${github_repository}:environment:e2e-nightly"
+            "${subject_prefix}:environment:e2e",
+            "${subject_prefix}:environment:e2e-nightly"
           ]
         }
       }
