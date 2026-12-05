@@ -97,16 +97,18 @@ jobs:
           # GitHub sets the GITHUB_TOKEN secret automatically.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Checks the release pull request that release-please just opened or updated. This runs here,
-  # after a push to main, rather than on a pull_request event, so no other pull request or
-  # branch can start it, and the e2e environments can keep accepting main only.
+  # Checks the release pull request that release-please just opened or updated, or else the one
+  # that is open: release-please doesn't report a pull request it left the same, as after a
+  # commit that isn't in the changelog, or when this run is re-run. A head commit whose e2e run
+  # already passed isn't tested again, only merged. This runs here, after a push to main, rather
+  # than on a pull_request event, so no other pull request or branch can start it, and the e2e
+  # environments can keep accepting main only.
   release-pr:
     name: Release PR
     needs: release-please
     if: >-
       github.ref == 'refs/heads/main' &&
-      needs.release-please.outputs.release_created != 'true' &&
-      startsWith(needs.release-please.outputs.pr_branch, 'release-please--')
+      needs.release-please.outputs.release_created != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -115,6 +117,7 @@ jobs:
     outputs:
       number: ${{ steps.pr.outputs.number }}
       sha: ${{ steps.pr.outputs.sha }}
+      test: ${{ steps.pr.outputs.test }}
     env:
       GH_TOKEN: ${{ github.token }}
       CONTEXT: "E2E: bird_photography"
@@ -123,7 +126,15 @@ jobs:
         id: pr
         env:
           NUMBER: ${{ needs.release-please.outputs.pr_number }}
+          BRANCH: release-please--branches--${{ github.ref_name }}
         run: |
+          if [[ -z "$NUMBER" ]]; then
+            NUMBER="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')"
+            if [[ -z "$NUMBER" ]]; then
+              echo "::notice::There is no open release pull request to test."
+              exit 0
+            fi
+          fi
           pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")"
           state="$(jq -r .state <<<"$pr")"
           repo="$(jq -r .head.repo.full_name <<<"$pr")"
@@ -133,10 +144,22 @@ jobs:
             echo "::error::#$NUMBER is not an open release-please pull request of $GITHUB_REPOSITORY ($state, $repo:$branch)."
             exit 1
           fi
-          echo "number=$NUMBER" >>"$GITHUB_OUTPUT"
-          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          # Statuses are listed newest first.
+          last="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/statuses" --jq "[.[] | select(.context == \"$CONTEXT\")][0].state // empty")"
+          if [[ "$last" == success ]]; then
+            echo "::notice::The e2e run of #$NUMBER at $sha passed already, so it isn't run again."
+            test=false
+          else
+            test=true
+          fi
+          {
+            echo "number=$NUMBER"
+            echo "sha=$sha"
+            echo "test=$test"
+          } >>"$GITHUB_OUTPUT"
       # The result shows on the pull request, next to its other checks.
       - name: Mark the e2e check pending
+        if: steps.pr.outputs.test == 'true'
         env:
           SHA: ${{ steps.pr.outputs.sha }}
         run: >-
@@ -150,6 +173,7 @@ jobs:
   release-pr-e2e:
     name: Release PR E2E
     needs: release-pr
+    if: needs.release-pr.outputs.test == 'true'
     permissions:
       contents: read
       id-token: write # to assume the AWS role through GitHub OIDC
@@ -166,7 +190,7 @@ jobs:
     needs:
       - release-pr
       - release-pr-e2e
-    if: always() && needs.release-pr.result == 'success'
+    if: always() && needs.release-pr.result == 'success' && needs.release-pr.outputs.number != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -180,6 +204,7 @@ jobs:
       SHA: ${{ needs.release-pr.outputs.sha }}
     steps:
       - name: Report the e2e result
+        if: needs.release-pr.outputs.test == 'true'
         env:
           RESULT: ${{ needs.release-pr-e2e.result }}
         run: |

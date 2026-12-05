@@ -26,6 +26,10 @@ flowchart LR
    commit, in the `e2e-nightly` environment, which has no reviewers. Its result shows on the pull
    request as the `E2E: bird_photography` status. E2E runs wait for each other; if several merges
    update the release pull request while one runs, only the newest update gets the next run.
+   When release-please leaves the pull request the same (after a commit it doesn't list, such as
+   `ci` or `docs`, or when the run is re-run), the workflow tests the open release pull request
+   anyway, unless the e2e run of its head commit passed already; then it only merges it. So to
+   retry a failed e2e run, re-run the release workflow, or run it from the Actions tab.
 4. When the e2e run passes, the workflow waits for the pull request's other checks, and merges it
    if they pass too and nothing was pushed to it since the tested commit. So every `feat` or `fix`
    merge becomes a release once it passes e2e, and merges that land during a run are released
