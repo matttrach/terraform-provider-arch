@@ -44,3 +44,27 @@ variable "uploader" {
   default     = null
   sensitive   = true
 }
+
+variable "domain" {
+  type        = string
+  description = "The domain to serve the site on, e.g. photos.example.com, with a certificate for it. It must be in the hosted_zone_name zone. Null serves the site on CloudFront's default domain."
+  default     = null
+  validation {
+    condition     = var.domain == null || can(regex("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", var.domain))
+    error_message = "The domain must be lowercase, without a trailing dot."
+  }
+}
+
+variable "hosted_zone_name" {
+  type        = string
+  description = "The Route53 public hosted zone the domain is in, e.g. example.com. Set it with domain, or leave both null."
+  default     = null
+  validation {
+    condition     = (var.hosted_zone_name == null) == (var.domain == null)
+    error_message = "Set domain and hosted_zone_name together, or neither."
+  }
+  validation {
+    condition     = var.domain == null || var.hosted_zone_name == null || var.domain == var.hosted_zone_name || endswith(coalesce(var.domain, "-"), ".${coalesce(var.hosted_zone_name, "-")}")
+    error_message = "The domain must be the hosted zone or a subdomain of it."
+  }
+}

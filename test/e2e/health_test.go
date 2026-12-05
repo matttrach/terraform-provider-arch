@@ -75,6 +75,13 @@ func TestBirdPhotography(t *testing.T) {
 		},
 		"uploader": signer,
 	}
+	// With E2E_DOMAIN set, the site is served on <run id>.<E2E_DOMAIN>, with a certificate for it.
+	domain := ""
+	if e2eDomain := os.Getenv("E2E_DOMAIN"); e2eDomain != "" {
+		domain = id + "." + e2eDomain
+		vars["domain"] = domain
+		vars["hosted_zone_name"] = requireEnv(t, "E2E_HOSTED_ZONE_NAME")
+	}
 	if err := writeJSON(varFile, vars); err != nil {
 		t.Fatalf("Error writing %s: %s", varFile, err)
 	}
@@ -139,6 +146,16 @@ func TestBirdPhotography(t *testing.T) {
 		t.Fatalf("Error reading the site_url output: %s", err)
 	}
 
+	// The site's pages are then checked on the custom domain, over its certificate.
+	t.Run("domain", func(t *testing.T) {
+		if domain == "" {
+			t.Skip("E2E_DOMAIN isn't set")
+		}
+		if want := "https://" + domain; siteURL != want {
+			t.Errorf("Expected the site_url output to be %s, got %s", want, siteURL)
+		}
+	})
+
 	uploaded := ""
 	t.Run("upload", func(t *testing.T) {
 		t.Run("rejects a request without a token", func(t *testing.T) {
@@ -195,7 +212,7 @@ func TestBirdPhotography(t *testing.T) {
 		testSite(t, siteURL, images)
 	})
 
-	// M26+ add their checks here (custom domain, search, ...).
+	// M27+ add their checks here (upload page, ...).
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)
