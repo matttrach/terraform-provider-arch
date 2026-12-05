@@ -320,11 +320,12 @@ covers that window.
 
 | Environment | Reviewers | Deployment refs | Used by |
 | --- | --- | --- | --- |
-| `e2e` | Required (you) | branch `main`, tags `v*` | Manual runs, releases (the release workflow calls it on `main`) and pushed `v*` tags |
-| `e2e-nightly` | None | branch `main` | The nightly schedule |
+| `e2e` | Required (you) | branch `main`, tags `v*` | Manual runs |
+| `e2e-nightly` | None | branch `main` | Unattended runs: the nightly schedule, and the release workflow's run of each release pull request update |
 
-The nightly environment has no reviewers because nobody approves a 07:17 UTC run. It is still
-only reachable from `main`, by the schedule.
+The nightly environment has no reviewers because nobody approves a 07:17 UTC run, and the
+release pull request is merged automatically when its run passes. It is still only reachable
+from `main`: by the schedule, and by the release workflow after a push to `main`.
 
 In the UI: **Settings > Environments > New environment**, then:
 

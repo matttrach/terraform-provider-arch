@@ -4,10 +4,17 @@ name: Release
 # On every push to main, release-please opens or updates a release pull request from the
 # Conventional Commit titles of the pull requests merged since the last release: it bumps the
 # version in .release-please-manifest.json and version.txt, and adds the changes to
-# CHANGELOG.md. Merging that pull request makes release-please tag the release and create its
-# GitHub release as a draft. GoReleaser then attaches the provider's builds to the draft and
-# publishes it (the repository has immutable releases, so files can't be added after publishing),
-# and the e2e workflow runs against it. See RELEASING.md.
+# CHANGELOG.md. The e2e workflow then runs on that pull request's head commit, and when it and
+# the pull request's checks pass, the pull request is merged. That push makes release-please tag
+# the release and create its GitHub release as a draft. GoReleaser then attaches the provider's
+# builds to the draft and publishes it (the repository has immutable releases, so files can't
+# be added after publishing). See RELEASING.md.
+#
+# release-please and the merge use a GitHub App's token (RELEASE_APP_CLIENT_ID and
+# RELEASE_APP_PRIVATE_KEY): a merge made with the GITHUB_TOKEN wouldn't start this workflow
+# again, and runs for a pull request opened with it need a maintainer's approval. Without the
+# App, release-please falls back to the GITHUB_TOKEN and the release pull request is left for
+# a person to merge.
 on:
   push:
     branches:
@@ -20,8 +27,8 @@ jobs:
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
-    # One release-please run at a time. Only this job, so a release's e2e run waiting for a
-    # reviewer doesn't hold up the release pull request.
+    # One release-please run at a time. Only this job, so an e2e run of the release pull request
+    # doesn't hold up the next update of it.
     concurrency:
       group: release-please
       cancel-in-progress: false
@@ -31,12 +38,27 @@ jobs:
     outputs:
       release_created: ${{ steps.release-please.outputs.release_created || steps.release-please.outputs['.--release_created'] }}
       tag_name: ${{ steps.release-please.outputs.tag_name || steps.release-please.outputs['.--tag_name'] }}
+      # The release pull request, when this run opened or updated it.
+      pr_number: ${{ fromJSON(steps.release-please.outputs.pr || '{}').number }}
+      pr_branch: ${{ fromJSON(steps.release-please.outputs.pr || '{}').headBranchName }}
     steps:
+      - name: Get the release App token
+        id: app-token
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        # https://github.com/actions/create-github-app-token/releases
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
       - name: Release Please
         id: release-please
         # https://github.com/googleapis/release-please-action/releases
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
           target-branch: ${{ github.ref_name }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
@@ -75,16 +97,140 @@ jobs:
           # GitHub sets the GITHUB_TOKEN secret automatically.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # A tag created with the GITHUB_TOKEN doesn't trigger other workflows, so the e2e workflow's
-  # tag trigger never sees release-please's tags. It runs from here instead, on the release
-  # commit, and waits for a reviewer in the 'e2e' environment.
-  e2e:
-    name: E2E
-    needs:
-      - release-please
-      - goreleaser
-    if: needs.release-please.outputs.release_created == 'true'
+  # Checks the release pull request that release-please just opened or updated. This runs here,
+  # after a push to main, rather than on a pull_request event, so no other pull request or
+  # branch can start it, and the e2e environments can keep accepting main only.
+  release-pr:
+    name: Release PR
+    needs: release-please
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.release-please.outputs.release_created != 'true' &&
+      startsWith(needs.release-please.outputs.pr_branch, 'release-please--')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # to read the pull request
+      statuses: write # to mark its e2e check pending
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      sha: ${{ steps.pr.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CONTEXT: "E2E: bird_photography"
+    steps:
+      - name: Find the head commit
+        id: pr
+        env:
+          NUMBER: ${{ needs.release-please.outputs.pr_number }}
+        run: |
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")"
+          state="$(jq -r .state <<<"$pr")"
+          repo="$(jq -r .head.repo.full_name <<<"$pr")"
+          branch="$(jq -r .head.ref <<<"$pr")"
+          sha="$(jq -r .head.sha <<<"$pr")"
+          if [[ "$state" != open || "$repo" != "$GITHUB_REPOSITORY" || "$branch" != release-please--* ]]; then
+            echo "::error::#$NUMBER is not an open release-please pull request of $GITHUB_REPOSITORY ($state, $repo:$branch)."
+            exit 1
+          fi
+          echo "number=$NUMBER" >>"$GITHUB_OUTPUT"
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+      # The result shows on the pull request, next to its other checks.
+      - name: Mark the e2e check pending
+        env:
+          SHA: ${{ steps.pr.outputs.sha }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent
+          -f state=pending -f context="$CONTEXT" -f description="Running"
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+  # The e2e run of the release pull request's head commit. It uses the e2e-nightly environment,
+  # which has no reviewers, so it runs and merges unattended. Runs wait for each other; when
+  # several updates queue up, only the newest waits.
+  release-pr-e2e:
+    name: Release PR E2E
+    needs: release-pr
     permissions:
       contents: read
       id-token: write # to assume the AWS role through GitHub OIDC
     uses: ./.github/workflows/e2e.yml
+    with:
+      ref: ${{ needs.release-pr.outputs.sha }}
+      environment: e2e-nightly
+
+  # Reports the e2e result on the pull request, and merges it when the e2e run and its other
+  # checks passed and nothing was pushed to it since. The merge is a push to main, so it starts
+  # this workflow again, and that run creates the release.
+  release-pr-merge:
+    name: Release PR merge
+    needs:
+      - release-pr
+      - release-pr-e2e
+    if: always() && needs.release-pr.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      checks: read # to wait for the pull request's checks
+      pull-requests: read # to read the pull request
+      statuses: write # to report the e2e result
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CONTEXT: "E2E: bird_photography"
+      NUMBER: ${{ needs.release-pr.outputs.number }}
+      SHA: ${{ needs.release-pr.outputs.sha }}
+    steps:
+      - name: Report the e2e result
+        env:
+          RESULT: ${{ needs.release-pr-e2e.result }}
+        run: |
+          case "$RESULT" in
+            success) state=success description="Passed" ;;
+            failure) state=failure description="Failed" ;;
+            *) state=error description="Did not finish ($RESULT)" ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state="$state" -f context="$CONTEXT" -f description="$description" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [[ "$RESULT" != success ]]; then
+            echo "::error::The e2e run of #$NUMBER at $SHA did not pass ($RESULT), so it isn't merged."
+            exit 1
+          fi
+      # Setting the RELEASE_AUTO_MERGE variable to false pauses the merges, so the release pull
+      # request collects changes until someone merges it.
+      - name: Skip without the release App, or when paused
+        if: vars.RELEASE_APP_CLIENT_ID == '' || vars.RELEASE_AUTO_MERGE == 'false'
+        run: |
+          echo "::notice::The release App isn't set up or RELEASE_AUTO_MERGE is false, so #$NUMBER is left for a person to merge."
+      - name: Wait for the pull request's checks
+        id: checks
+        if: vars.RELEASE_APP_CLIENT_ID != '' && vars.RELEASE_AUTO_MERGE != 'false'
+        run: |
+          read -r state head < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '"\(.state) \(.head.sha)"')
+          if [[ "$state" != open ]]; then
+            echo "::notice::#$NUMBER is $state already, so there is nothing to merge."
+            echo "current=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$head" != "$SHA" ]]; then
+            echo "::notice::#$NUMBER moved to $head since $SHA was tested; the run for $head merges it."
+            echo "current=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "current=true" >>"$GITHUB_OUTPUT"
+          gh pr checks "$NUMBER" --repo "$GITHUB_REPOSITORY" --watch --fail-fast --interval 30
+      - name: Get the release App token
+        id: app-token
+        if: steps.checks.outputs.current == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # With the App's token, so the push to main starts this workflow again. If the pull
+      # request moved since the checks, the merge fails instead of merging untested changes.
+      - name: Merge the release pull request
+        if: steps.checks.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$SHA"

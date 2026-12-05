@@ -2,19 +2,26 @@
 # checks it works, and destroys it. See docs/e2e-bootstrap.md for the account and GitHub setup.
 name: E2E
 
-# It spends real money, so it never runs on pull requests. It runs nightly from main, on
-# release tags, and on demand. Manual and tag runs wait for a reviewer in the 'e2e'
-# environment; nightly runs use the 'e2e-nightly' environment, which has no reviewers.
-# Releases call it from the release workflow (workflow_call), since the tags release-please
-# creates don't trigger workflows; those runs use the 'e2e' environment too.
+# It spends real money, so it never runs on pull_request events. It runs nightly from main, on
+# demand, and for every update of the release pull request. Manual runs wait for a reviewer in
+# the 'e2e' environment. Nightly runs use the 'e2e-nightly' environment, which has no reviewers.
+# The release workflow calls this one (workflow_call) after release-please updates its pull
+# request, on that pull request's head commit, in 'e2e-nightly' too, and merges the pull request
+# when it passes. See RELEASING.md.
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      ref:
+        description: Commit to test. Defaults to the commit of the calling run.
+        type: string
+        default: ""
+      environment:
+        description: Deployment environment of the job, 'e2e' or 'e2e-nightly'.
+        type: string
+        default: e2e
   schedule:
     - cron: "17 7 * * *"
-  push:
-    tags:
-      - "v*"
 
 # Only the e2e job gets an OIDC token.
 permissions:
@@ -34,7 +41,8 @@ jobs:
     # The test step has 75 minutes, CloudFront deletes can take 20 more, and the rest is setup.
     timeout-minutes: 150
     environment:
-      name: ${{ github.event_name == 'schedule' && 'e2e-nightly' || 'e2e' }}
+      # Both environments only accept runs from main, so other branches can't reach AWS.
+      name: ${{ inputs.environment || (github.event_name == 'schedule' && 'e2e-nightly' || 'e2e') }}
     permissions:
       contents: read
       id-token: write # to assume the AWS role through GitHub OIDC
@@ -48,6 +56,8 @@ jobs:
       E2E_IAM_PATH: /arch-e2e/
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
