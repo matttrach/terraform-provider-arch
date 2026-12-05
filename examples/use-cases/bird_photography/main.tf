@@ -36,5 +36,6 @@ module "infrastructure" {
   api                  = module.application.api
   uploads              = module.application.uploads
   processor            = module.application.processor
+  site_source          = module.application.site_source
   uploader             = var.uploader
 }

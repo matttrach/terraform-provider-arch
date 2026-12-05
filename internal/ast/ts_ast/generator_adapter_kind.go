@@ -35,6 +35,8 @@ var kindRenderers = map[string]kindRenderer{
 		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
 	kinds.AWSS3ImageTransform: {class: s3ImageTransformClass, spec: s3ImageTransformSpec,
 		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
+	kinds.AWSCodeBuildTrigger: {class: codeBuildTriggerClass, spec: codeBuildTriggerSpec,
+		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
 }
 
 // resolveKind looks up the adapter's kind and renderer, checks its config, and returns the config

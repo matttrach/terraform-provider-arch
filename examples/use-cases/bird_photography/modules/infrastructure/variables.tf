@@ -43,6 +43,14 @@ variable "processor" {
   description = "The photo processor's Lambda bundle, and the environment variables its adapters read, by key, from the application module."
 }
 
+variable "site_source" {
+  type = object({
+    zip_path   = string
+    zip_sha256 = string
+  })
+  description = "The zip of the site's source and its base64 SHA-256, from the application module."
+}
+
 variable "uploader" {
   type = object({
     username = string

@@ -31,6 +31,7 @@ locals {
     user_pool_id = aws_cognito_user_pool.uploaders.id
     client_id    = aws_cognito_user_pool_client.uploaders.id
     table        = aws_dynamodb_table.photos.name
+    project      = aws_codebuild_project.site.name
   }
 }
 
@@ -246,7 +247,8 @@ resource "aws_s3_bucket_public_access_block" "images" {
   restrict_public_buckets = true
 }
 
-# The processor reads each original, publishes its images and writes its record.
+# The processor reads each original, publishes its images, writes its record and starts a
+# rebuild of the site.
 data "aws_iam_policy_document" "processor" {
   statement {
     actions   = ["dynamodb:PutItem"]
@@ -259,6 +261,10 @@ data "aws_iam_policy_document" "processor" {
   statement {
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.images.arn}/images/*"]
+  }
+  statement {
+    actions   = ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds", "codebuild:StartBuild"]
+    resources = [aws_codebuild_project.site.arn]
   }
 }
 
@@ -294,4 +300,111 @@ resource "aws_s3_bucket_notification" "originals" {
   }
 
   depends_on = [aws_lambda_permission.originals]
+}
+
+# The sources bucket holds the site's source, which the site's CodeBuild project builds.
+resource "aws_s3_bucket" "sources" {
+  bucket        = "${var.name}-sources"
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_public_access_block" "sources" {
+  bucket                  = aws_s3_bucket.sources.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_object" "site_source" {
+  bucket      = aws_s3_bucket.sources.id
+  key         = "site/source.zip"
+  source      = var.site_source.zip_path
+  source_hash = var.site_source.zip_sha256
+}
+
+data "aws_iam_policy_document" "codebuild_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["codebuild.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "site" {
+  name                 = "${var.name}-site"
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary
+  assume_role_policy   = data.aws_iam_policy_document.codebuild_trust.json
+}
+
+# The log group is created here rather than by CodeBuild, so destroy removes it.
+resource "aws_cloudwatch_log_group" "site" {
+  name              = "/aws/codebuild/${var.name}-site"
+  retention_in_days = 1
+}
+
+# The site's builds read its source, write their logs and read the photo table.
+data "aws_iam_policy_document" "site" {
+  statement {
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.site.arn}:*"]
+  }
+  statement {
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = ["${aws_s3_bucket.sources.arn}/site/*"]
+  }
+  statement {
+    actions   = ["s3:GetBucketAcl", "s3:GetBucketLocation"]
+    resources = [aws_s3_bucket.sources.arn]
+  }
+  statement {
+    actions   = ["dynamodb:Scan"]
+    resources = [aws_dynamodb_table.photos.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "site" {
+  name   = "build-site"
+  role   = aws_iam_role.site.id
+  policy = data.aws_iam_policy_document.site.json
+}
+
+# The site's CodeBuild project builds the site from its source. It runs one build at a time: the
+# processor starts one only when none is in progress.
+resource "aws_codebuild_project" "site" {
+  name                   = "${var.name}-site"
+  service_role           = aws_iam_role.site.arn
+  build_timeout          = 10
+  concurrent_build_limit = 1
+
+  source {
+    type     = "S3"
+    location = "${aws_s3_object.site_source.bucket}/${aws_s3_object.site_source.key}"
+  }
+
+  artifacts {
+    type = "NO_ARTIFACTS"
+  }
+
+  environment {
+    compute_type = "BUILD_GENERAL1_SMALL"
+    image        = "aws/codebuild/standard:7.0"
+    type         = "LINUX_CONTAINER"
+
+    environment_variable {
+      name  = "TABLE_NAME"
+      value = aws_dynamodb_table.photos.name
+    }
+  }
+
+  logs_config {
+    cloudwatch_logs {
+      group_name = aws_cloudwatch_log_group.site.name
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.site]
 }

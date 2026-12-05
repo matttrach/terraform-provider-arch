@@ -225,6 +225,12 @@ flowchart LR
 - `aws_codebuild_trigger` kind (start a build only if idle).
 - Infra: CodeBuild project with an **S3 zip source** (uploaded by `terraform_data`).
 - **E2E:** one upload → exactly one successful build.
+- **As built:**
+  - The kind is `aws_codebuild_trigger`. `Start() -> map(string)` lists the project's builds (newest first), gets the `check_builds` most recent (default 5, at most 100) and, if one is `IN_PROGRESS` (which includes queued builds), returns `{started: "false", build_id}` without starting one. Otherwise it calls StartBuild and returns `{started: "true", build_id}`. An `AccountLimitExceededException` returns `started: "false"` with an empty `build_id` instead of failing the batch. It uses the CodeBuild JSON 1.1 API with `fetch` and SigV4 from `node:crypto` (sharing the signing code with `aws_dynamodb_repository`), and `AWS_ENDPOINT_URL_CODEBUILD` overrides the endpoint. Environment `<NAME>_PROJECT`.
+  - Example `adapter_codebuild_trigger` and acceptance test `TestAdapterCodeBuildTrigger`.
+  - bird_photography: the `SiteBuilder` port and `SiteBuild` adapter. `ProcessPhoto` starts a build after it records the photo; new scenario `core_unbuildable`. The application module zips the site source with `archive_file` into `dist/site-source.zip`, and the infrastructure module uploads it with `aws_s3_object` (keyed on its SHA-256) instead of a CLI call in `terraform_data`, so destroy and drift are Terraform's. For now the source is a placeholder `buildspec.yml` that counts the photo table's items; M24 makes it generated.
+  - Infra: the private `<name>-sources` bucket, the `<name>-site` CodeBuild project (S3 source, no artifacts, `standard:7.0` small Linux, one build at a time, 10 minute timeout, `TABLE_NAME`), its role and log group, and the processor may list, describe and start its builds.
+  - E2E: the `build` subtest waits until the project has a build and none is in progress, then expects exactly one build, which succeeded.
 
 ## Phase F: Frontend slice
 
@@ -289,8 +295,8 @@ flowchart LR
 | M19 Cognito auth kind | v0.14.0 | Merged |
 | M20 S3 events and DynamoDB | v0.15.0 | Merged |
 | M21 Image metadata | v0.16.0 | Merged |
-| M22 Image transforms | v0.17.0 | In review |
-| M23 Static-site build trigger | v0.18.0 | Not started |
+| M22 Image transforms | v0.17.0 | Merged |
+| M23 Static-site build trigger | v0.18.0 | In review |
 | M24 Whole-file templates | v0.19.0 | Not started |
 | M25 Astro site + CloudFront | v0.20.0 | Not started |
 | M26 SEO, custom domain, search | v0.21.0 | Not started |

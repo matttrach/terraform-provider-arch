@@ -130,6 +130,10 @@ func TestBirdPhotography(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error reading the images_bucket output: %s", err)
 	}
+	buildProject, err := terraform.OutputE(t, options, "build_project")
+	if err != nil {
+		t.Fatalf("Error reading the build_project output: %s", err)
+	}
 
 	uploaded := ""
 	t.Run("upload", func(t *testing.T) {
@@ -168,7 +172,16 @@ func TestBirdPhotography(t *testing.T) {
 		testImages(t, region, imagesBucket, images)
 	})
 
-	// M23+ add their checks here (catalogue, custom domain, ...).
+	// After recording the photo, the processor starts a build of the site, unless one is in
+	// progress, so the one upload makes exactly one build.
+	t.Run("build", func(t *testing.T) {
+		if images == nil {
+			t.Skip("Nothing was processed")
+		}
+		testBuild(t, region, buildProject)
+	})
+
+	// M24+ add their checks here (catalogue, custom domain, ...).
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)
