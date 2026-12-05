@@ -45,10 +45,11 @@ variable "processor" {
 
 variable "site_source" {
   type = object({
-    zip_path   = string
-    zip_sha256 = string
+    zip_path    = string
+    zip_sha256  = string
+    environment = map(string)
   })
-  description = "The zip of the site's source and its base64 SHA-256, from the application module."
+  description = "The zip of the site's source and its base64 SHA-256, and the variables its Catalog program reads (table), from the application module."
 }
 
 variable "uploader" {

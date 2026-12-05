@@ -119,7 +119,7 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 					"to `app/<Name>.ts` and an `if (import.meta.main)` guard that calls it, so " +
 					"`node --experimental-transform-types app/<Name>.ts` runs it. A `lambda_http` entry adds an exported " +
 					"`handler` for an AWS Lambda function URL, and a `lambda_s3_event` entry one for Amazon S3 event " +
-					"notifications; `bundle` says how to build either. The use case needs a " +
+					"notifications; `bundle` says how to build any of them. The use case needs a " +
 					"generated `execute`: give it `steps` or a `result`.",
 				Optional: true,
 				Attributes: map[string]schema.Attribute{
@@ -164,15 +164,16 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 					"exact versions, usually `merge(arch_adapter.<x>.dependencies, ...)` over the bound adapters. With a " +
 					"`lambda_http` or `lambda_s3_event` entry, `bundle.command` installs them into `dist/<Name>/node_modules` " +
 					"for Lambda on Linux arm64 (`architectures = [\"arm64\"]`), so zip the whole `dist/<Name>` directory. " +
-					"Ignored for any other entry.",
+					"Ignored for a `cli` entry, whose bundle runs where it is built.",
 				Optional: true,
 			},
 			"bundle": schema.SingleNestedAttribute{
-				MarkdownDescription: "How to bundle a `lambda_http` or `lambda_s3_event` entry into the single file AWS Lambda runs, with esbuild " +
-					"(a development dependency of the scaffolded project); null for any other entry. Run `command` in the " +
-					"target after `npm install`, zip `out_file` (or its directory, `dist/<Name>`, with `dependencies`), and " +
-					"set the function's handler to `handler` (runtime `nodejs24.x`). Paths are relative to the target and " +
-					"use forward slashes.",
+				MarkdownDescription: "How to bundle the entry into a single file with esbuild (a development dependency of the " +
+					"scaffolded project); null without an entry. Run `command` in the target after `npm install`. For a " +
+					"`lambda_http` or `lambda_s3_event` entry, zip `out_file` (or its directory, `dist/<Name>`, with " +
+					"`dependencies`) and set the function's handler to `handler` (runtime `nodejs24.x`). A `cli` bundle " +
+					"runs with `node <out_file>` on Node.js 24 or later, with no other files, such as in a build " +
+					"pipeline. Paths are relative to the target and use forward slashes.",
 				Computed: true,
 				Attributes: map[string]schema.Attribute{
 					"entry_point": schema.StringAttribute{
@@ -184,7 +185,7 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 						Computed:            true,
 					},
 					"handler": schema.StringAttribute{
-						MarkdownDescription: "The Lambda handler setting for the bundle, `index.handler`.",
+						MarkdownDescription: "The Lambda handler setting for the bundle, `index.handler`; null for a `cli` entry.",
 						Computed:            true,
 					},
 					"command": schema.StringAttribute{
@@ -472,40 +473,46 @@ var bundleAttrTypes = map[string]attr.Type{
 	"command":     types.StringType,
 }
 
-// bundle says how to bundle the composition root's Lambda entry with esbuild. It is unknown
-// until the name, the entry's kind and the dependencies are known, and null unless the entry
-// runs on Lambda.
+// bundle says how to bundle the composition root's entry with esbuild. It is unknown until the
+// name, the entry's kind and the dependencies are known, and null without an entry. A cli bundle
+// runs with node wherever it is built, so it has no handler and installs no dependencies.
 func bundle(data compositionRootResourceModel) types.Object {
 	if data.Name.IsUnknown() || data.Entry.IsUnknown() {
 		return types.ObjectUnknown(bundleAttrTypes)
 	}
-	if hasEntry(data) {
-		if kind, ok := data.Entry.Attributes()["kind"].(types.String); ok && kind.IsUnknown() {
-			return types.ObjectUnknown(bundleAttrTypes)
-		}
-	}
-	if !ir.EntryIsLambda(entryKind(data)) {
+	if !hasEntry(data) {
 		return types.ObjectNull(bundleAttrTypes)
 	}
-	packages, known := installPackages(data.Dependencies)
-	if !known {
+	if kind, ok := data.Entry.Attributes()["kind"].(types.String); ok && kind.IsUnknown() {
 		return types.ObjectUnknown(bundleAttrTypes)
+	}
+	kind := entryKind(data)
+	if kind != ir.EntryCLI && !ir.EntryIsLambda(kind) {
+		return types.ObjectNull(bundleAttrTypes)
 	}
 	name := data.Name.ValueString()
 	entryPoint := "app/" + name + ".ts"
 	outFile := "dist/" + name + "/index.mjs"
 	command := "npx --no esbuild " + entryPoint + " --bundle --platform=node --target=node24 --format=esm " +
 		"--main-fields=module,main --outfile=" + outFile
-	if len(packages) > 0 {
-		// The packages are for Lambda (Linux, arm64, glibc), whatever machine bundles them, and the
-		// directory gets no package.json, so the bundle stays an ES module by its .mjs extension.
-		command += " && npm install --prefix dist/" + name + " --no-save --no-package-lock --omit=dev " +
-			"--os=linux --cpu=arm64 --libc=glibc " + strings.Join(packages, " ")
+	handler := types.StringNull()
+	if ir.EntryIsLambda(kind) {
+		packages, known := installPackages(data.Dependencies)
+		if !known {
+			return types.ObjectUnknown(bundleAttrTypes)
+		}
+		if len(packages) > 0 {
+			// The packages are for Lambda (Linux, arm64, glibc), whatever machine bundles them, and the
+			// directory gets no package.json, so the bundle stays an ES module by its .mjs extension.
+			command += " && npm install --prefix dist/" + name + " --no-save --no-package-lock --omit=dev " +
+				"--os=linux --cpu=arm64 --libc=glibc " + strings.Join(packages, " ")
+		}
+		handler = types.StringValue("index.handler")
 	}
 	return types.ObjectValueMust(bundleAttrTypes, map[string]attr.Value{
 		"entry_point": types.StringValue(entryPoint),
 		"out_file":    types.StringValue(outFile),
-		"handler":     types.StringValue("index.handler"),
+		"handler":     handler,
 		"command":     types.StringValue(command),
 	})
 }

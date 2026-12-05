@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -100,13 +101,52 @@ func TestCompositionRootCLI(t *testing.T) {
 		}
 	}
 
-	// 3. The generated target passes its own suite, which imports the composition root.
+	// 3. The bundle attribute's command bundles the program into one ES module that plain node
+	// runs, without TypeScript support or the target's other files.
+	raw, err := terraform.OutputJsonE(t, terraformOptions, "bundle")
+	if err != nil {
+		t.Fatalf("Error reading the bundle output: %s", err)
+	}
+	var bundle map[string]*string
+	if err := json.Unmarshal([]byte(raw), &bundle); err != nil {
+		t.Fatalf("Error decoding the bundle output %q: %s", raw, err)
+	}
+	if bundle["handler"] != nil || bundle["out_file"] == nil || *bundle["out_file"] != "dist/Hello/index.mjs" || bundle["command"] == nil {
+		t.Fatalf("Expected a cli bundle of dist/Hello/index.mjs without a handler, got %s", raw)
+	}
+	shell, flag := "sh", "-c"
+	if runtime.GOOS == "windows" {
+		shell, flag = "cmd", "/c"
+	}
+	cmd := exec.Command(shell, flag, *bundle["command"])
+	cmd.Dir = targetDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Error running the bundle command %q: %s\n%s", *bundle["command"], err, out)
+	}
+	alone := t.TempDir()
+	bundled := filepath.Join(alone, "catalog.mjs")
+	if b, err := os.ReadFile(filepath.Join(targetDir, filepath.FromSlash(*bundle["out_file"]))); err != nil {
+		t.Fatalf("Error reading the bundle: %s", err)
+	} else if err := os.WriteFile(bundled, b, 0o644); err != nil {
+		t.Fatalf("Error copying the bundle: %s", err)
+	}
+	stdout, stderr, code := run(t, alone, "", append([]string{bundled}, `{"name":"Ann"}`)...)
+	var got map[string]string
+	if code != 0 || json.Unmarshal([]byte(stdout), &got) != nil || got["message"] != "Hello, Ann" {
+		t.Errorf("Expected the bundle to print Hello, Ann, got exit code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	// dist/ isn't managed by Terraform.
+	if err := os.RemoveAll(filepath.Join(targetDir, "dist")); err != nil {
+		t.Fatalf("Error removing dist: %s", err)
+	}
+
+	// 4. The generated target passes its own suite, which imports the composition root.
 	out, err := util.RunTargetSuite(targetDir, "typescript")
 	if err != nil {
 		t.Errorf("Target suite failed: %s\n%s", err, out)
 	}
 
-	// 4. Idempotency: a second plan has no changes.
+	// 5. Idempotency: a second plan has no changes.
 	util.AssertEmptyPlan(t, terraformOptions)
 	rootID, err := terraform.OutputE(t, terraformOptions, "composition_root_id")
 	if err != nil {
@@ -116,7 +156,7 @@ func TestCompositionRootCLI(t *testing.T) {
 		t.Errorf("Expected composition_root_id %q, got %q", want, rootID)
 	}
 
-	// 5. Dropping the entry removes main and its guard, and the target still passes its suite.
+	// 6. Dropping the entry removes main and its guard, and the target still passes its suite.
 	terraformOptions.Vars["with_entry"] = false
 	_, err = terraform.ApplyE(t, terraformOptions)
 	if err != nil {
@@ -134,7 +174,7 @@ func TestCompositionRootCLI(t *testing.T) {
 	}
 	util.AssertEmptyPlan(t, terraformOptions)
 
-	// 6. Destroy leaves the target empty.
+	// 7. Destroy leaves the target empty.
 	_, err = terraform.DestroyE(t, terraformOptions)
 	if err != nil {
 		t.Fatalf("Error destroying %s: %s", useCase, err)
@@ -151,7 +191,13 @@ func TestCompositionRootCLI(t *testing.T) {
 // runProgram runs app/Hello.ts with node in dir, and returns its trimmed stdout, stderr and exit code.
 func runProgram(t *testing.T, dir, stdin string, args ...string) (string, string, int) {
 	t.Helper()
-	cmd := exec.Command("node", append([]string{"--experimental-transform-types", "--no-warnings", filepath.Join("app", "Hello.ts")}, args...)...)
+	return run(t, dir, stdin, append([]string{"--experimental-transform-types", "--no-warnings", filepath.Join("app", "Hello.ts")}, args...)...)
+}
+
+// run runs node with args in dir, and returns its trimmed stdout, stderr and exit code.
+func run(t *testing.T, dir, stdin string, args ...string) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command("node", args...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer

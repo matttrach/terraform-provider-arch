@@ -228,18 +228,24 @@ flowchart LR
 - **As built:**
   - The kind is `aws_codebuild_trigger`. `Start() -> map(string)` lists the project's builds (newest first), gets the `check_builds` most recent (default 5, at most 100) and, if one is `IN_PROGRESS` (which includes queued builds), returns `{started: "false", build_id}` without starting one. Otherwise it calls StartBuild and returns `{started: "true", build_id}`. An `AccountLimitExceededException` returns `started: "false"` with an empty `build_id` instead of failing the batch. It uses the CodeBuild JSON 1.1 API with `fetch` and SigV4 from `node:crypto` (sharing the signing code with `aws_dynamodb_repository`), and `AWS_ENDPOINT_URL_CODEBUILD` overrides the endpoint. Environment `<NAME>_PROJECT`.
   - Example `adapter_codebuild_trigger` and acceptance test `TestAdapterCodeBuildTrigger`.
-  - bird_photography: the `SiteBuilder` port and `SiteBuild` adapter. `ProcessPhoto` starts a build after it records the photo; new scenario `core_unbuildable`. The application module zips the site source with `archive_file` into `dist/site-source.zip`, and the infrastructure module uploads it with `aws_s3_object` (keyed on its SHA-256) instead of a CLI call in `terraform_data`, so destroy and drift are Terraform's. For now the source is a placeholder `buildspec.yml` that counts the photo table's items; M24 makes it generated.
+  - bird_photography: the `SiteBuilder` port and `SiteBuild` adapter. `ProcessPhoto` starts a build after it records the photo; new scenario `core_unbuildable`. The application module zips the site source with `archive_file` into `dist/site-source.zip`, and the infrastructure module uploads it with `aws_s3_object` (keyed on its SHA-256) instead of a CLI call in `terraform_data`, so destroy and drift are Terraform's. For now the source is a placeholder `buildspec.yml` that counts the photo table's items; M24 replaces it with a `file_local` buildspec that runs the generated `Catalog`.
   - Infra: the private `<name>-sources` bucket, the `<name>-site` CodeBuild project (S3 source, no artifacts, `standard:7.0` small Linux, one build at a time, 10 minute timeout, `TABLE_NAME`), its role and log group, and the processor may list, describe and start its builds.
   - E2E: the `build` subtest waits until the project has a build and none is in progress, then expects exactly one build, which succeeded.
 
 ## Phase F: Frontend slice
 
-### M24: Whole-file templates → `v0.19.0`
-- Ownership of non-AST files (`.astro`, `buildspec.yml`, CSS, config) with SHA drift detection. This is a prerequisite for Astro.
+### M24: Site data → `v0.19.0`
+- Originally "whole-file templates": the provider would own non-AST files (`.astro`, `buildspec.yml`, CSS, config) with SHA drift detection. **Dropped:** those files aren't code, and arch isn't an omni provider. The example writes them with the [`rancher/file`](https://registry.terraform.io/providers/rancher/file) provider (`file_local`, `file_local_directory`), which rewrites a file edited by hand. CSS may become a supported language later.
+- Instead: the site's build reads its data with generated code. A generated `ListPhotos` use case and a `Catalog` composition root with a `cli` entry, bundled into one file that plain node runs in CodeBuild.
+- **E2E:** the build succeeds only if `Catalog` lists the uploaded photo.
+- **As built:**
+  - `arch_composition_root`'s `bundle` is now set for a `cli` entry too: the same esbuild command, with a null `handler` and no `dependencies` installed (they're for Lambda). `TestCompositionRootCLI` bundles the program and runs it alone with plain node; `TestCompositionRootLambdaHTTP` expects a cli bundle without a handler.
+  - bird_photography: `ListPhotos` (PhotoTable `List`, scenarios `core_listed` and `core_unreadable`) and `Catalog`, bound to `PhotoRecords`. `terraform_data.catalog` bundles it and copies it into `site/`, made by `file_local_directory`, beside a `file_local` `buildspec.yml`. The site source zip is that directory. The buildspec (Node 24 on `standard:8.0`) exports the role's credentials with `aws configure export-credentials`, since the generated adapters only read credentials from the environment, runs `node catalog.mjs '{}'` and fails unless the list is non-empty. The project's environment comes from the `PhotoRecords` environment output.
+  - Fix: staging skips target entries removed while it copies them. Terraform destroys resources concurrently, so a `terraform_data` provisioner deleting `dist/` made an arch resource fail with "failed to copy repository to staging".
 
 ### M25: Astro site + CloudFront → `v0.20.0`
-- Generated Astro site: species and photo pages, with data from a generated `ListPhotos` use case.
-- Generated buildspec that syncs to the public bucket.
+- Astro site: species and photo pages, with data from `Catalog`. The site's files (pages, config, buildspec) are written with the file provider.
+- A buildspec that syncs to the public bucket.
 - Infra: CloudFront + OAC + rewrite function.
 - **E2E:** `/birds/horned-lark/` returns 200 with the image.
 
@@ -297,7 +303,7 @@ flowchart LR
 | M21 Image metadata | v0.16.0 | Merged |
 | M22 Image transforms | v0.17.0 | Merged |
 | M23 Static-site build trigger | v0.18.0 | In review |
-| M24 Whole-file templates | v0.19.0 | Not started |
+| M24 Site data | v0.19.0 | In review |
 | M25 Astro site + CloudFront | v0.20.0 | Not started |
 | M26 SEO, custom domain, search | v0.21.0 | Not started |
 | M27 Upload page | v0.22.0 | Not started |

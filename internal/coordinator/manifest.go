@@ -74,86 +74,139 @@ var linkedDirs = map[string]bool{
 // (given its path relative to src) is not copied or recorded: dst gets a symlink to it
 // instead, or a plain copy where symlinks can't be created (Windows without Developer
 // Mode), and its relative path is returned in linked. link may be nil.
+//
+// Other tools may remove parts of src while it is copied (Terraform applies resources
+// concurrently, so a provisioner can delete a build directory mid-walk). An entry that
+// disappears before it is copied is left out, as if it had been removed just before
+// the copy started; src itself must exist.
 func copyTree(src, dst string, link func(rel string) bool) (m manifest, linked []string, err error) {
-	m = manifest{}
-	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		if rel != "." && skipped(d.Name()) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		target := filepath.Join(dst, rel)
-		if rel != "." && d.IsDir() && link != nil && link(rel) {
-			if err := os.Symlink(path, target); err != nil {
-				if _, _, err := copyTree(path, target, nil); err != nil {
-					return err
-				}
-			}
-			linked = append(linked, rel)
-			return filepath.SkipDir
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		entry := manifestEntry{mode: info.Mode().Perm(), size: info.Size(), origMod: info.ModTime()}
-
-		switch {
-		case info.IsDir():
-			// Staging must stay writable, whatever the target's permissions are.
-			if err := os.Mkdir(target, info.Mode().Perm()|0o700); err != nil {
-				return err
-			}
-			if rel == "." {
-				return nil
-			}
-			entry.kind = kindDir
-		case info.Mode()&fs.ModeSymlink != 0:
-			link, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			if err := os.Symlink(link, target); err != nil {
-				return err
-			}
-			entry.kind = kindSymlink
-			entry.link = link
-		case info.Mode().IsRegular():
-			sum, err := copyFile(path, target, info.Mode().Perm())
-			if err != nil {
-				return err
-			}
-			// Keep the original mtime (like cp -p), so any later write in staging moves
-			// it to "now" and is noticed even on file systems with coarse timestamps.
-			if err := os.Chtimes(target, info.ModTime(), info.ModTime()); err != nil {
-				return err
-			}
-			staged, err := os.Lstat(target)
-			if err != nil {
-				return err
-			}
-			entry.kind = kindFile
-			entry.sum = sum
-			entry.stagedMod = staged.ModTime()
-		default:
-			// Sockets, devices and pipes have no place in a source tree.
-			return nil
-		}
-		m[rel] = entry
-		return nil
-	})
-	if err != nil {
+	c := &treeCopier{src: src, dst: dst, link: link, m: manifest{}}
+	if err := filepath.WalkDir(src, c.visit); err != nil {
 		return nil, nil, err
 	}
-	return m, linked, nil
+	return c.m, c.linked, nil
+}
+
+// treeCopier holds the state of one copyTree walk.
+type treeCopier struct {
+	src, dst string
+	link     func(rel string) bool
+	m        manifest
+	linked   []string
+}
+
+// visit is the filepath.WalkDir callback for copyTree.
+func (c *treeCopier) visit(path string, d fs.DirEntry, err error) error {
+	rel, relErr := filepath.Rel(c.src, path)
+	if relErr != nil {
+		return relErr
+	}
+	target := filepath.Join(c.dst, rel)
+	if err != nil {
+		if rel != "." && missing(err) {
+			// A directory that was copied but removed before its entries could be
+			// listed: drop the copy too.
+			return c.vanished(rel, target, d)
+		}
+		return err
+	}
+	if rel != "." && skipped(d.Name()) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if rel != "." && d.IsDir() && c.link != nil && c.link(rel) {
+		if err := os.Symlink(path, target); err != nil {
+			if _, _, err := copyTree(path, target, nil); err != nil {
+				if missing(err) {
+					return c.vanished(rel, target, d)
+				}
+				return err
+			}
+		}
+		c.linked = append(c.linked, rel)
+		return filepath.SkipDir
+	}
+	// Lstat the path rather than d.Info(): on Windows the entry's info comes from
+	// the directory listing, so it would miss an entry removed since.
+	info, err := os.Lstat(path)
+	if rel != "." && missing(err) {
+		return c.vanished(rel, target, d)
+	}
+	if err != nil {
+		return err
+	}
+	entry := manifestEntry{mode: info.Mode().Perm(), size: info.Size(), origMod: info.ModTime()}
+
+	switch {
+	case info.IsDir():
+		// Staging must stay writable, whatever the target's permissions are.
+		if err := os.Mkdir(target, info.Mode().Perm()|0o700); err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		entry.kind = kindDir
+	case info.Mode()&fs.ModeSymlink != 0:
+		link, err := os.Readlink(path)
+		if missing(err) {
+			return c.vanished(rel, target, d)
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.Symlink(link, target); err != nil {
+			return err
+		}
+		entry.kind = kindSymlink
+		entry.link = link
+	case info.Mode().IsRegular():
+		sum, err := copyFile(path, target, info.Mode().Perm())
+		if missing(err) {
+			return c.vanished(rel, target, d)
+		}
+		if err != nil {
+			return err
+		}
+		// Keep the original mtime (like cp -p), so any later write in staging moves
+		// it to "now" and is noticed even on file systems with coarse timestamps.
+		if err := os.Chtimes(target, info.ModTime(), info.ModTime()); err != nil {
+			return err
+		}
+		staged, err := os.Lstat(target)
+		if err != nil {
+			return err
+		}
+		entry.kind = kindFile
+		entry.sum = sum
+		entry.stagedMod = staged.ModTime()
+	default:
+		// Sockets, devices and pipes have no place in a source tree.
+		return nil
+	}
+	c.m[rel] = entry
+	return nil
+}
+
+// vanished forgets an entry that was removed from the source during the walk,
+// along with anything already staged for it. For a directory it stops the walk
+// descending into it; for anything else it returns nil, because SkipDir from a
+// file would skip the rest of its parent directory.
+func (c *treeCopier) vanished(rel, target string, d fs.DirEntry) error {
+	for k := range c.m {
+		if k == rel || strings.HasPrefix(k, rel+string(filepath.Separator)) {
+			delete(c.m, k)
+		}
+	}
+	if err := os.RemoveAll(target); err != nil {
+		return err
+	}
+	if d != nil && d.IsDir() {
+		return filepath.SkipDir
+	}
+	return nil
 }
 
 // copyFile copies src to a new file dst with the given permissions and returns the

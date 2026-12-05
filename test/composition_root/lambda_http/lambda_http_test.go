@@ -143,7 +143,7 @@ func TestCompositionRootLambdaHTTP(t *testing.T) {
 	// 5. Idempotency: a second plan has no changes.
 	util.AssertEmptyPlan(t, terraformOptions)
 
-	// 6. Changing the kind to cli replaces handler with main, and the bundle with null.
+	// 6. Changing the kind to cli replaces handler with main, and the bundle loses its handler.
 	terraformOptions.Vars["entry_kind"] = "cli"
 	_, err = terraform.ApplyE(t, terraformOptions)
 	if err != nil {
@@ -153,9 +153,8 @@ func TestCompositionRootLambdaHTTP(t *testing.T) {
 	if strings.Contains(src, "function handler") || !strings.Contains(src, "export async function main(") {
 		t.Errorf("Expected %s to have main instead of handler, got:\n%s", rootFile, src)
 	}
-	// Terraform drops an output whose value is null.
-	if b, err := terraform.OutputJsonE(t, terraformOptions, "bundle"); err == nil || !strings.Contains(err.Error(), `Output "bundle" not found`) {
-		t.Errorf("Expected a null bundle for a cli entry, got %q (%v)", b, err)
+	if b := outputBundle(t, terraformOptions); b["handler"] != "" || b["out_file"] != "dist/Hello/index.mjs" {
+		t.Errorf("Expected a cli bundle without a handler, got %v", b)
 	}
 	out, err = util.RunTargetSuite(targetDir, "typescript")
 	if err != nil {
