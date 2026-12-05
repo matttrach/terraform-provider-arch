@@ -7,7 +7,7 @@ pushes tags or edits `CHANGELOG.md` by hand.
 
 ```mermaid
 flowchart LR
-  pr["Pull request with a Conventional Commit title"] -- "squash merge" --> main
+  pr["Pull request with a Conventional Commit title"] -- "CI passed, auto-merged by squash" --> main
   main -- "release workflow" --> rpr["Release pull request: chore: release X.Y.Z"]
   rpr --> e2e["E2E run of its head commit"]
   e2e -- "passed, checks green" --> merge["Merged by the release App"]
@@ -17,7 +17,13 @@ flowchart LR
 
 1. Pull requests are squash merged, so their titles become the commits on `main`. Titles follow
    [Conventional Commits](https://www.conventionalcommits.org/). Nothing checks them yet, so a
-   title that isn't conventional is just left out of the changelog.
+   title that isn't conventional is just left out of the changelog. The auto-merge workflow
+   (`.github/workflows/auto-merge.yml`) turns on auto-merge for each pull request to `main`, so
+   it merges as soon as the Tests workflow's `CI` check passes, which the `main` ruleset
+   requires. Drafts, pull requests to other branches (such as the upper pull requests of a
+   stack), the release pull request and pull requests that change `.github/workflows` are left
+   for a person to merge. `gh variable set AUTO_MERGE --body false` stops it turning auto-merge
+   on for new pull requests.
 2. On every push to `main`, the release workflow (`.github/workflows/release.yml`) runs
    release-please. It opens, or updates, a pull request titled `chore: release X.Y.Z`. That pull
    request bumps the version in `.release-please-manifest.json` and `version.txt`, and adds the
@@ -62,6 +68,11 @@ issues, and has no webhook.
 
 Without `RELEASE_APP_CLIENT_ID`, release-please uses the `GITHUB_TOKEN` as before, the e2e run
 still reports on the release pull request, and merging it is left to you.
+
+The auto-merge workflow turns auto-merge on with the same App, for the same reason: the App
+makes the merge, so the push to `main` starts the release workflow. The App has no `workflows`
+permission, so it can't merge pull requests that change `.github/workflows`; the auto-merge
+workflow leaves those to you.
 
 ## Versions
 

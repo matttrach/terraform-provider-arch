@@ -1,0 +1,95 @@
+# Turns on auto-merge (squash) for each pull request to the default branch, so it merges as
+# soon as the checks the default branch's ruleset requires pass: the Tests workflow's CI
+# check (see infra/github). Nobody has to approve it.
+#
+# Left alone, for a person to merge:
+# - draft pull requests (GitHub turns auto-merge off when one is converted to a draft; marking
+#   it ready turns it on again),
+# - pull requests to other branches, such as the upper pull requests of a stack, until
+#   GitHub retargets them to the default branch when the one below merges,
+# - release-please's release pull request, which the release workflow merges after its e2e,
+# - pull requests that change .github/workflows: the release App can't merge those without
+#   the workflows permission, which it doesn't have (if such a change is pushed after
+#   auto-merge is on, the merge fails and GitHub turns auto-merge off),
+# - pull requests from forks, which don't get the App's secrets,
+# - new pull requests while the AUTO_MERGE variable is false.
+#
+# It never turns auto-merge off, and turns it back on with each push or edit, so to keep a
+# pull request from merging, make it a draft.
+#
+# Auto-merge is turned on with the release App's token (RELEASE_APP_CLIENT_ID and
+# RELEASE_APP_PRIVATE_KEY), so the App makes the merge: a merge made with the GITHUB_TOKEN
+# wouldn't start the workflows that run on pushes to main, such as the release workflow.
+name: Auto-merge
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+      - edited # includes a change of the base branch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: Auto-merge
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.RELEASE_APP_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          AUTO_MERGE: ${{ vars.AUTO_MERGE }}
+        run: |
+          reason=""
+          if [[ "$AUTO_MERGE" == false ]]; then
+            reason="the AUTO_MERGE variable is false"
+          elif [[ "$DRAFT" == true ]]; then
+            reason="it's a draft"
+          elif [[ "$BASE" != "$DEFAULT_BRANCH" ]]; then
+            reason="it targets $BASE, not $DEFAULT_BRANCH"
+          elif [[ "$HEAD" == release-please--* ]]; then
+            reason="it's the release pull request, which the release workflow merges"
+          elif gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --jq '.[].filename' |
+            grep -q '^\.github/workflows/'; then
+            reason="it changes .github/workflows, which the release App can't merge"
+          fi
+          if [[ -n "$reason" ]]; then
+            echo "::notice::Auto-merge is off for #$NUMBER: $reason."
+            echo "enable=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "enable=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Get the release App token
+        id: app-token
+        if: steps.decide.outputs.enable == 'true'
+        # https://github.com/actions/create-github-app-token/releases
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Turn auto-merge on
+        if: steps.decide.outputs.enable == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge "$URL" --auto --squash

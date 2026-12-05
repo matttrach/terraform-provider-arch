@@ -55,3 +55,9 @@ variable "actions_variables" {
   description = "GitHub Actions repository variables, keyed by name. Workflows read them as vars.NAME."
   default     = {}
 }
+
+variable "required_checks" {
+  type        = list(string)
+  description = "Names of the GitHub Actions checks a pull request to the default branch must pass before it merges."
+  default     = []
+}
