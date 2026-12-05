@@ -128,7 +128,9 @@ func (c *treeCopier) visit(path string, d fs.DirEntry, err error) error {
 		c.linked = append(c.linked, rel)
 		return filepath.SkipDir
 	}
-	info, err := d.Info()
+	// Lstat the path rather than d.Info(): on Windows the entry's info comes from
+	// the directory listing, so it would miss an entry removed since.
+	info, err := os.Lstat(path)
 	if rel != "." && missing(err) {
 		return c.vanished(rel, target, d)
 	}
