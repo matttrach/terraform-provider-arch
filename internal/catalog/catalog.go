@@ -16,6 +16,11 @@ const (
 	ESBuild    = "0.28.2"
 )
 
+// Sharp resizes and converts images with libvips. The aws_s3_image_transform adapter kind loads it
+// at run time; a composition root's bundle installs it beside the bundle for Linux on arm64, since
+// its native binaries can't be bundled.
+const Sharp = "0.35.6"
+
 // DevDependencies are the npm development dependencies of a scaffolded TypeScript project.
 func DevDependencies() map[string]string {
 	return map[string]string{

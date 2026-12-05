@@ -45,17 +45,18 @@ type adapterResource struct {
 }
 
 type adapterResourceModel struct {
-	ID          types.String `tfsdk:"id"`
-	Name        types.String `tfsdk:"name"`
-	Domain      types.String `tfsdk:"domain"`
-	Port        types.String `tfsdk:"port"`
-	Module      types.String `tfsdk:"module"`
-	Type        types.String `tfsdk:"type"`
-	Kind        types.String `tfsdk:"kind"`
-	Config      types.Map    `tfsdk:"config"`
-	Environment types.Map    `tfsdk:"environment"`
-	Fragments   types.List   `tfsdk:"fragments"`
-	Drift       types.List   `tfsdk:"drift"`
+	ID           types.String `tfsdk:"id"`
+	Name         types.String `tfsdk:"name"`
+	Domain       types.String `tfsdk:"domain"`
+	Port         types.String `tfsdk:"port"`
+	Module       types.String `tfsdk:"module"`
+	Type         types.String `tfsdk:"type"`
+	Kind         types.String `tfsdk:"kind"`
+	Config       types.Map    `tfsdk:"config"`
+	Environment  types.Map    `tfsdk:"environment"`
+	Dependencies types.Map    `tfsdk:"dependencies"`
+	Fragments    types.List   `tfsdk:"fragments"`
+	Drift        types.List   `tfsdk:"drift"`
 }
 
 func (r *adapterResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -117,6 +118,14 @@ func (r *adapterResource) Schema(ctx context.Context, req resource.SchemaRequest
 					"name and the key in SCREAMING_SNAKE_CASE, such as `WEATHER_API_BASE_URL` for `WeatherApi` and " +
 					"`base_url`. Set them where the application runs, e.g. in a Lambda function's environment. Null " +
 					"without a `kind`.",
+				Computed: true,
+			},
+			"dependencies": schema.MapAttribute{
+				ElementType: types.StringType,
+				MarkdownDescription: "The npm packages the adapter loads at run time, by name, with their exact versions. " +
+					"The target doesn't declare them; pass them to `arch_composition_root`'s `dependencies` so the " +
+					"bundle installs them next to the entry, e.g. `merge(arch_adapter.a.dependencies, ...)`. Empty " +
+					"when the kind has none, and null without a `kind`.",
 				Computed: true,
 			},
 			"fragments": fragment.ListAttribute(),
@@ -184,6 +193,7 @@ func (r *adapterResource) Read(ctx context.Context, req resource.ReadRequest, re
 	data.Fragments = fragments
 	data.Drift = drift
 	data.Environment = environment(data)
+	data.Dependencies = dependencies(data)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -324,6 +334,7 @@ func (r *adapterResource) generate(ctx context.Context, data *adapterResourceMod
 	data.Fragments = fragments
 	data.Drift = fragment.NoDrift()
 	data.Environment = environment(*data)
+	data.Dependencies = dependencies(*data)
 }
 
 func (r *adapterResource) adapterIR(data adapterResourceModel) ir.Adapter {
@@ -364,7 +375,7 @@ func (r *adapterResource) adapterPath(adapter ir.Adapter) string {
 }
 
 // ModifyPlan plans the regeneration of fragments that Read found edited outside Terraform, and
-// the adapter's environment. It rejects a kind for a target that isn't TypeScript.
+// the adapter's environment and dependencies. It rejects a kind for a target that isn't TypeScript.
 func (r *adapterResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	fragment.ModifyPlan(ctx, req, resp)
 	if req.Plan.Raw.IsNull() {
@@ -380,6 +391,7 @@ func (r *adapterResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		return
 	}
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("environment"), environment(data))...)
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("dependencies"), dependencies(data))...)
 }
 
 // ImportState imports an adapter by its `id`, `adapters/<Name>.<go|ts>#<Name>`.

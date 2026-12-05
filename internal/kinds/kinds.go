@@ -22,6 +22,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/matttrach/terraform-provider-arch/internal/catalog"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
@@ -40,6 +41,10 @@ const AWSDynamoDBRepository = "aws_dynamodb_repository"
 // AWSS3ImageMetadata reads the IPTC, XMP and EXIF metadata of JPEGs in Amazon S3 with fetch and
 // node:crypto.
 const AWSS3ImageMetadata = "aws_s3_image_metadata"
+
+// AWSS3ImageTransform resizes JPEGs in Amazon S3 into WebP variants with sharp, and stores them in
+// Amazon S3 with fetch and node:crypto.
+const AWSS3ImageTransform = "aws_s3_image_transform"
 
 // Setting is one key of an adapter's `config`.
 type Setting struct {
@@ -64,6 +69,9 @@ type Kind struct {
 	Settings    []Setting
 	Env         []EnvVar
 	Methods     []ir.Method // the port methods the kind implements
+	// Dependencies are the npm packages the generated adapter loads at run time, by name, with
+	// their exact versions. A bundle leaves them out, so they are installed beside it.
+	Dependencies map[string]string
 }
 
 var (
@@ -82,7 +90,7 @@ var registry = map[string]Kind{
 			Name:        "timeout_ms",
 			Description: "How long a request may take, in milliseconds, before it is aborted (1 to 900000).",
 			Default:     "10000",
-			Check:       intBetween(1, 900000),
+			Check:       intUpTo(900000),
 		}},
 		Env: []EnvVar{{
 			Key:         "base_url",
@@ -113,13 +121,13 @@ var registry = map[string]Kind{
 				Name:        "max_bytes",
 				Description: "The largest file a POST may upload, in bytes (1 to 5368709120).",
 				Default:     "26214400",
-				Check:       intBetween(1, 5368709120),
+				Check:       intUpTo(5368709120),
 			},
 			{
 				Name:        "expires_seconds",
 				Description: "How long a presigned POST is valid, in seconds (1 to 604800).",
 				Default:     "900",
-				Check:       intBetween(1, 604800),
+				Check:       intUpTo(604800),
 			},
 			{
 				Name:        "key_prefix",
@@ -206,6 +214,59 @@ var registry = map[string]Kind{
 		Methods: []ir.Method{
 			{Name: "Describe", Params: []ir.Param{{Name: "bucket", Type: stringType}, {Name: "key", Type: stringType}}, Returns: &stringMapType},
 		},
+	},
+	AWSS3ImageTransform: {
+		Name: AWSS3ImageTransform,
+		Description: "Resizes photos in Amazon S3 into WebP variants for the web. `Transform(bucket, key, photo)` gets the " +
+			"object, and for each of `variants` turns it upright (from its EXIF orientation), shrinks it to the " +
+			"variant's width (never enlarging it), encodes it as WebP at `quality` with no metadata (so no EXIF or GPS " +
+			"location is published), and puts it in the destination bucket at " +
+			"`<key_prefix><species_slug>/<photo_id>-<variant>.webp`, with `Cache-Control: public, max-age=31536000, " +
+			"immutable`. It resolves to `photo` with, for each variant, `<variant>_key`, `<variant>_width` and " +
+			"`<variant>_height` added, so a use case can record the result. `photo_id` and `species_slug` come from " +
+			"`photo`, such as the record of an `aws_s3_image_metadata` adapter; a missing or unsafe `photo_id` is the " +
+			"first 12 hex digits of the SHA-1 of the key, and a missing or unsafe `species_slug` is `fallback_slug`. " +
+			"It resizes with sharp, which it loads at run time: install it beside the bundle by giving the adapter's " +
+			"`dependencies` to the composition root's `dependencies`. It calls S3 with `fetch`, signing with the AWS " +
+			"credentials and region of the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, " +
+			"`AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda sets, using `node:crypto` and no AWS SDK; " +
+			"`AWS_ENDPOINT_URL_S3` overrides the endpoint, with path-style URLs. The credentials need `s3:GetObject` " +
+			"on the originals and `s3:PutObject` on the destination bucket. Large photos need memory: give the " +
+			"function at least 1024 MB.",
+		Settings: []Setting{
+			{
+				Name:        "variants",
+				Description: "The variants to make, separated by commas, each a name (lowercase letters, digits and `_`, starting with a letter) and a width in pixels (1 to 16383), such as `thumb:400`; at most 10.",
+				Default:     "thumb:400,medium:1200,full:2400",
+				Check:       variants,
+			},
+			{
+				Name:        "quality",
+				Description: "The WebP quality (1 to 100).",
+				Default:     "80",
+				Check:       intUpTo(100),
+			},
+			{
+				Name:        "key_prefix",
+				Description: "The prefix of every key, such as a directory (letters, digits, `/`, `.`, `_` and `-`).",
+				Default:     "images/",
+				Check:       keyPrefix,
+			},
+			{
+				Name:        "fallback_slug",
+				Description: "The `species_slug` of a photo without a usable one (lowercase words of `a-z` and `0-9` joined by `-`).",
+				Default:     "bird",
+				Check:       slug,
+			},
+		},
+		Env: []EnvVar{{
+			Key:         "bucket",
+			Description: "The name of the bucket the variants are put in.",
+		}},
+		Methods: []ir.Method{
+			{Name: "Transform", Params: []ir.Param{{Name: "bucket", Type: stringType}, {Name: "key", Type: stringType}, {Name: "photo", Type: stringMapType}}, Returns: &stringMapType},
+		},
+		Dependencies: map[string]string{"sharp": catalog.Sharp},
 	},
 }
 
@@ -310,14 +371,15 @@ func (k Kind) settingNames() string {
 	return strings.Join(names, ", ")
 }
 
-func intBetween(lo, hi int64) func(string) error {
+// intUpTo accepts a whole number from 1 to hi.
+func intUpTo(hi int64) func(string) error {
 	return func(v string) error {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
 			return fmt.Errorf("%q is not a whole number", v)
 		}
-		if n < lo || n > hi {
-			return fmt.Errorf("%d is not between %d and %d", n, lo, hi)
+		if n < 1 || n > hi {
+			return fmt.Errorf("%d is not between 1 and %d", n, hi)
 		}
 		return nil
 	}
@@ -385,6 +447,70 @@ func contentTypes(v string) error {
 func keyPrefix(v string) error {
 	if !keyPrefixPattern.MatchString(v) || strings.HasPrefix(v, "/") || len(v) > 512 {
 		return fmt.Errorf("%q must use only letters, digits, '/', '.', '_' and '-', not start with '/', and be at most 512 characters", v)
+	}
+	return nil
+}
+
+// Variant is one image variant of a variants setting.
+type Variant struct {
+	Name  string
+	Width int
+}
+
+var variantPattern = regexp.MustCompile(`^([a-z][a-z0-9_]{0,31}):([0-9]{1,5})$`)
+
+// Variants parses a variants setting, which variants has checked, such as "thumb:400,full:2400".
+func Variants(v string) []Variant {
+	var list []Variant
+	for _, part := range strings.Split(v, ",") {
+		m := variantPattern.FindStringSubmatch(strings.TrimSpace(part))
+		if m == nil {
+			continue
+		}
+		width, _ := strconv.Atoi(m[2])
+		list = append(list, Variant{Name: m[1], Width: width})
+	}
+	return list
+}
+
+// variants accepts 1 to 10 comma-separated variants, each a distinct name of lowercase letters,
+// digits and '_' that starts with a letter, a ':' and a width of 1 to 16383 pixels (WebP's limit).
+func variants(v string) error {
+	parts := strings.Split(v, ",")
+	if len(parts) > 10 {
+		return fmt.Errorf("%q has %d variants; at most 10 are allowed", v, len(parts))
+	}
+	seen := map[string]bool{}
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		m := variantPattern.FindStringSubmatch(part)
+		if m == nil {
+			return fmt.Errorf("%q is not a variant name (lowercase letters, digits and '_', starting with a letter) and a width, such as thumb:400", part)
+		}
+		if width, _ := strconv.Atoi(m[2]); width < 1 || width > 16383 {
+			return fmt.Errorf("the width of %q is not between 1 and 16383", part)
+		}
+		if seen[m[1]] {
+			return fmt.Errorf("the variant %q is given twice", m[1])
+		}
+		seen[m[1]] = true
+	}
+	return nil
+}
+
+var (
+	npmNamePattern    = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)
+	npmVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+)
+
+// NpmDependency accepts an npm package name, lowercase and maybe scoped, at an exact version, so
+// both are safe to write into a command.
+func NpmDependency(name, version string) error {
+	if !npmNamePattern.MatchString(name) || len(name) > 214 {
+		return fmt.Errorf("%q is not an npm package name, such as sharp or @img/sharp-linux-arm64", name)
+	}
+	if !npmVersionPattern.MatchString(version) {
+		return fmt.Errorf("the version %q of %s is not an exact version, such as 0.35.6", version, name)
 	}
 	return nil
 }

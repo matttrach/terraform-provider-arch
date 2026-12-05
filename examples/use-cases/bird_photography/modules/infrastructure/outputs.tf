@@ -16,6 +16,11 @@ output "originals_bucket" {
   value       = aws_s3_bucket.originals.bucket
 }
 
+output "images_bucket" {
+  description = "The name of the bucket the processor publishes each original's web images to."
+  value       = aws_s3_bucket.images.bucket
+}
+
 output "photos_table" {
   description = "The name of the DynamoDB table the processor records each photo in."
   value       = aws_dynamodb_table.photos.name

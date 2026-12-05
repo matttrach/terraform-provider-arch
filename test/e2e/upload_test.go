@@ -145,15 +145,16 @@ func postForm(t *testing.T, form presignedPost, file []byte) (int, http.Header, 
 	return resp.StatusCode, resp.Header, string(body)
 }
 
-// testJPEG encodes a small gradient as a JPEG, with the IPTC metadata a photographer's catalog
-// writes: the title testTitle and the keywords testKeywords, in a Photoshop APP13 segment right
-// after the start of image.
+// testJPEG encodes a gradient of testWidth by testHeight as a JPEG, with the metadata a camera
+// and a photographer's catalog write: an EXIF segment with a GPS location, and the IPTC title
+// testTitle and keywords testKeywords in a Photoshop APP13 segment, right after the start of
+// image. The processor must not publish the location.
 func testJPEG(t *testing.T) []byte {
 	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
-	for x := range 64 {
-		for y := range 48 {
-			img.Set(x, y, color.RGBA{uint8(x * 4), uint8(y * 5), 128, 255})
+	img := image.NewRGBA(image.Rect(0, 0, testWidth, testHeight))
+	for x := range testWidth {
+		for y := range testHeight {
+			img.Set(x, y, color.RGBA{uint8(x * 255 / testWidth), uint8(y * 255 / testHeight), 128, 255})
 		}
 	}
 	var buf bytes.Buffer
@@ -176,9 +177,37 @@ func testJPEG(t *testing.T) []byte {
 		resource = append(resource, 0)
 	}
 	segment := append([]byte{0xff, 0xed, byte((len(resource) + 2) >> 8), byte(len(resource) + 2)}, resource...)
+	exif := testEXIF()
 	out := append([]byte{}, encoded[:2]...)
+	out = append(out, 0xff, 0xe1, byte((len(exif)+2)>>8), byte(len(exif)+2))
+	out = append(out, exif...)
 	out = append(out, segment...)
 	return append(out, encoded[2:]...)
+}
+
+// testEXIF is an EXIF APP1 payload, little endian, whose IFD0 points to a GPS IFD with the
+// latitude reference "N" and the latitude testGPSLatitude.
+func testEXIF() []byte {
+	le16 := func(b []byte, v int) []byte { return append(b, byte(v), byte(v>>8)) }
+	le32 := func(b []byte, v int) []byte { return append(b, byte(v), byte(v>>8), byte(v>>16), byte(v>>24)) }
+	// Offsets are from the start of the TIFF header: IFD0 at 8 (one entry, 18 bytes), the GPS IFD
+	// at 26 (two entries, 30 bytes) and the latitude's three rationals at 56.
+	tiff := []byte("II*\x00")
+	tiff = le32(tiff, 8)
+	tiff = le16(tiff, 1)
+	tiff = le16(le16(tiff, 0x8825), 4) // GPSInfo, LONG
+	tiff = le32(le32(tiff, 1), 26)
+	tiff = le32(tiff, 0)
+	tiff = le16(tiff, 2)
+	tiff = le16(le16(tiff, 0x0001), 2) // GPSLatitudeRef, ASCII
+	tiff = append(le32(tiff, 2), 'N', 0, 0, 0)
+	tiff = le16(le16(tiff, 0x0002), 5) // GPSLatitude, RATIONAL
+	tiff = le32(le32(tiff, 3), 56)
+	tiff = le32(tiff, 0)
+	for _, part := range testGPSLatitude {
+		tiff = le32(le32(tiff, part), 1)
+	}
+	return append([]byte("Exif\x00\x00"), tiff...)
 }
 
 // testTitle and testKeywords are the IPTC metadata of the test JPEG. The processor takes the
@@ -186,3 +215,13 @@ func testJPEG(t *testing.T) []byte {
 const testTitle = "Horned Lark in Texas"
 
 var testKeywords = []string{"Horned Lark", "lark"}
+
+// testWidth and testHeight are the test JPEG's size, wider than the thumb and medium variants and
+// narrower than the full one, which isn't enlarged.
+const (
+	testWidth  = 1600
+	testHeight = 1200
+)
+
+// testGPSLatitude is the degrees, minutes and seconds of the test JPEG's GPS location.
+var testGPSLatitude = []int{30, 15, 7}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/matttrach/terraform-provider-arch/internal/catalog"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
@@ -330,5 +331,106 @@ func TestValidateAWSS3ImageMetadata(t *testing.T) {
 	if len(kind.Methods) != 1 || kind.Methods[0].Name != "Describe" || len(kind.Methods[0].Params) != 2 ||
 		kind.Methods[0].ReturnsOptional || kind.Methods[0].Returns.String() != "map(string)" {
 		t.Errorf("unexpected methods %+v", kind.Methods)
+	}
+}
+
+func TestValidateAWSS3ImageTransform(t *testing.T) {
+	kind, ok := Get(AWSS3ImageTransform)
+	if !ok {
+		t.Fatalf("Get(%q) not found", AWSS3ImageTransform)
+	}
+	tests := []struct {
+		name   string
+		config map[string]string
+		want   []string // substrings of the error; nil for none
+	}{
+		{name: "empty config uses defaults", config: nil},
+		{name: "all settings", config: map[string]string{
+			"variants": "small:320, large_2x:4096", "quality": "100", "key_prefix": "", "fallback_slug": "wild-bird",
+		}},
+		{name: "one variant", config: map[string]string{"variants": "only:16383"}},
+		{name: "variant without a width", config: map[string]string{"variants": "thumb"}, want: []string{"variants", `"thumb"`}},
+		{name: "uppercase variant", config: map[string]string{"variants": "Thumb:400"}, want: []string{"variants", `"Thumb:400"`}},
+		{name: "variant with a quote", config: map[string]string{"variants": `thumb":400`}, want: []string{"variants"}},
+		{name: "zero width", config: map[string]string{"variants": "thumb:0"}, want: []string{"variants", "16383"}},
+		{name: "too wide", config: map[string]string{"variants": "thumb:16384"}, want: []string{"variants", "16383"}},
+		{name: "duplicate variant", config: map[string]string{"variants": "thumb:400,thumb:800"}, want: []string{"variants", `"thumb"`, "twice"}},
+		{name: "no variants", config: map[string]string{"variants": ""}, want: []string{"variants"}},
+		{name: "too many variants", config: map[string]string{"variants": "a:1,b:2,c:3,d:4,e:5,f:6,g:7,h:8,i:9,j:10,k:11"}, want: []string{"variants", "10"}},
+		{name: "quality zero", config: map[string]string{"quality": "0"}, want: []string{"quality", "100"}},
+		{name: "absolute prefix", config: map[string]string{"key_prefix": "/images/"}, want: []string{"key_prefix"}},
+		{name: "uppercase slug", config: map[string]string{"fallback_slug": "Bird"}, want: []string{"fallback_slug"}},
+		{name: "unknown setting", config: map[string]string{"bucket": "x"}, want: []string{"bucket"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := kind.Validate(tc.config)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() = nil, want an error containing %v", tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Validate() = %q, want it to contain %q", err, w)
+				}
+			}
+		})
+	}
+	want := map[string]string{"variants": "thumb:400,medium:1200,full:2400", "quality": "80", "key_prefix": "images/", "fallback_slug": "bird"}
+	if diff := cmp.Diff(want, kind.Resolve(nil)); diff != "" {
+		t.Errorf("Resolve(nil) mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"bucket": "PHOTO_IMAGES_BUCKET"}, kind.Environment("PhotoImages")); diff != "" {
+		t.Errorf("Environment() mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"sharp": catalog.Sharp}, kind.Dependencies); diff != "" {
+		t.Errorf("Dependencies mismatch (-want +got):\n%s", diff)
+	}
+	if len(kind.Methods) != 1 || kind.Methods[0].Name != "Transform" || len(kind.Methods[0].Params) != 3 ||
+		kind.Methods[0].Params[2].Type.String() != "map(string)" || kind.Methods[0].ReturnsOptional ||
+		kind.Methods[0].Returns.String() != "map(string)" {
+		t.Errorf("unexpected methods %+v", kind.Methods)
+	}
+}
+
+func TestVariants(t *testing.T) {
+	want := []Variant{{Name: "small", Width: 320}, {Name: "large_2x", Width: 4096}}
+	if diff := cmp.Diff(want, Variants(" small:320 ,large_2x:4096")); diff != "" {
+		t.Errorf("Variants() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestDependencies(t *testing.T) {
+	for _, name := range Names() {
+		kind, _ := Get(name)
+		for pkg, version := range kind.Dependencies {
+			if err := NpmDependency(pkg, version); err != nil {
+				t.Errorf("kind %q: %v", name, err)
+			}
+		}
+		if name != AWSS3ImageTransform && len(kind.Dependencies) != 0 {
+			t.Errorf("kind %q has dependencies %v, want none: it runs on Node alone", name, kind.Dependencies)
+		}
+	}
+}
+
+func TestNpmDependency(t *testing.T) {
+	for _, ok := range [][2]string{{"sharp", "0.35.6"}, {"@img/sharp-linux-arm64", "1.3.5-rc.1"}, {"lodash.merge", "4.6.2"}} {
+		if err := NpmDependency(ok[0], ok[1]); err != nil {
+			t.Errorf("NpmDependency(%q, %q) = %v, want nil", ok[0], ok[1], err)
+		}
+	}
+	for _, bad := range [][2]string{
+		{"Sharp", "0.35.6"}, {"sharp; rm -rf /", "0.35.6"}, {"", "1.0.0"}, {"@img/", "1.0.0"},
+		{"sharp", "^0.35.6"}, {"sharp", "latest"}, {"sharp", "0.35"}, {"sharp", "1.0.0 && evil"},
+	} {
+		if err := NpmDependency(bad[0], bad[1]); err == nil {
+			t.Errorf("NpmDependency(%q, %q) = nil, want an error", bad[0], bad[1])
+		}
 	}
 }

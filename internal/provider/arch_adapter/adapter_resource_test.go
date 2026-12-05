@@ -414,7 +414,7 @@ func assertWorkflow(t *testing.T, ws *wc.MemoryWorkspaceClient, committed bool) 
 
 // getObjectValue builds a resource object. In a plan, empty strings and a nil fragments value are
 // unknown. An absent module, kind or config is null (the optional attribute is unset). Keys
-// starting with "config." are config entries. The environment follows the kind: null without
+// starting with "config." are config entries. The environment and dependencies follow the kind: null without
 // one, unknown while it is unknown, and the kind's variables for the adapter otherwise.
 func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Value, plan bool) tftypes.Value {
 	t.Helper()
@@ -442,16 +442,23 @@ func getObjectValue(t *testing.T, data map[string]string, fragments tftypes.Valu
 	switch {
 	case !hasKind:
 		values["environment"] = tftypes.NewValue(stringMap, nil)
+		values["dependencies"] = tftypes.NewValue(stringMap, nil)
 	case plan && kind == "":
 		values["environment"] = tftypes.NewValue(stringMap, tftypes.UnknownValue)
+		values["dependencies"] = tftypes.NewValue(stringMap, tftypes.UnknownValue)
 	default:
-		// A kind that doesn't exist has no environment; ValidateConfig rejects it.
+		// A kind that doesn't exist has no environment or dependencies; ValidateConfig rejects it.
 		k, _ := kinds.Get(kind)
 		env := map[string]tftypes.Value{}
 		for key, name := range k.Environment(data["name"]) {
 			env[key] = tftypes.NewValue(tftypes.String, name)
 		}
+		deps := map[string]tftypes.Value{}
+		for name, version := range k.Dependencies {
+			deps[name] = tftypes.NewValue(tftypes.String, version)
+		}
 		values["environment"] = tftypes.NewValue(stringMap, env)
+		values["dependencies"] = tftypes.NewValue(stringMap, deps)
 	}
 	values["fragments"] = fragments
 	values["drift"] = driftValue(fragments, plan)
@@ -569,17 +576,18 @@ func getFragmentType() tftypes.Object {
 
 func getAttributeTypes() tftypes.Object {
 	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-		"id":          tftypes.String,
-		"name":        tftypes.String,
-		"domain":      tftypes.String,
-		"port":        tftypes.String,
-		"module":      tftypes.String,
-		"type":        tftypes.String,
-		"kind":        tftypes.String,
-		"config":      tftypes.Map{ElementType: tftypes.String},
-		"environment": tftypes.Map{ElementType: tftypes.String},
-		"fragments":   tftypes.List{ElementType: getFragmentType()},
-		"drift":       tftypes.List{ElementType: tftypes.String},
+		"id":           tftypes.String,
+		"name":         tftypes.String,
+		"domain":       tftypes.String,
+		"port":         tftypes.String,
+		"module":       tftypes.String,
+		"type":         tftypes.String,
+		"kind":         tftypes.String,
+		"config":       tftypes.Map{ElementType: tftypes.String},
+		"environment":  tftypes.Map{ElementType: tftypes.String},
+		"dependencies": tftypes.Map{ElementType: tftypes.String},
+		"fragments":    tftypes.List{ElementType: getFragmentType()},
+		"drift":        tftypes.List{ElementType: tftypes.String},
 	}}
 }
 

@@ -19,15 +19,25 @@ const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 // aws_s3_image_metadata adapter sends) and returns its Authorization header. It gives the
 // generated spec a known answer computed apart from the code it tests.
 func s3GetAuthorization(creds presignCredentials, host, path string, now time.Time) string {
+	return s3Authorization(creds, "GET", host, path, emptySHA256, nil, now)
+}
+
+// s3Authorization signs an S3 request (Signature Version 4) whose payload has the SHA-256
+// payloadHash, with the host, x-amz-content-sha256, x-amz-date and x-amz-security-token headers
+// and the extra ones (lowercase names), and returns its Authorization header.
+func s3Authorization(creds presignCredentials, method, host, path, payloadHash string, extra map[string]string, now time.Time) string {
 	amzDate := now.UTC().Format("20060102T150405Z")
 	day := amzDate[:8]
 	headers := map[string]string{
 		"host":                 host,
-		"x-amz-content-sha256": emptySHA256,
+		"x-amz-content-sha256": payloadHash,
 		"x-amz-date":           amzDate,
 	}
 	if creds.SessionToken != "" {
 		headers["x-amz-security-token"] = creds.SessionToken
+	}
+	for name, value := range extra {
+		headers[name] = value
 	}
 	names := make([]string, 0, len(headers))
 	for name := range headers {
@@ -39,7 +49,7 @@ func s3GetAuthorization(creds presignCredentials, host, path string, now time.Ti
 		canonicalHeaders.WriteString(name + ":" + headers[name] + "\n")
 	}
 	signedHeaders := strings.Join(names, ";")
-	canonical := strings.Join([]string{"GET", path, "", canonicalHeaders.String(), signedHeaders, emptySHA256}, "\n")
+	canonical := strings.Join([]string{method, path, "", canonicalHeaders.String(), signedHeaders, payloadHash}, "\n")
 	scope := day + "/" + creds.Region + "/s3/aws4_request"
 	stringToSign := strings.Join([]string{"AWS4-HMAC-SHA256", amzDate, scope, sha256Hex(canonical)}, "\n")
 	key := hmacSHA256([]byte("AWS4"+creds.SecretAccessKey), day)

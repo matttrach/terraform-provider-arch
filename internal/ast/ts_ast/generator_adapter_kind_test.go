@@ -511,3 +511,111 @@ func TestGenerateAdapterS3ImageMetadata(t *testing.T) {
 		}
 	})
 }
+
+func TestGenerateAdapterS3ImageTransform(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	port := ir.Port{Name: "ImageResizer", Domain: "catalog", Methods: []ir.Method{
+		method(t, "Transform", "map(string)", false, [2]string{"bucket", "string"}, [2]string{"key", "string"}, [2]string{"photo", "map(string)"}),
+	}}
+	adapter := ir.Adapter{Name: "PhotoImages", Port: port.Name, Domain: port.Domain, Type: "s3", Kind: kinds.AWSS3ImageTransform,
+		Config: map[string]string{"variants": "thumb:400,full:2400", "quality": "75", "key_prefix": "img/"}}
+	root := kindTarget(t, port, adapter)
+	src := readFile(t, filepath.Join(root, "adapters", "PhotoImages.ts"))
+	spec := func(t *testing.T) string {
+		t.Helper()
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/PhotoImages.spec.ts")
+		cmd.Dir = root
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	t.Run("Generates a working adapter", func(t *testing.T) {
+		for _, want := range []string{
+			`import { createHash, createHmac } from "node:crypto";`,
+			"export class PhotoImages extends UnimplementedImageResizer {",
+			"override async transform(bucket: string, key: string, photo: Record<string, string>): Promise<Record<string, string>> {",
+			`this.#require("PHOTO_IMAGES_BUCKET")`,
+			`const variants: [string, number][] = [["thumb",400],["full",2400]];`,
+			"await this.#resize(original, width, 75)",
+			`const variantKey = "img/" + slug + "/" + photoId + "-" + variant + ".webp";`,
+			`: "bird";`,
+			`const name = "sharp";`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+		if strings.Contains(src, `import("sharp")`) || strings.Contains(src, `from "sharp"`) {
+			t.Errorf("sharp must be imported by a variable, so bundlers leave it out:\n%s", src)
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		if diagnostics := typeCheckDiagnostics(t, root); diagnostics != "" {
+			t.Errorf("expected no diagnostics, got:\n%s\n%s", diagnostics, src)
+		}
+	})
+
+	t.Run("The generated spec passes", func(t *testing.T) {
+		if out := spec(t); !strings.Contains(out, "# pass 11") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 11 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "PhotoImages.spec.ts")))
+		}
+	})
+
+	for name, mutation := range map[string][2]string{
+		"The spec catches a wrong signing key":        {`"s3", "aws4_request"]`, `"s3", "aws4_request_"]`},
+		"The spec catches an unsigned payload":        {`createHash("sha256").update(payload)`, `createHash("sha256").update("")`},
+		"The spec catches an unchecked slug":          {`/^[a-z0-9]+(-[a-z0-9]+)*$/.test(givenSlug)`, `true`},
+		"The spec catches an unchecked photo ID":      {`/^[A-Za-z0-9_-]{1,64}$/.test(givenId)`, `givenId !== ""`},
+		"The spec catches a missing cache header":     {`headers["cache-control"] = "public, max-age=31536000, immutable";`, ``},
+		"The spec catches a missing variant height":   {`result[variant + "_height"] = String(image.height);`, ``},
+		"The spec catches an enlarging resize":        {"await this.#resize(original, width, 75)", "await this.#resize(original, width * 2, 75)"},
+		"The spec catches the original's bucket used": {`await this.#send("PUT", destination, variantKey, image.data);`, `await this.#send("PUT", bucket, variantKey, image.data);`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broken := strings.Replace(src, mutation[0], mutation[1], 1)
+			if broken == src {
+				t.Fatalf("%q was not found", mutation[0])
+			}
+			writeTarget(t, root, map[string]string{"adapters/PhotoImages.ts": broken})
+			defer writeTarget(t, root, map[string]string{"adapters/PhotoImages.ts": src})
+			if out := spec(t); strings.Contains(out, "# fail 0") {
+				t.Errorf("expected a failing test, got:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("The defaults make three variants", func(t *testing.T) {
+		bare := adapter
+		bare.Config = nil
+		path := writeTS(t, "")
+		if err := ts_ast.GenerateAdapter(path, bare); err != nil {
+			t.Fatal(err)
+		}
+		got := readFile(t, path)
+		for _, want := range []string{`[["thumb",400],["medium",1200],["full",2400]]`, "width, 80)", `"images/" + slug`} {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %q in:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("Rejects an invalid config", func(t *testing.T) {
+		bad := adapter
+		bad.Config = map[string]string{"variants": `thumb:400]; evil(); [["x",1`}
+		if err := ts_ast.GenerateAdapter(writeTS(t, ""), bad); err == nil || !strings.Contains(err.Error(), "variants") {
+			t.Errorf("expected a variants error, got %v", err)
+		}
+	})
+
+	t.Run("A port that declares a method differently fails the type check", func(t *testing.T) {
+		wrong := port
+		wrong.Methods = []ir.Method{method(t, "Transform", "map(string)", false, [2]string{"bucket", "string"}, [2]string{"key", "string"})}
+		if diagnostics := typeCheckDiagnostics(t, kindTarget(t, wrong, adapter)); diagnostics == "" {
+			t.Errorf("expected a type error for a Transform without photo")
+		}
+	})
+}

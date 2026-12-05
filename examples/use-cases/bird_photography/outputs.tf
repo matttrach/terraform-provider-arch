@@ -13,6 +13,11 @@ output "originals_bucket" {
   value       = module.infrastructure.originals_bucket
 }
 
+output "images_bucket" {
+  description = "The name of the bucket with each photo's WebP images, at images/<species_slug>/<photo_id>-<thumb|medium|full>.webp, with no metadata. Uploading a JPEG under uploads/ in the originals bucket publishes them."
+  value       = module.infrastructure.images_bucket
+}
+
 output "photos_table" {
   description = "The name of the DynamoDB table with a record of each photo, keyed by photo_id. Uploading a JPEG under uploads/ in the originals bucket records it."
   value       = module.infrastructure.photos_table

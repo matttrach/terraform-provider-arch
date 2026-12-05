@@ -33,12 +33,13 @@ resource "arch_composition_root" "refunds_api" {
 
 ### Optional
 
+- `dependencies` (Map of String) The npm packages the bundle loads at run time instead of inlining them, by name, with exact versions, usually `merge(arch_adapter.<x>.dependencies, ...)` over the bound adapters. With a `lambda_http` or `lambda_s3_event` entry, `bundle.command` installs them into `dist/<Name>/node_modules` for Lambda on Linux arm64 (`architectures = ["arm64"]`), so zip the whole `dist/<Name>` directory. Ignored for any other entry.
 - `entry` (Attributes) Runs one of the wired use cases (TypeScript only). A `cli` entry adds an exported `main` to `app/<Name>.ts` and an `if (import.meta.main)` guard that calls it, so `node --experimental-transform-types app/<Name>.ts` runs it. A `lambda_http` entry adds an exported `handler` for an AWS Lambda function URL, and a `lambda_s3_event` entry one for Amazon S3 event notifications; `bundle` says how to build either. The use case needs a generated `execute`: give it `steps` or a `result`. (see [below for nested schema](#nestedatt--entry))
 - `use_cases` (Attributes List) The use cases to wire, in the order they appear in the generated code. (see [below for nested schema](#nestedatt--use_cases))
 
 ### Read-Only
 
-- `bundle` (Attributes) How to bundle a `lambda_http` or `lambda_s3_event` entry into the single file AWS Lambda runs, with esbuild (a development dependency of the scaffolded project); null for any other entry. Run `command` in the target after `npm install`, zip `out_file`, and set the function's handler to `handler` (runtime `nodejs24.x`). Paths are relative to the target and use forward slashes. (see [below for nested schema](#nestedatt--bundle))
+- `bundle` (Attributes) How to bundle a `lambda_http` or `lambda_s3_event` entry into the single file AWS Lambda runs, with esbuild (a development dependency of the scaffolded project); null for any other entry. Run `command` in the target after `npm install`, zip `out_file` (or its directory, `dist/<Name>`, with `dependencies`), and set the function's handler to `handler` (runtime `nodejs24.x`). Paths are relative to the target and use forward slashes. (see [below for nested schema](#nestedatt--bundle))
 - `drift` (List of String) The fragments (as `<relpath>#<Symbol>`) whose code no longer matches what was generated, because it was edited outside Terraform. When it is not empty, the next plan updates the resource and apply regenerates them.
 - `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
 - `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
@@ -73,7 +74,7 @@ Optional:
 
 Read-Only:
 
-- `command` (String) The command that writes `out_file`, run in the target.
+- `command` (String) The command that writes `out_file`, and installs `dependencies` beside it, run in the target.
 - `entry_point` (String) The file to bundle, `app/<Name>.ts`.
 - `handler` (String) The Lambda handler setting for the bundle, `index.handler`.
 - `out_file` (String) The bundle esbuild writes, `dist/<Name>/index.mjs`, an ES module.

@@ -287,6 +287,44 @@ resource "arch_adapter" "photo_metadata" {
   config = { fallback_slug = "bird" }
 }
 
+# ImageResizer publishes web images of an original. The aws_s3_image_transform kind implements
+# Transform, so the port declares it with the kind's signature.
+resource "arch_port" "image_resizer" {
+  name   = "ImageResizer"
+  domain = "photos"
+  methods = [
+    {
+      name = "Transform"
+      params = [
+        { name = "bucket", type = "string" },
+        { name = "key", type = "string" },
+        { name = "photo", type = "map(string)" },
+      ]
+      returns = "map(string)"
+    },
+  ]
+  depends_on = [arch_project.this]
+}
+
+# PhotoImages turns each original upright, resizes it into WebP thumb, medium and full variants
+# with no metadata (so no GPS location is published), and puts them in the images bucket at
+# images/<species_slug>/<photo_id>-<variant>.webp. It loads sharp at run time, which the
+# processor's bundle installs from the adapter's dependencies. The infrastructure names the
+# images bucket in the variable of its environment output.
+resource "arch_adapter" "photo_images" {
+  name   = "PhotoImages"
+  domain = arch_port.image_resizer.domain
+  port   = arch_port.image_resizer.name
+  type   = "s3"
+  kind   = "aws_s3_image_transform"
+  config = {
+    variants      = "thumb:400,medium:1200,full:2400"
+    quality       = "80"
+    key_prefix    = "images/"
+    fallback_slug = "bird"
+  }
+}
+
 data "arch_behavior_spec" "process_photo" {
   domain   = arch_port.photo_table.domain
   use_case = "ProcessPhoto"
@@ -320,6 +358,12 @@ data "arch_behavior_spec" "process_photo" {
       then  = { expect_error = "metadata" }
     },
     {
+      id    = "core_unresizable"
+      given = { images = "error" }
+      when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
+      then  = { expect_error = "images" }
+    },
+    {
       id   = "core_outside_uploads"
       when = { bucket = "originals", key = "horned-lark.jpg" }
       then = { expect_error = "upload_key" }
@@ -327,8 +371,9 @@ data "arch_behavior_spec" "process_photo" {
   ]
 }
 
-# ProcessPhoto describes an uploaded original from its metadata and records the description in
-# the photo table, keyed by its photo_id.
+# ProcessPhoto describes an uploaded original from its metadata, publishes its web images, and
+# records the description with the images' keys and sizes in the photo table, keyed by its
+# photo_id.
 resource "arch_use_case" "process_photo" {
   name         = data.arch_behavior_spec.process_photo.use_case
   domain       = data.arch_behavior_spec.process_photo.domain
@@ -337,11 +382,13 @@ resource "arch_use_case" "process_photo" {
   contract     = data.arch_behavior_spec.process_photo.contract
   invariants   = data.arch_behavior_spec.process_photo.invariants
   dependencies = {
-    images = { port = arch_port.image_metadata.name, method = "Describe" }
-    photos = { port = arch_port.photo_table.name, method = "Put" }
+    images  = { port = arch_port.image_metadata.name, method = "Describe" }
+    resizer = { port = arch_port.image_resizer.name, method = "Transform" }
+    photos  = { port = arch_port.photo_table.name, method = "Put" }
   }
   ports = {
     ImageMetadata = arch_port.image_metadata.methods
+    ImageResizer  = arch_port.image_resizer.methods
     PhotoTable    = arch_port.photo_table.methods
   }
   steps = [
@@ -351,30 +398,41 @@ resource "arch_use_case" "process_photo" {
       args = { bucket = "bucket", key = "key" }
     },
     {
+      name = "images"
+      call = "resizer"
+      args = { bucket = "bucket", key = "key", photo = "metadata" }
+    },
+    {
       name = "recorded"
       call = "photos"
-      args = { item = "metadata" }
+      args = { item = "images" }
     },
   ]
   result = {
-    photo = "metadata"
+    photo = "images"
   }
 }
 
 # Processor runs ProcessPhoto for each original the originals bucket notifies it of, with its
-# lambda_s3_event entry.
+# lambda_s3_event entry. Its bundle installs the npm packages the adapters load at run time.
 resource "arch_composition_root" "processor" {
   name = "Processor"
   use_cases = [
     {
       name = arch_use_case.process_photo.name
       bindings = {
-        images = arch_adapter.photo_metadata.name
-        photos = arch_adapter.photo_records.name
+        images  = arch_adapter.photo_metadata.name
+        resizer = arch_adapter.photo_images.name
+        photos  = arch_adapter.photo_records.name
       }
     },
   ]
   entry = { kind = "lambda_s3_event", use_case = arch_use_case.process_photo.name }
+  dependencies = merge(
+    arch_adapter.photo_records.dependencies,
+    arch_adapter.photo_metadata.dependencies,
+    arch_adapter.photo_images.dependencies,
+  )
 }
 
 locals {
@@ -402,6 +460,8 @@ locals {
         arch_adapter.photo_records.fragments,
         arch_port.image_metadata.fragments,
         arch_adapter.photo_metadata.fragments,
+        arch_port.image_resizer.fragments,
+        arch_adapter.photo_images.fragments,
         arch_use_case.process_photo.fragments,
         arch_composition_root.processor.fragments,
       )
@@ -410,8 +470,8 @@ locals {
 }
 
 # Builds each bundle with the command its composition root gives, whenever the generated code
-# changes. Removing one removes its output, which arch doesn't manage, so destroy leaves no
-# build output.
+# or the command changes. Removing one removes its output, which arch doesn't manage, so destroy
+# leaves no build output.
 resource "terraform_data" "bundle" {
   for_each = local.bundles
   input = {
@@ -421,7 +481,7 @@ resource "terraform_data" "bundle" {
     dir         = "dist/${each.value.root.name}"
     zip         = "dist/${each.value.root.name}.zip"
   }
-  triggers_replace = [for fragment in each.value.fragments : fragment.sha256]
+  triggers_replace = concat([each.value.root.bundle.command], [for fragment in each.value.fragments : fragment.sha256])
 
   provisioner "local-exec" {
     command     = self.input.command
@@ -435,10 +495,11 @@ resource "terraform_data" "bundle" {
   }
 }
 
-# Reads each bundle once it is built: at apply on the first run, and at plan afterwards.
+# Reads each bundle once it is built: at apply on the first run, and at plan afterwards. The
+# whole bundle directory is zipped, with the packages installed beside the bundle.
 data "archive_file" "bundle" {
   for_each    = terraform_data.bundle
   type        = "zip"
-  source_file = "${each.value.output.target_path}/${each.value.output.out_file}"
+  source_dir  = "${each.value.output.target_path}/${each.value.output.dir}"
   output_path = "${each.value.output.target_path}/${each.value.output.zip}"
 }
