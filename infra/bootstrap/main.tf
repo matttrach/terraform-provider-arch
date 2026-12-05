@@ -62,7 +62,7 @@ resource "aws_iam_role" "github" {
   permissions_boundary = aws_iam_policy.boundary.arn
   assume_role_policy = templatefile("${path.module}/policies/trust.json.tftpl", {
     oidc_provider_arn = local.oidc_provider_arn
-    github_repository = var.github_repository
+    subject_prefix    = var.github_subject_prefix
   })
 }
 

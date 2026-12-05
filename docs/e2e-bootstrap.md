@@ -92,6 +92,7 @@ Optional variables:
 | --- | --- | --- |
 | `monthly_budget_usd` | `25` | Monthly budget for the costs of resources tagged `arch-e2e=true`. |
 | `github_repository` | `matttrach/terraform-provider-arch` | Repository allowed to assume the role. |
+| `github_subject_prefix` | `repo:matttrach@6484852/terraform-provider-arch@1478231342` | Prefix of the repository's OIDC `sub` claim. Get it with `gh api repos/<owner>/<name>/actions/oidc/customization/sub --jq .sub_claim_prefix`. |
 | `create_oidc_provider` | `true` | Set to `false` if the account already has a provider for `token.actions.githubusercontent.com`. |
 | `max_session_duration` | `10800` | Longest session the role allows, in seconds. The workflow asks for 3 hours. |
 | `block_public_s3` | `true` | Turns on S3 Block Public Access for the account. Set to `false` in a shared account with public buckets. |
@@ -111,6 +112,8 @@ export HOSTED_ZONE_NAME=example.com
 export E2E_DOMAIN=e2e.example.com
 export BUDGET_EMAIL=you@example.com
 export GITHUB_REPOSITORY=matttrach/terraform-provider-arch
+# The prefix of the OIDC sub claim, e.g. repo:owner@<id>/name@<id> with immutable subjects.
+export GITHUB_SUBJECT_PREFIX="$(gh api "repos/$GITHUB_REPOSITORY/actions/oidc/customization/sub" --jq .sub_claim_prefix)"
 export ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 export HOSTED_ZONE_ID="$(aws route53 list-hosted-zones-by-name --dns-name "$HOSTED_ZONE_NAME" \
   --query "HostedZones[?Name=='${HOSTED_ZONE_NAME}.' && Config.PrivateZone==\`false\`].Id | [0]" \
@@ -140,7 +143,7 @@ echo "$ACCOUNT_ID $HOSTED_ZONE_ID"
        -e 's|${domain}|'"$E2E_DOMAIN"'|g' \
        infra/bootstrap/policies/boundary.json.tftpl > /tmp/arch-e2e-boundary.json
    sed -e 's|${oidc_provider_arn}|'"$OIDC_PROVIDER_ARN"'|g' \
-       -e 's|${github_repository}|'"$GITHUB_REPOSITORY"'|g' \
+       -e 's|${subject_prefix}|'"$GITHUB_SUBJECT_PREFIX"'|g' \
        infra/bootstrap/policies/trust.json.tftpl > /tmp/arch-e2e-trust.json
    jq -e . /tmp/arch-e2e-boundary.json /tmp/arch-e2e-trust.json > /dev/null && echo valid
    ```
@@ -235,8 +238,8 @@ or `e2e-nightly` environment of the repository assume the role:
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
           "token.actions.githubusercontent.com:sub": [
-            "repo:${github_repository}:environment:e2e",
-            "repo:${github_repository}:environment:e2e-nightly"
+            "${subject_prefix}:environment:e2e",
+            "${subject_prefix}:environment:e2e-nightly"
           ]
         }
       }
@@ -251,8 +254,13 @@ allows deployments from `main` (and `e2e` from `v*` tags too). Pull requests, fo
 branches can't get a token the role accepts.
 
 > [!WARNING]
-> The `sub` claim contains the repository name. If the repository is renamed or transferred,
-> update `github_repository` and re-apply, or the workflow can no longer assume the role.
+> The `sub` claim identifies the repository. New repositories use immutable subject claims, which
+> hold the owner's and the repository's numeric IDs (`repo:owner@123/name@456`), so a rename
+> doesn't break them and a new repository with the old name can't assume the role. Older
+> repositories may still use the name (`repo:owner/name`): if such a repository is renamed or
+> transferred, update `github_subject_prefix` and re-apply. If the role can't be assumed ("Not
+> authorized to perform sts:AssumeRoleWithWebIdentity"), compare `github_subject_prefix` with
+> the repository's `sub_claim_prefix`.
 
 ### Permissions boundary
 
