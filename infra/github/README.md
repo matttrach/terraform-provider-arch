@@ -14,8 +14,8 @@ values for this repository.
 | Repository | Features (issues, projects, wiki and discussions off), squash merges only, auto-merge, branch updates, deleting merged branches, web commit sign-off, secret scanning with push protection. |
 | Ruleset `protect-main` | On the default branch: no deletion or force push, linear history, signed commits, pull requests merged by squash. No approvals are required. |
 | Actions permissions | All actions are allowed. The default `GITHUB_TOKEN` is read-only. It can create and approve pull requests, so release-please can open its release pull request (the release workflow grants the write permissions it needs). |
-| Environment `e2e` | Manual and release e2e runs. Needs approval from `e2e_reviewers`, and only `main` and `v*` tags can deploy. Admins can't bypass it. |
-| Environment `e2e-nightly` | The nightly e2e schedule. No reviewers, and only `main` can deploy. |
+| Environment `e2e` | Manual e2e runs. Needs approval from `e2e_reviewers`, and only `main` and `v*` tags can deploy. Admins can't bypass it. |
+| Environment `e2e-nightly` | Unattended e2e runs: the nightly schedule and the release workflow's run of each release pull request update. No reviewers, and only `main` can deploy. |
 | Actions variables | The five variables the e2e workflow reads: `AWS_E2E_ROLE_ARN`, `AWS_E2E_REGION`, `AWS_E2E_PERMISSIONS_BOUNDARY_ARN`, `E2E_HOSTED_ZONE_NAME` and `E2E_DOMAIN`. |
 
 The environments and variables replace the manual GitHub step of the e2e bootstrap guide

@@ -130,7 +130,7 @@ The cross repo test copies `go_target` twice: once as the billing repository, wh
 It needs credentials for the AWS test account and the variables the E2E workflow sets: `AWS_REGION`, `E2E_PERMISSIONS_BOUNDARY_ARN`, and optionally `E2E_IAM_PATH` and `E2E_RUN_ID`. Without them it fails at once, before creating anything. [docs/e2e-bootstrap.md](../docs/e2e-bootstrap.md) sets up the account and GitHub.
 
 - `make teste2e` runs it locally, with a `local-<random>` run id.
-- [.github/workflows/e2e.yml](../.github/workflows/e2e.yml) runs it nightly from `main`, on `v*` tags and on demand, never on pull requests. It assumes the e2e role through GitHub OIDC, retries the destroy if the test left state behind, and sweeps resources tagged `arch-e2e=true` that are older than six hours.
+- [.github/workflows/e2e.yml](../.github/workflows/e2e.yml) runs it nightly from `main`, on demand, and from the release workflow on each update of the release pull request, which is merged when it passes (see [RELEASING.md](../RELEASING.md)). It never runs on `pull_request` events. It assumes the e2e role through GitHub OIDC, retries the destroy if the test left state behind, and sweeps resources tagged `arch-e2e=true` that are older than six hours.
 - Every AWS resource is named `arch-e2e-<run id>-*` and tagged with the run id, through the AWS providers' `default_tags`.
 - When the destroy fails, the test keeps `test/data/<run id>` (the state and `terraform.tfvars.json`) for the workflow's destroy step.
 

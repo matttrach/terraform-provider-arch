@@ -9,9 +9,10 @@ pushes tags or edits `CHANGELOG.md` by hand.
 flowchart LR
   pr["Pull request with a Conventional Commit title"] -- "squash merge" --> main
   main -- "release workflow" --> rpr["Release pull request: chore: release X.Y.Z"]
-  rpr -- "merge" --> rel["Tag vX.Y.Z and GitHub release"]
+  rpr --> e2e["E2E run of its head commit"]
+  e2e -- "passed, checks green" --> merge["Merged by the release App"]
+  merge --> rel["Tag vX.Y.Z and GitHub release"]
   rel --> gor["GoReleaser attaches the builds"]
-  gor --> e2e["E2E run, waiting for a reviewer"]
 ```
 
 1. Pull requests are squash merged, so their titles become the commits on `main`. Titles follow
@@ -21,16 +22,46 @@ flowchart LR
    release-please. It opens, or updates, a pull request titled `chore: release X.Y.Z`. That pull
    request bumps the version in `.release-please-manifest.json` and `version.txt`, and adds the
    changes since the last release to `CHANGELOG.md`.
-3. To release, merge the release pull request. Review its `CHANGELOG.md` entry first; you can edit
-   it in the pull request before merging.
-4. release-please then tags the merge commit `vX.Y.Z` and creates a draft GitHub release with the
-   changelog entry as its notes.
-5. In the same workflow run, GoReleaser builds the provider, uploads the zips, `SHA256SUMS` and
-   the registry manifest to that draft, and publishes it. It keeps release-please's notes. The
-   repository has immutable releases, so files can only be added while the release is a draft;
-   once published, a release and its tag can't change.
-6. Last, the workflow calls the e2e workflow on the release commit. It waits for a reviewer in the
-   `e2e` environment; approve it in the run, or reject it to skip the AWS deploy.
+3. In the same run, the workflow calls the e2e workflow on the release pull request's head
+   commit, in the `e2e-nightly` environment, which has no reviewers. Its result shows on the pull
+   request as the `E2E: bird_photography` status. E2E runs wait for each other; if several merges
+   update the release pull request while one runs, only the newest update gets the next run.
+4. When the e2e run passes, the workflow waits for the pull request's other checks, and merges it
+   if they pass too and nothing was pushed to it since the tested commit. So every `feat` or `fix`
+   merge becomes a release once it passes e2e, and merges that land during a run are released
+   together. You can still merge the release pull request by hand; then it skips the e2e run.
+5. The merge is a push to `main`, so the release workflow runs again: release-please tags the
+   merge commit `vX.Y.Z` and creates a draft GitHub release with the changelog entry as its notes.
+6. In that run, GoReleaser builds the provider, uploads the zips, `SHA256SUMS` and the registry
+   manifest to the draft, and publishes it. It keeps release-please's notes. The repository has
+   immutable releases, so files can only be added while the release is a draft; once published, a
+   release and its tag can't change.
+
+To hold releases back for a while, delete the `RELEASE_APP_CLIENT_ID` variable; the release pull
+request then keeps collecting changes until you merge it or set the variable again. Don't push
+to the release pull request yourself: the release workflow only runs on pushes to `main`, so
+your commit isn't tested or merged, and release-please replaces it on the next push to `main`.
+
+## The release App
+
+release-please and the merge use a GitHub App's installation token rather than the workflow's
+`GITHUB_TOKEN`, because GitHub doesn't start workflows for what the `GITHUB_TOKEN` does: a merge
+made with it wouldn't start the release workflow, and the test runs of a pull request opened
+with it wait for a maintainer to approve them.
+
+To set it up:
+
+1. Create a GitHub App under **Settings > Developer settings > GitHub Apps > New GitHub App**,
+   owned by your account. Give it any name and homepage URL, turn **Webhook** off, and give it the
+   repository permissions **Contents**, **Pull requests** and **Issues** (for release-please's
+   labels), all read and write. Only allow installing it on your account.
+2. Generate a private key on the App's page and note its **Client ID**.
+3. Install the App on this repository only.
+4. Store both in the repository: `gh variable set RELEASE_APP_CLIENT_ID --body <client id>` and
+   `gh secret set RELEASE_APP_PRIVATE_KEY < <key file>.pem`. Then delete the key file.
+
+Without `RELEASE_APP_CLIENT_ID`, release-please uses the `GITHUB_TOKEN` as before, the e2e run
+still reports on the release pull request, and merging it is left to you.
 
 ## Versions
 
@@ -51,13 +82,10 @@ To release a specific version instead, add a `Release-As: X.Y.Z` footer to a com
 
 ## Notes
 
-- The release pull request is created with the workflow's `GITHUB_TOKEN`, and GitHub doesn't run
-  other workflows for it. So the test workflows don't run on it. That is fine: it only changes the
-  version files and the changelog, and the commits it releases were already tested.
-- The same goes for the tag: the e2e workflow's tag trigger doesn't fire for release-please's tags,
-  which is why the release workflow calls it directly.
-- The `GITHUB_TOKEN` needs permission to create pull requests. `infra/github` sets it
-  (`can_approve_pull_request_reviews`).
+- The tag is created with the App's token, so it could start workflows, but no workflow runs on
+  tags: the release pull request was already tested.
+- Without the App, the `GITHUB_TOKEN` needs permission to create pull requests. `infra/github`
+  sets it (`can_approve_pull_request_reviews`).
 - Releases aren't GPG signed or published to the Terraform Registry yet.
 - If GoReleaser fails, the release stays a draft. Fix the cause and re-run the failed job; it
   finds the same draft again. Don't publish the draft by hand, since a published release can't
