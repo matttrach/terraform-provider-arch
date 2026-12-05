@@ -1,7 +1,8 @@
 ---
-// A photo page, /birds/<species_slug>/<photo_id>/: the photo at full size.
+// A photo page, /birds/<species_slug>/<photo_id>/: the photo at full size, with its description
+// and keywords, and ImageObject structured data so search engines can index the image.
 import Layout from "../../../Layout.astro";
-import { image, photos } from "../../../photos.mjs";
+import { image, keywords, photos } from "../../../photos.mjs";
 
 export function getStaticPaths() {
   return photos.map((photo) => ({
@@ -11,11 +12,35 @@ export function getStaticPaths() {
 }
 
 const { photo } = Astro.props;
+const full = image(photo, "full");
+const tags = keywords(photo);
+const structured = {
+  "@context": "https://schema.org",
+  "@type": "ImageObject",
+  name: photo.title,
+  caption: photo.description || photo.title,
+  description: photo.description || photo.title,
+  contentUrl: new URL(full.src, Astro.site).href,
+  thumbnailUrl: new URL(image(photo, "thumb").src, Astro.site).href,
+  url: new URL(Astro.url.pathname, Astro.site).href,
+  encodingFormat: "image/webp",
+  width: Number(full.width),
+  height: Number(full.height),
+  keywords: tags.join(", "),
+  ...(photo.taken_at ? { dateCreated: photo.taken_at } : {}),
+};
+// Escapes < so a title cannot close the script element.
+const json = JSON.stringify(structured).replace(/</g, "\\u003c");
 ---
 
-<Layout title={photo.title}>
+<Layout title={photo.title} description={photo.description}>
+  <script slot="head" type="application/ld+json" is:inline set:html={json} />
   <figure>
-    <img {...image(photo, "full")} />
-    <figcaption><a href={`/birds/${photo.species_slug}/`}>{photo.species}</a></figcaption>
+    <img {...full} />
+    <figcaption>
+      {photo.description && <p>{photo.description}</p>}
+      <a href={`/birds/${photo.species_slug}/`}>{photo.species}</a>
+      {tags.length > 0 && <p data-pagefind-weight="2">{tags.join(", ")}</p>}
+    </figcaption>
   </figure>
 </Layout>
