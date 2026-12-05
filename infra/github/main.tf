@@ -36,6 +36,10 @@ module "repository" {
 
   name = var.repository
 
+  # The Tests workflow's CI job, which passes only when all of its jobs did. The Auto-merge
+  # workflow turns auto-merge on, so pull requests merge once it passes.
+  required_checks = ["CI"]
+
   environments = {
     # Manual runs. The AWS role trusts only this environment and e2e-nightly, so
     # the ref restriction and the approval here are what keep other branches out of AWS.

@@ -12,7 +12,7 @@ values for this repository.
 | Resource | Settings |
 | --- | --- |
 | Repository | Features (issues, projects, wiki and discussions off), squash merges only, auto-merge, branch updates, deleting merged branches, web commit sign-off, secret scanning with push protection. |
-| Ruleset `protect-main` | On the default branch: no deletion or force push, linear history, signed commits, pull requests merged by squash. No approvals are required. |
+| Ruleset `protect-main` | On the default branch: no deletion or force push, linear history, signed commits, pull requests merged by squash, and the Tests workflow's `CI` check must pass (from GitHub Actions; the branch needn't be up to date). No approvals are required, so with the auto-merge workflow (`.github/workflows/auto-merge.yml`), pull requests merge when CI passes. |
 | Actions permissions | All actions are allowed. The default `GITHUB_TOKEN` is read-only. It can create and approve pull requests, so release-please can open its release pull request (the release workflow grants the write permissions it needs). |
 | Environment `e2e` | Manual e2e runs. Needs approval from `e2e_reviewers`, and only `main` and `v*` tags can deploy. Admins can't bypass it. |
 | Environment `e2e-nightly` | Unattended e2e runs: the nightly schedule and the release workflow's run of each release pull request update. No reviewers, and only `main` can deploy. |

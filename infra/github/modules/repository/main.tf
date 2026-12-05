@@ -55,7 +55,8 @@ resource "github_repository" "this" {
 
 # Protects the default branch: no deletion or force push, linear history, signed commits, and
 # changes only through pull requests merged by squash. No approvals are required, so the only
-# maintainer can merge their own pull requests.
+# maintainer can merge their own pull requests. With required_checks, a pull request merges
+# only after those checks pass, which is what auto-merge waits for.
 resource "github_repository_ruleset" "default_branch" {
   name        = "protect-main"
   repository  = github_repository.this.name
@@ -82,6 +83,23 @@ resource "github_repository_ruleset" "default_branch" {
       require_last_push_approval        = false
       required_review_thread_resolution = false
       allowed_merge_methods             = ["squash"]
+    }
+
+    dynamic "required_status_checks" {
+      for_each = length(var.required_checks) > 0 ? [true] : []
+      content {
+        # The pull request's head only needs to pass; it needn't be up to date with the
+        # default branch, so merges don't wait on branch updates.
+        strict_required_status_checks_policy = false
+        dynamic "required_check" {
+          for_each = var.required_checks
+          content {
+            context = required_check.value
+            # GitHub Actions, so no other app or commit status can stand in for the check.
+            integration_id = 15368
+          }
+        }
+      }
     }
   }
 }
