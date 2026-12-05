@@ -112,7 +112,8 @@ var registry = map[string]Kind{
 			"`<key_prefix><timestamp>-<file_name>` (the file name reduced to letters, digits, `.`, `_` and `-`). The POST " +
 			"is limited to one of `content_types` and to `max_bytes`, and `PresignPost` rejects any other content type. It " +
 			"signs with the AWS credentials and region of the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, " +
-			"`AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda sets, using `node:crypto` and no AWS SDK. The " +
+			"`AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda sets, or of the container credentials " +
+			"endpoint, which CodeBuild and ECS set, using `node:crypto` and no AWS SDK. The " +
 			"credentials need `s3:PutObject` on the bucket.",
 		Settings: []Setting{
 			{
@@ -179,7 +180,8 @@ var registry = map[string]Kind{
 			"for small tables). Attributes are stored as strings, and attributes of other types written elsewhere " +
 			"read as JSON. It calls the DynamoDB API with `fetch`, signing with the AWS credentials and region of the " +
 			"environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS " +
-			"Lambda sets, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_DYNAMODB` overrides the endpoint. The " +
+			"Lambda sets, or of the container credentials " +
+			"endpoint, which CodeBuild and ECS set, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_DYNAMODB` overrides the endpoint. The " +
 			"credentials need `dynamodb:PutItem`, `dynamodb:GetItem` and `dynamodb:Scan` on the table, as used.",
 		Settings: []Setting{{
 			Name:        "key",
@@ -207,7 +209,8 @@ var registry = map[string]Kind{
 			"`width` and `height`. A file that isn't a JPEG, or has no metadata, gets the fallbacks. It reads the " +
 			"metadata itself, with no image library, and calls S3 with `fetch`, signing with the AWS credentials and " +
 			"region of the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, " +
-			"`AWS_REGION`), which AWS Lambda sets, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_S3` overrides " +
+			"`AWS_REGION`), which AWS Lambda sets, or of the container credentials " +
+			"endpoint, which CodeBuild and ECS set, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_S3` overrides " +
 			"the endpoint, with path-style URLs. The credentials need `s3:GetObject` on the objects.",
 		Settings: []Setting{{
 			Name:        "fallback_slug",
@@ -233,7 +236,8 @@ var registry = map[string]Kind{
 			"It resizes with sharp, which it loads at run time: install it beside the bundle by giving the adapter's " +
 			"`dependencies` to the composition root's `dependencies`. It calls S3 with `fetch`, signing with the AWS " +
 			"credentials and region of the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, " +
-			"`AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda sets, using `node:crypto` and no AWS SDK; " +
+			"`AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda sets, or of the container credentials " +
+			"endpoint, which CodeBuild and ECS set, using `node:crypto` and no AWS SDK; " +
 			"`AWS_ENDPOINT_URL_S3` overrides the endpoint, with path-style URLs. The credentials need `s3:GetObject` " +
 			"on the originals and `s3:PutObject` on the destination bucket. Large photos need memory: give the " +
 			"function at least 1024 MB.",
@@ -282,7 +286,8 @@ var registry = map[string]Kind{
 			"reads the data when it runs; a change made while a build runs waits for the next `Start()`. It calls " +
 			"the CodeBuild API with `fetch`, signing with the AWS credentials and region of the environment " +
 			"(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda " +
-			"sets, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_CODEBUILD` overrides the endpoint. The " +
+			"sets, or of the container credentials " +
+			"endpoint, which CodeBuild and ECS set, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_CODEBUILD` overrides the endpoint. The " +
 			"credentials need `codebuild:ListBuildsForProject`, `codebuild:BatchGetBuilds` and " +
 			"`codebuild:StartBuild` on the project.",
 		Settings: []Setting{{

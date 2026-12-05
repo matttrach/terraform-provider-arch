@@ -50,8 +50,8 @@ const codeBuildTriggerClassTS = `/**
  * CodeBuild project named in the $PROJECT environment variable, unless one of the project's $CHECK
  * newest builds is in progress. It calls the CodeBuild API with fetch, signed with the AWS
  * credentials and region of the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
- * AWS_SESSION_TOKEN and AWS_REGION, which AWS Lambda sets); AWS_ENDPOINT_URL_CODEBUILD overrides
- * the endpoint.
+ * AWS_SESSION_TOKEN and AWS_REGION, which AWS Lambda sets, or the container credentials endpoint,
+ * which CodeBuild and ECS set); AWS_ENDPOINT_URL_CODEBUILD overrides the endpoint.
  */
 export class $NAME extends $BASE {
     readonly #env: Readonly<Record<string, string | undefined>>;
@@ -116,9 +116,7 @@ export class $NAME extends $BASE {
      */
     async #send(operation: string, input: Record<string, unknown>): Promise<{ status: number; text: string; type: string }> {
         const region = this.#require("AWS_REGION");
-        const accessKeyId = this.#require("AWS_ACCESS_KEY_ID");
-        const secretAccessKey = this.#require("AWS_SECRET_ACCESS_KEY");
-        const sessionToken = this.#env["AWS_SESSION_TOKEN"];
+        const { accessKeyId, secretAccessKey, sessionToken } = await this.#credentials();
         const endpoint = this.#env["AWS_ENDPOINT_URL_CODEBUILD"];
         const url = new URL(endpoint !== undefined && endpoint !== "" ? endpoint : "https://codebuild." + region + ".amazonaws.com/");
         const body = JSON.stringify(input);
@@ -164,7 +162,7 @@ export class $NAME extends $BASE {
         }
         return { status: response.status, text, type };
     }
-
+` + awsCredentialsTS + `
     #require(variable: string): string {
         const value = this.#env[variable];
         if (value === undefined || value === "") {
@@ -316,5 +314,10 @@ const codeBuildTriggerSpecTS = `describe("$NAME", () => {
             throw new Error("unexpected rejection " + message);
         }
     });
-});
+
+    function operation(e: Readonly<Record<string, string | undefined>>, fetchFn: typeof fetch): () => Promise<unknown> {
+        const adapter = new $NAME(e, fetchFn, now);
+        return () => adapter.start();
+    }
+` + awsCredentialsSpecTS + `});
 `

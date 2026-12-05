@@ -106,8 +106,8 @@ const dynamoDBRepositoryClassTS = `/**
  * of strings, in the DynamoDB table named in the $TABLE environment variable, whose hash key is
  * the string attribute $KEY_NAME. It calls the DynamoDB API with fetch, signed with the AWS
  * credentials and region of the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
- * AWS_SESSION_TOKEN and AWS_REGION, which AWS Lambda sets); AWS_ENDPOINT_URL_DYNAMODB overrides
- * the endpoint.
+ * AWS_SESSION_TOKEN and AWS_REGION, which AWS Lambda sets, or the container credentials endpoint,
+ * which CodeBuild and ECS set); AWS_ENDPOINT_URL_DYNAMODB overrides the endpoint.
  */
 export class $NAME extends $BASE {
     readonly #env: Readonly<Record<string, string | undefined>>;
@@ -177,9 +177,7 @@ export class $NAME extends $BASE {
     /** call sends a signed request for a DynamoDB operation and resolves to its parsed response. */
     async #call(operation: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
         const region = this.#require("AWS_REGION");
-        const accessKeyId = this.#require("AWS_ACCESS_KEY_ID");
-        const secretAccessKey = this.#require("AWS_SECRET_ACCESS_KEY");
-        const sessionToken = this.#env["AWS_SESSION_TOKEN"];
+        const { accessKeyId, secretAccessKey, sessionToken } = await this.#credentials();
         const endpoint = this.#env["AWS_ENDPOINT_URL_DYNAMODB"];
         const url = new URL(endpoint !== undefined && endpoint !== "" ? endpoint : "https://dynamodb." + region + ".amazonaws.com/");
         const body = JSON.stringify(input);
@@ -215,7 +213,7 @@ export class $NAME extends $BASE {
         }
         return (text === "" ? {} : JSON.parse(text)) as Record<string, unknown>;
     }
-
+` + awsCredentialsTS + `
     #require(variable: string): string {
         const value = this.#env[variable];
         if (value === undefined || value === "") {
@@ -363,5 +361,10 @@ const dynamoDBRepositorySpecTS = `describe("$NAME", () => {
             throw new Error("unexpected rejection " + message);
         }
     });
-});
+
+    function operation(e: Readonly<Record<string, string | undefined>>, fetchFn: typeof fetch): () => Promise<unknown> {
+        const adapter = new $NAME(e, fetchFn, now);
+        return () => adapter.get("p1");
+    }
+` + awsCredentialsSpecTS + `});
 `

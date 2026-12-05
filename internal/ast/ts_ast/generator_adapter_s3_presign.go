@@ -155,17 +155,24 @@ const s3PresignClassTS = `/**
  * $NAME is the $TYPE adapter for $PORT, of the aws_s3_presign kind. It signs S3 presigned POSTs for
  * the bucket named in the $BUCKET environment variable, with the AWS credentials and region of the
  * environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and AWS_REGION, which AWS
- * Lambda sets). A POST uploads one file of at most $MAX_BYTES bytes, with one of the content types
- * $CONTENT_TYPES, and expires after $EXPIRES seconds.
+ * Lambda sets, or the container credentials endpoint, which CodeBuild and ECS set). A POST uploads
+ * one file of at most $MAX_BYTES bytes, with one of the content types $CONTENT_TYPES, and expires
+ * after $EXPIRES seconds.
  */
 export class $NAME extends $BASE {
     readonly #env: Readonly<Record<string, string | undefined>>;
     readonly #now: () => Date;
+    readonly #fetch: typeof fetch;
 
-    constructor(env: Readonly<Record<string, string | undefined>> = process.env, now: () => Date = () => new Date()) {
+    constructor(
+        env: Readonly<Record<string, string | undefined>> = process.env,
+        now: () => Date = () => new Date(),
+        fetchFn: typeof fetch = fetch,
+    ) {
         super();
         this.#env = env;
         this.#now = now;
+        this.#fetch = fetchFn;
     }
 
     /** postUrl resolves to the URL a browser POSTs the form to. */
@@ -183,9 +190,7 @@ export class $NAME extends $BASE {
         }
         const bucket = this.#require("$BUCKET");
         const region = this.#require("AWS_REGION");
-        const accessKeyId = this.#require("AWS_ACCESS_KEY_ID");
-        const secretAccessKey = this.#require("AWS_SECRET_ACCESS_KEY");
-        const sessionToken = this.#env["AWS_SESSION_TOKEN"];
+        const { accessKeyId, secretAccessKey, sessionToken } = await this.#credentials();
         const now = this.#now();
         const iso = now.toISOString();
         const amzDate = iso.slice(0, 19).replace(/[-:]/g, "") + "Z";
@@ -216,7 +221,7 @@ export class $NAME extends $BASE {
         fields["X-Amz-Signature"] = createHmac("sha256", key).update(policy).digest("hex");
         return fields;
     }
-
+` + awsCredentialsTS + `
     #require(variable: string): string {
         const value = this.#env[variable];
         if (value === undefined || value === "") {
@@ -300,5 +305,10 @@ const s3PresignSpecTS = `describe("$NAME", () => {
             throw new Error("unexpected rejection " + message);
         }
     });
-});
+
+    function operation(e: Readonly<Record<string, string | undefined>>, fetchFn: typeof fetch): () => Promise<unknown> {
+        const adapter = new $NAME(e, now, fetchFn);
+        return () => adapter.presignPost("a.jpg", $CONTENT_TYPE);
+    }
+` + awsCredentialsSpecTS + `});
 `

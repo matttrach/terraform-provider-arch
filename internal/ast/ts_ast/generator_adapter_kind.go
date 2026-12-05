@@ -25,18 +25,18 @@ type kindRenderer struct {
 var kindRenderers = map[string]kindRenderer{
 	kinds.HTTPJSON: {class: httpJSONClass, spec: httpJSONSpec},
 	kinds.AWSS3Presign: {class: s3PresignClass, spec: s3PresignSpec,
-		imports: []valueImport{{Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
+		imports: []valueImport{{Name: "createHmac", ModuleSpecifier: "node:crypto"}, awsCredentialsImport}},
 	kinds.AWSCognitoAuth: {class: cognitoAuthClass, spec: cognitoAuthSpec,
 		imports:     []valueImport{{Name: "createPublicKey", ModuleSpecifier: "node:crypto"}, {Name: "verify", ModuleSpecifier: "node:crypto"}},
 		specImports: []valueImport{{Name: "generateKeyPairSync", ModuleSpecifier: "node:crypto"}, {Name: "sign", ModuleSpecifier: "node:crypto"}}},
 	kinds.AWSDynamoDBRepository: {class: dynamoDBRepositoryClass, spec: dynamoDBRepositorySpec,
-		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
+		imports: append([]valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}, awsCredentialsImport)},
 	kinds.AWSS3ImageMetadata: {class: s3ImageMetadataClass, spec: s3ImageMetadataSpec,
-		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
+		imports: append([]valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}, awsCredentialsImport)},
 	kinds.AWSS3ImageTransform: {class: s3ImageTransformClass, spec: s3ImageTransformSpec,
-		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
+		imports: append([]valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}, awsCredentialsImport)},
 	kinds.AWSCodeBuildTrigger: {class: codeBuildTriggerClass, spec: codeBuildTriggerSpec,
-		imports: []valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}},
+		imports: append([]valueImport{{Name: "createHash", ModuleSpecifier: "node:crypto"}, {Name: "createHmac", ModuleSpecifier: "node:crypto"}}, awsCredentialsImport)},
 }
 
 // resolveKind looks up the adapter's kind and renderer, checks its config, and returns the config

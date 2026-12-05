@@ -109,8 +109,8 @@ const s3ImageMetadataClassTS = `/**
  * $NAME is the $TYPE adapter for $PORT, of the aws_s3_image_metadata kind. It reads the IPTC, XMP
  * and EXIF metadata of JPEG photos in S3. It gets each photo with fetch, signed with the AWS
  * credentials and region of the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
- * AWS_SESSION_TOKEN and AWS_REGION, which AWS Lambda sets); AWS_ENDPOINT_URL_S3 overrides the
- * endpoint, with path-style URLs.
+ * AWS_SESSION_TOKEN and AWS_REGION, which AWS Lambda sets, or the container credentials endpoint,
+ * which CodeBuild and ECS set); AWS_ENDPOINT_URL_S3 overrides the endpoint, with path-style URLs.
  */
 export class $NAME extends $BASE {
     readonly #env: Readonly<Record<string, string | undefined>>;
@@ -164,9 +164,7 @@ export class $NAME extends $BASE {
     /** get resolves to the bytes of the object at key in bucket, with a signed GetObject request. */
     async #get(bucket: string, key: string): Promise<Uint8Array> {
         const region = this.#require("AWS_REGION");
-        const accessKeyId = this.#require("AWS_ACCESS_KEY_ID");
-        const secretAccessKey = this.#require("AWS_SECRET_ACCESS_KEY");
-        const sessionToken = this.#env["AWS_SESSION_TOKEN"];
+        const { accessKeyId, secretAccessKey, sessionToken } = await this.#credentials();
         const endpoint = this.#env["AWS_ENDPOINT_URL_S3"];
         const path = "/" + key.split("/").map((part) => encodeURIComponent(part).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())).join("/");
         const url = endpoint !== undefined && endpoint !== ""
@@ -203,7 +201,7 @@ export class $NAME extends $BASE {
         }
         return new Uint8Array(await response.arrayBuffer());
     }
-
+` + awsCredentialsTS + `
     #require(variable: string): string {
         const value = this.#env[variable];
         if (value === undefined || value === "") {
@@ -621,5 +619,10 @@ const s3ImageMetadataSpecTS = `describe("$NAME", () => {
             throw new Error("unexpected rejection " + message);
         }
     });
-});
+
+    function operation(e: Readonly<Record<string, string | undefined>>, fetchFn: typeof fetch): () => Promise<unknown> {
+        const adapter = new $NAME(e, fetchFn, now);
+        return () => adapter.describe($BUCKET, $KEY);
+    }
+` + awsCredentialsSpecTS + `});
 `
