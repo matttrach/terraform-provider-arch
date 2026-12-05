@@ -1,3 +1,7 @@
+/**
+ * Copyright matttrach 2026
+ */
+
 // Searches a site's published Pagefind index the way its search bar does, and prints the pages
 // it finds as a JSON array of { url, title }.
 //
