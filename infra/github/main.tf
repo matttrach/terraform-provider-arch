@@ -52,5 +52,5 @@ module "repository" {
     }
   }
 
-  actions_variables = local.e2e_variables
+  actions_variables = merge(local.e2e_variables, local.release_app_variables)
 }

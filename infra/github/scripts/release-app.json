@@ -1,0 +1,14 @@
+{
+  "description": "Opens, updates and merges the release-please release pull requests of terraform-provider-arch, and creates their releases.",
+  "public": false,
+  "hook_attributes": {
+    "active": false
+  },
+  "request_oauth_on_install": false,
+  "default_permissions": {
+    "contents": "write",
+    "issues": "write",
+    "pull_requests": "write"
+  },
+  "default_events": []
+}

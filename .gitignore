@@ -55,3 +55,6 @@ plans/current.md
 # Outputs of the e2e AWS bootstrap (they hold the AWS account id); infra/github reads its state instead
 /bootstrap-output.json
 /infra/bootstrap/outputs.json
+
+# Written by infra/github/scripts/create-release-app.mjs
+/infra/github/release_app.auto.tfvars.json
