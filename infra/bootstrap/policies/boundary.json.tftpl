@@ -74,6 +74,36 @@
       ]
     },
     {
+      "Sid": "ACMRequestTaggedCertificates",
+      "Effect": "Allow",
+      "Action": [
+        "acm:RequestCertificate",
+        "acm:AddTagsToCertificate"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/arch-e2e": "true"
+        }
+      }
+    },
+    {
+      "Sid": "ACME2ECertificates",
+      "Effect": "Allow",
+      "Action": [
+        "acm:DescribeCertificate",
+        "acm:ListTagsForCertificate",
+        "acm:AddTagsToCertificate",
+        "acm:DeleteCertificate"
+      ],
+      "Resource": "arn:aws:acm:*:${account_id}:certificate/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/arch-e2e": "true"
+        }
+      }
+    },
+    {
       "Sid": "AccountLevelReads",
       "Effect": "Allow",
       "Action": [
@@ -93,6 +123,7 @@
         "route53:GetChange",
         "cloudfront:ListFunctions",
         "cloudfront:ListOriginAccessControls",
+        "acm:ListCertificates",
         "tag:GetResources",
         "tag:GetTagKeys",
         "tag:GetTagValues",
