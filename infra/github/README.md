@@ -17,7 +17,7 @@ values for this repository.
 | Environment `e2e` | Manual e2e runs. Needs approval from `e2e_reviewers`, and only `main` and `v*` tags can deploy. Admins can't bypass it. |
 | Environment `e2e-nightly` | Unattended e2e runs: the nightly schedule and the release workflow's run of each release pull request update. No reviewers, and only `main` can deploy. |
 | Actions variables | The five variables the e2e workflow reads: `AWS_E2E_ROLE_ARN`, `AWS_E2E_REGION`, `AWS_E2E_PERMISSIONS_BOUNDARY_ARN`, `E2E_HOSTED_ZONE_NAME` and `E2E_DOMAIN`. With `release_app` set, also `RELEASE_APP_CLIENT_ID`. |
-| Release App access ([release_app.tf](release_app.tf)) | With `release_app` set: the App's installation on the repository, and its private key as the Actions secret `RELEASE_APP_PRIVATE_KEY`. |
+| Release App access ([release_app.tf](release_app.tf)) | With `release_app` set: its private key as the Actions secret `RELEASE_APP_PRIVATE_KEY`. Its installation on the repository is made in the browser, not here (see [The release App](#the-release-app)). |
 
 The environments and variables replace the manual GitHub step of the e2e bootstrap guide
 (`docs/e2e-bootstrap.md`). The AWS role trusts only these two environments, so their reviewers
@@ -35,7 +35,7 @@ this configuration never deletes it.
 | `repository` | `terraform-provider-arch` | Name of the repository. |
 | `bootstrap_state` | the S3 backend of [infra/bootstrap](../bootstrap) | Where the AWS bootstrap keeps its state. Its `github_variables` output becomes the Actions variables. |
 | `e2e_reviewers` | `["matttrach"]` | Usernames that approve runs in the `e2e` environment. |
-| `release_app` | `null` | The release App's client id, installation id and encrypted private key. Written by `scripts/create-release-app.mjs`; see [The release App](#the-release-app). |
+| `release_app` | `null` | The release App's client id, installation id (recorded, not managed) and encrypted private key. Written by `scripts/create-release-app.mjs`; see [The release App](#the-release-app). |
 
 The variables come straight from the bootstrap's state, so no output file is committed: they
 hold the AWS account id. After changing the AWS bootstrap, apply it, then apply this
@@ -93,8 +93,11 @@ node infra/github/scripts/create-release-app.mjs
    which only GitHub can decrypt.
 
 Then review the file and run `terraform plan` and `terraform apply`. The plan adds the
-`RELEASE_APP_CLIENT_ID` variable, the `RELEASE_APP_PRIVATE_KEY` secret and the installation's
-access to the repository. After the apply you can delete the key file, or keep it somewhere safe;
+`RELEASE_APP_CLIENT_ID` variable and the `RELEASE_APP_PRIVATE_KEY` secret. The App's access to
+the repository comes from its installation in step 2, which Terraform doesn't manage: the GitHub
+provider can only read an installation's repositories with a GitHub App user access token, not
+a personal access token or the GitHub CLI's login. To check or change it, open the App's
+installation under **Settings > Applications** on GitHub. After the apply you can delete the key file, or keep it somewhere safe;
 you can always generate a new key on the App's settings page and run `gh secret set --no-store`
 again to update `private_key_encrypted` and `private_key_key_id`.
 
