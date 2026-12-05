@@ -391,12 +391,17 @@ resource "aws_codebuild_project" "site" {
 
   environment {
     compute_type = "BUILD_GENERAL1_SMALL"
-    image        = "aws/codebuild/standard:7.0"
+    image        = "aws/codebuild/standard:8.0"
     type         = "LINUX_CONTAINER"
 
-    environment_variable {
-      name  = "TABLE_NAME"
-      value = aws_dynamodb_table.photos.name
+    # The variables the Catalog program's adapters read, named by their environment outputs.
+    # local.settings names this project, so it can't be used here.
+    dynamic "environment_variable" {
+      for_each = var.site_source.environment
+      content {
+        name  = environment_variable.value
+        value = { table = aws_dynamodb_table.photos.name }[environment_variable.key]
+      }
     }
   }
 

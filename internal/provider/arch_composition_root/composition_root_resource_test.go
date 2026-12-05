@@ -176,7 +176,7 @@ func TestCompositionRootResourceModifyPlan(t *testing.T) {
 	}{
 		{"A lambda_http entry plans the bundle", []string{"lambda_http", "IssueRefund"}, nil, getBundleValue(rootName, []string{"lambda_http", "IssueRefund"})},
 		{"A lambda_s3_event entry plans the bundle", []string{"lambda_s3_event", "IssueRefund"}, nil, getBundleValue(rootName, []string{"lambda_s3_event", "IssueRefund"})},
-		{"A cli entry plans no bundle", []string{"cli", "IssueRefund"}, nil, tftypes.NewValue(bundleType, nil)},
+		{"A cli entry plans a bundle without a handler", []string{"cli", "IssueRefund"}, nil, getBundleValue(rootName, []string{"cli", "IssueRefund"})},
 		{"No entry plans no bundle", nil, nil, tftypes.NewValue(bundleType, nil)},
 		{"An unknown entry plans an unknown bundle", nil, func(v tftypes.Value) tftypes.Value {
 			return withAttribute(t, v, "entry", tftypes.NewValue(getEntryType(), tftypes.UnknownValue))
@@ -198,7 +198,7 @@ func TestCompositionRootResourceModifyPlan(t *testing.T) {
 		}, tftypes.NewValue(bundleType, tftypes.UnknownValue)},
 		{"A cli entry ignores dependencies", []string{"cli", "IssueRefund"}, func(v tftypes.Value) tftypes.Value {
 			return withAttribute(t, v, "dependencies", dependenciesValue(map[string]string{"sharp": "0.35.6"}))
-		}, tftypes.NewValue(bundleType, nil)},
+		}, getInstallBundleValue(rootName, []string{"cli", "IssueRefund"}, "sharp@0.35.6")},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

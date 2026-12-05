@@ -14,5 +14,9 @@ terraform {
       source  = "hashicorp/archive"
       version = ">= 2.7.0"
     }
+    file = {
+      source  = "rancher/file"
+      version = ">= 2.4.16"
+    }
   }
 }

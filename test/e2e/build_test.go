@@ -18,7 +18,9 @@ import (
 )
 
 // testBuild checks that processing the upload started exactly one build of the site's CodeBuild
-// project, and that it succeeded. The processor starts it after recording the photo, so it reads
+// project, and that it succeeded. The build runs the generated Catalog program and fails unless
+// it lists a photo, so success means the build read the uploaded photo's record. The processor
+// starts it after recording the photo, so it reads
 // the project's builds with the test's AWS credentials, retrying until there is one and every
 // build has finished.
 func testBuild(t *testing.T, region, project string) {

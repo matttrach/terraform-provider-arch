@@ -546,8 +546,8 @@ data "archive_file" "bundle" {
   output_path = "${each.value.output.target_path}/${each.value.output.zip}"
 }
 
-# The site's source, which the infrastructure uploads for its CodeBuild project to build. For now
-# it is only a buildspec that counts the photo table's records; the generated site replaces it.
+# The site's source, which the infrastructure uploads for its CodeBuild project to build: the
+# site directory, made with the file provider, with the Catalog program and the buildspec.
 # Removing it removes the zip, after the bundles are removed, so destroy leaves no build output.
 resource "terraform_data" "site_source" {
   input = {
@@ -564,19 +564,135 @@ resource "terraform_data" "site_source" {
   depends_on = [terraform_data.bundle]
 }
 
+data "arch_behavior_spec" "list_photos" {
+  domain   = arch_port.photo_table.domain
+  use_case = "ListPhotos"
+  security_policy = {
+    authentication = "none"
+    tenant_scoped  = false
+    audit_log      = false
+  }
+  contract = {
+    inputs = {}
+    outputs = {
+      photos = { type = "list(map(string))" }
+    }
+  }
+  scenarios = [
+    {
+      id   = "core_listed"
+      when = {}
+      then = { expect_success = "true" }
+    },
+    {
+      id    = "core_unreadable"
+      given = { photos = "error" }
+      when  = {}
+      then  = { expect_error = "photos" }
+    },
+  ]
+}
+
+# ListPhotos lists the photo table's records, the data the site is built from.
+resource "arch_use_case" "list_photos" {
+  name         = data.arch_behavior_spec.list_photos.use_case
+  domain       = data.arch_behavior_spec.list_photos.domain
+  spec_lock_id = data.arch_behavior_spec.list_photos.spec_lock_id
+  scenarios    = data.arch_behavior_spec.list_photos.scenarios
+  contract     = data.arch_behavior_spec.list_photos.contract
+  dependencies = {
+    photos = { port = arch_port.photo_table.name, method = "List" }
+  }
+  ports = {
+    PhotoTable = arch_port.photo_table.methods
+  }
+  steps = [
+    {
+      name = "photos"
+      call = "photos"
+    },
+  ]
+  result = {
+    photos = "photos"
+  }
+}
+
+# Catalog runs ListPhotos from the command line, printing the photos as JSON, so the site's build
+# reads the table with generated code.
+resource "arch_composition_root" "catalog" {
+  name = "Catalog"
+  use_cases = [
+    {
+      name     = arch_use_case.list_photos.name
+      bindings = { photos = arch_adapter.photo_records.name }
+    },
+  ]
+  entry = { kind = "cli", use_case = arch_use_case.list_photos.name }
+}
+
+# The site directory, which the site's build runs in. Destroy removes it with what's in it.
+resource "file_local_directory" "site" {
+  path        = "${var.target_path}/site"
+  permissions = "0755"
+  depends_on  = [arch_project.this]
+}
+
+# Bundles Catalog into one file that plain node runs, and copies it into the site directory,
+# whenever the generated code or the command changes.
+resource "terraform_data" "catalog" {
+  input = {
+    target_path = var.target_path
+    command     = arch_composition_root.catalog.bundle.command
+    out_file    = arch_composition_root.catalog.bundle.out_file
+    dir         = "dist/${arch_composition_root.catalog.name}"
+    site_file   = "${file_local_directory.site.path}/catalog.mjs"
+  }
+  triggers_replace = concat([arch_composition_root.catalog.bundle.command], [
+    for fragment in concat(
+      arch_port.photo_table.fragments,
+      arch_adapter.photo_records.fragments,
+      arch_use_case.list_photos.fragments,
+      arch_composition_root.catalog.fragments,
+    ) : fragment.sha256
+  ])
+
+  provisioner "local-exec" {
+    command     = "${self.input.command} && cp ${self.input.out_file} ${self.input.site_file}"
+    working_dir = self.input.target_path
+  }
+
+  provisioner "local-exec" {
+    when        = destroy
+    command     = "rm -rf ${self.input.dir} ${self.input.site_file} && (rmdir dist 2>/dev/null || true)"
+    working_dir = self.input.target_path
+  }
+}
+
+# The site's buildspec. CodeBuild gives the build its role's credentials through the container
+# credentials endpoint, which the generated adapters don't read, so it exports them first. The
+# build fails unless Catalog lists at least one photo.
+resource "file_local" "buildspec" {
+  directory   = file_local_directory.site.path
+  name        = "buildspec.yml"
+  permissions = "0644"
+  contents    = <<-EOT
+    version: 0.2
+    phases:
+      install:
+        runtime-versions:
+          nodejs: 24
+      build:
+        commands:
+          - eval "$(aws configure export-credentials --format env)"
+          - node catalog.mjs '{}' > photos.json
+          - jq -e '.photos | length > 0' photos.json
+  EOT
+}
+
 data "archive_file" "site_source" {
   type        = "zip"
+  source_dir  = file_local_directory.site.path
   output_path = "${terraform_data.site_source.output.target_path}/${terraform_data.site_source.output.zip}"
-
-  source {
-    filename = "buildspec.yml"
-    content  = <<-EOT
-      version: 0.2
-      phases:
-        build:
-          commands:
-            - echo "Building the site from $TABLE_NAME"
-            - aws dynamodb scan --table-name "$TABLE_NAME" --select COUNT --query Count --output text
-    EOT
-  }
+  excludes    = ["photos.json"]
+  depends_on  = [terraform_data.catalog, file_local.buildspec]
 }

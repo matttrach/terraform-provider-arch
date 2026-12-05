@@ -36,9 +36,10 @@ output "processor" {
 }
 
 output "site_source" {
-  description = "The zip of the site's source, for its CodeBuild project to build, and its base64 SHA-256."
+  description = "The zip of the site's source, for its CodeBuild project to build, its base64 SHA-256, and the variables its Catalog program reads (table)."
   value = {
-    zip_path   = data.archive_file.site_source.output_path
-    zip_sha256 = data.archive_file.site_source.output_base64sha256
+    zip_path    = data.archive_file.site_source.output_path
+    zip_sha256  = data.archive_file.site_source.output_base64sha256
+    environment = arch_adapter.photo_records.environment
   }
 }

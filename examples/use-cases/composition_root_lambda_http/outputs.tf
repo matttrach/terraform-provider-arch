@@ -3,6 +3,6 @@ output "composition_root_id" {
 }
 
 output "bundle" {
-  description = "How to bundle the handler for Lambda; null when the entry isn't lambda_http."
+  description = "How to bundle the handler for Lambda; without a handler for a cli entry."
   value       = arch_composition_root.hello.bundle
 }

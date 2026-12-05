@@ -294,7 +294,8 @@ const (
 // EntryKinds lists the entry kinds.
 var EntryKinds = []string{EntryCLI, EntryLambdaHTTP, EntryLambdaS3Event}
 
-// EntryIsLambda reports whether an entry of the given kind runs on AWS Lambda, so it is bundled.
+// EntryIsLambda reports whether an entry of the given kind runs on AWS Lambda, so its bundle gets
+// a handler and the packages it loads at run time.
 func EntryIsLambda(kind string) bool {
 	return kind == EntryLambdaHTTP || kind == EntryLambdaS3Event
 }
