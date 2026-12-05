@@ -9,7 +9,7 @@ pushes tags or edits `CHANGELOG.md` by hand.
 flowchart LR
   pr["Pull request with a Conventional Commit title"] -- "CI passed, auto-merged by squash" --> main
   main -- "release workflow" --> rpr["Release pull request: chore: release X.Y.Z"]
-  rpr --> e2e["E2E run of its head commit"]
+  rpr --> e2e["E2E run of its merge commit into main"]
   e2e -- "passed, checks green" --> merge["Merged by the release App"]
   merge --> rel["Tag vX.Y.Z and GitHub release"]
   rel --> gor["GoReleaser attaches the builds"]
@@ -28,16 +28,20 @@ flowchart LR
    release-please. It opens, or updates, a pull request titled `chore: release X.Y.Z`. That pull
    request bumps the version in `.release-please-manifest.json` and `version.txt`, and adds the
    changes since the last release to `CHANGELOG.md`.
-3. In the same run, the workflow calls the e2e workflow on the release pull request's head
-   commit, in the `e2e-nightly` environment, which has no reviewers. Its result shows on the pull
-   request as the `E2E: bird_photography` status. E2E runs wait for each other; if several merges
-   update the release pull request while one runs, only the newest update gets the next run.
-   When release-please leaves the pull request the same (after a commit it doesn't list, such as
-   `ci` or `docs`, or when the run is re-run), the workflow tests the open release pull request
-   anyway, unless the e2e run of its head commit passed already; then it only merges it. So to
-   retry a failed e2e run, re-run the release workflow, or run it from the Actions tab.
+3. In the same run, the workflow calls the e2e workflow on the release pull request's merge
+   commit (GitHub's test merge of its head into `main`), in the `e2e-nightly` environment, which
+   has no reviewers. The merge commit is what the squash merge releases: after a commit
+   release-please doesn't list, the pull request's head stays behind `main`. Its result shows on
+   the pull request as the `E2E: bird_photography` status. E2E runs wait for each other; if
+   several merges update the release pull request while one runs, only the newest update gets
+   the next run. When release-please leaves the pull request the same (after a commit it doesn't
+   list, such as `ci` or `docs`, or when the run is re-run), the workflow tests the open release
+   pull request anyway, unless its e2e run passed already with `main` at the same commit; then it
+   only merges it. So to retry a failed e2e run, re-run the release workflow, or run it from the
+   Actions tab.
 4. When the e2e run passes, the workflow waits for the pull request's other checks, and merges it
-   if they pass too and nothing was pushed to it since the tested commit. So every `feat` or `fix`
+   if they pass too and nothing was pushed to it or to `main` since the tested commit (after a
+   push to `main`, that push's run tests and merges it). So every `feat` or `fix`
    merge becomes a release once it passes e2e, and merges that land during a run are released
    together. You can still merge the release pull request by hand; then it skips the e2e run.
 5. The merge is a push to `main`, so the release workflow runs again: release-please tags the
