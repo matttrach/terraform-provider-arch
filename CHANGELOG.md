@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.15.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.14.0...v0.15.0) (2026-12-05)
+
+
+### Features
+
+* add S3 event entries and the DynamoDB repository kind (M20) ([#40](https://github.com/matttrach/terraform-provider-arch/issues/40)) ([2c8f116](https://github.com/matttrach/terraform-provider-arch/commit/2c8f11670952c5a0fd0e9bd07a0e13245844b46b))
+* add the S3 image metadata kind (M21) ([#43](https://github.com/matttrach/terraform-provider-arch/issues/43)) ([fd79304](https://github.com/matttrach/terraform-provider-arch/commit/fd7930421e5b1c7f25d18aefd8c2f09bc96d0de5))
+* add the S3 image transform kind (M22) ([#45](https://github.com/matttrach/terraform-provider-arch/issues/45)) ([27127cb](https://github.com/matttrach/terraform-provider-arch/commit/27127cbebc3612e03f891143cfc1b668188a9f2b))
+
 ## 0.14.0
 
 FEATURES:
