@@ -398,6 +398,55 @@ func TestValidateAWSS3ImageTransform(t *testing.T) {
 	}
 }
 
+func TestValidateAWSCodeBuildTrigger(t *testing.T) {
+	kind, ok := Get(AWSCodeBuildTrigger)
+	if !ok {
+		t.Fatalf("Get(%q) not found", AWSCodeBuildTrigger)
+	}
+	tests := []struct {
+		name   string
+		config map[string]string
+		want   []string // substrings of the error; nil for none
+	}{
+		{name: "empty config uses defaults", config: nil},
+		{name: "most builds", config: map[string]string{"check_builds": "100"}},
+		{name: "one build", config: map[string]string{"check_builds": "1"}},
+		{name: "no builds", config: map[string]string{"check_builds": "0"}, want: []string{"check_builds", "100"}},
+		{name: "too many builds", config: map[string]string{"check_builds": "101"}, want: []string{"check_builds", "100"}},
+		{name: "not a number", config: map[string]string{"check_builds": "5); evil("}, want: []string{"check_builds", "whole number"}},
+		{name: "unknown setting", config: map[string]string{"project": "site"}, want: []string{`"project"`, "check_builds"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := kind.Validate(tc.config)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() = nil, want an error containing %v", tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Validate() = %q, want it to contain %q", err, w)
+				}
+			}
+		})
+	}
+	if diff := cmp.Diff(map[string]string{"check_builds": "5"}, kind.Resolve(nil)); diff != "" {
+		t.Errorf("Resolve(nil) mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"project": "SITE_BUILD_PROJECT"}, kind.Environment("SiteBuild")); diff != "" {
+		t.Errorf("Environment() mismatch (-want +got):\n%s", diff)
+	}
+	if len(kind.Methods) != 1 || kind.Methods[0].Name != "Start" || len(kind.Methods[0].Params) != 0 ||
+		kind.Methods[0].ReturnsOptional || kind.Methods[0].Returns.String() != "map(string)" {
+		t.Errorf("unexpected methods %+v", kind.Methods)
+	}
+}
+
 func TestVariants(t *testing.T) {
 	want := []Variant{{Name: "small", Width: 320}, {Name: "large_2x", Width: 4096}}
 	if diff := cmp.Diff(want, Variants(" small:320 ,large_2x:4096")); diff != "" {

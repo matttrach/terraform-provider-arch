@@ -39,3 +39,8 @@ output "user_pool_client_id" {
   # Signing in works only once the uploader exists.
   depends_on = [aws_cognito_user.uploader]
 }
+
+output "build_project" {
+  description = "The name of the site's CodeBuild project, which the processor starts a build of after recording a photo."
+  value       = aws_codebuild_project.site.name
+}

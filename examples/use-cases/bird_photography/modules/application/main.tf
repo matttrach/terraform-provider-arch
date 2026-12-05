@@ -325,6 +325,32 @@ resource "arch_adapter" "photo_images" {
   }
 }
 
+# SiteBuilder rebuilds the static site from the photo table. The aws_codebuild_trigger kind
+# implements Start, so the port declares it with the kind's signature.
+resource "arch_port" "site_builder" {
+  name   = "SiteBuilder"
+  domain = "photos"
+  methods = [
+    {
+      name    = "Start"
+      returns = "map(string)"
+    },
+  ]
+  depends_on = [arch_project.this]
+}
+
+# SiteBuild starts a build of the site's CodeBuild project, unless one of its 5 newest builds is
+# in progress, so a batch of uploads starts one build. The infrastructure names the project in
+# the variable of its environment output.
+resource "arch_adapter" "site_build" {
+  name   = "SiteBuild"
+  domain = arch_port.site_builder.domain
+  port   = arch_port.site_builder.name
+  type   = "codebuild"
+  kind   = "aws_codebuild_trigger"
+  config = { check_builds = "5" }
+}
+
 data "arch_behavior_spec" "process_photo" {
   domain   = arch_port.photo_table.domain
   use_case = "ProcessPhoto"
@@ -364,6 +390,12 @@ data "arch_behavior_spec" "process_photo" {
       then  = { expect_error = "images" }
     },
     {
+      id    = "core_unbuildable"
+      given = { build = "error" }
+      when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
+      then  = { expect_error = "build" }
+    },
+    {
       id   = "core_outside_uploads"
       when = { bucket = "originals", key = "horned-lark.jpg" }
       then = { expect_error = "upload_key" }
@@ -371,9 +403,9 @@ data "arch_behavior_spec" "process_photo" {
   ]
 }
 
-# ProcessPhoto describes an uploaded original from its metadata, publishes its web images, and
+# ProcessPhoto describes an uploaded original from its metadata, publishes its web images,
 # records the description with the images' keys and sizes in the photo table, keyed by its
-# photo_id.
+# photo_id, and then starts a rebuild of the site unless one is in progress.
 resource "arch_use_case" "process_photo" {
   name         = data.arch_behavior_spec.process_photo.use_case
   domain       = data.arch_behavior_spec.process_photo.domain
@@ -385,11 +417,13 @@ resource "arch_use_case" "process_photo" {
     images  = { port = arch_port.image_metadata.name, method = "Describe" }
     resizer = { port = arch_port.image_resizer.name, method = "Transform" }
     photos  = { port = arch_port.photo_table.name, method = "Put" }
+    site    = { port = arch_port.site_builder.name, method = "Start" }
   }
   ports = {
     ImageMetadata = arch_port.image_metadata.methods
     ImageResizer  = arch_port.image_resizer.methods
     PhotoTable    = arch_port.photo_table.methods
+    SiteBuilder   = arch_port.site_builder.methods
   }
   steps = [
     {
@@ -406,6 +440,10 @@ resource "arch_use_case" "process_photo" {
       name = "recorded"
       call = "photos"
       args = { item = "images" }
+    },
+    {
+      name = "build"
+      call = "site"
     },
   ]
   result = {
@@ -424,6 +462,7 @@ resource "arch_composition_root" "processor" {
         images  = arch_adapter.photo_metadata.name
         resizer = arch_adapter.photo_images.name
         photos  = arch_adapter.photo_records.name
+        site    = arch_adapter.site_build.name
       }
     },
   ]
@@ -432,6 +471,7 @@ resource "arch_composition_root" "processor" {
     arch_adapter.photo_records.dependencies,
     arch_adapter.photo_metadata.dependencies,
     arch_adapter.photo_images.dependencies,
+    arch_adapter.site_build.dependencies,
   )
 }
 
@@ -462,6 +502,8 @@ locals {
         arch_adapter.photo_metadata.fragments,
         arch_port.image_resizer.fragments,
         arch_adapter.photo_images.fragments,
+        arch_port.site_builder.fragments,
+        arch_adapter.site_build.fragments,
         arch_use_case.process_photo.fragments,
         arch_composition_root.processor.fragments,
       )
@@ -502,4 +544,39 @@ data "archive_file" "bundle" {
   type        = "zip"
   source_dir  = "${each.value.output.target_path}/${each.value.output.dir}"
   output_path = "${each.value.output.target_path}/${each.value.output.zip}"
+}
+
+# The site's source, which the infrastructure uploads for its CodeBuild project to build. For now
+# it is only a buildspec that counts the photo table's records; the generated site replaces it.
+# Removing it removes the zip, after the bundles are removed, so destroy leaves no build output.
+resource "terraform_data" "site_source" {
+  input = {
+    target_path = var.target_path
+    zip         = "dist/site-source.zip"
+  }
+
+  provisioner "local-exec" {
+    when        = destroy
+    command     = "rm -f ${self.input.zip} && (rmdir dist 2>/dev/null || true)"
+    working_dir = self.input.target_path
+  }
+
+  depends_on = [terraform_data.bundle]
+}
+
+data "archive_file" "site_source" {
+  type        = "zip"
+  output_path = "${terraform_data.site_source.output.target_path}/${terraform_data.site_source.output.zip}"
+
+  source {
+    filename = "buildspec.yml"
+    content  = <<-EOT
+      version: 0.2
+      phases:
+        build:
+          commands:
+            - echo "Building the site from $TABLE_NAME"
+            - aws dynamodb scan --table-name "$TABLE_NAME" --select COUNT --query Count --output text
+    EOT
+  }
 }

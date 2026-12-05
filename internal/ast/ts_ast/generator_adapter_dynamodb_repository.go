@@ -16,10 +16,17 @@ import (
 // aws_dynamodb_repository adapter sends) and returns its Authorization header. It gives the
 // generated spec a known answer computed apart from the code it tests.
 func dynamoDBAuthorization(creds presignCredentials, host, target, body string, now time.Time) string {
+	return awsJSONAuthorization(creds, "dynamodb", "application/x-amz-json-1.0", host, target, body, now)
+}
+
+// awsJSONAuthorization signs a POST to / of an AWS JSON API (Signature Version 4, with the
+// content-type, host, x-amz-date, x-amz-target and x-amz-security-token headers) for service and
+// returns its Authorization header.
+func awsJSONAuthorization(creds presignCredentials, service, contentType, host, target, body string, now time.Time) string {
 	amzDate := now.UTC().Format("20060102T150405Z")
 	day := amzDate[:8]
 	headers := map[string]string{
-		"content-type": "application/x-amz-json-1.0",
+		"content-type": contentType,
 		"host":         host,
 		"x-amz-date":   amzDate,
 		"x-amz-target": target,
@@ -38,10 +45,10 @@ func dynamoDBAuthorization(creds presignCredentials, host, target, body string, 
 	}
 	signedHeaders := strings.Join(names, ";")
 	canonical := strings.Join([]string{"POST", "/", "", canonicalHeaders.String(), signedHeaders, sha256Hex(body)}, "\n")
-	scope := day + "/" + creds.Region + "/dynamodb/aws4_request"
+	scope := day + "/" + creds.Region + "/" + service + "/aws4_request"
 	stringToSign := strings.Join([]string{"AWS4-HMAC-SHA256", amzDate, scope, sha256Hex(canonical)}, "\n")
 	key := hmacSHA256([]byte("AWS4"+creds.SecretAccessKey), day)
-	for _, part := range []string{creds.Region, "dynamodb", "aws4_request"} {
+	for _, part := range []string{creds.Region, service, "aws4_request"} {
 		key = hmacSHA256(key, part)
 	}
 	return "AWS4-HMAC-SHA256 Credential=" + creds.AccessKeyID + "/" + scope + ", SignedHeaders=" + signedHeaders +

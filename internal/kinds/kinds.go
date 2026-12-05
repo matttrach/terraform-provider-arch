@@ -46,6 +46,10 @@ const AWSS3ImageMetadata = "aws_s3_image_metadata"
 // Amazon S3 with fetch and node:crypto.
 const AWSS3ImageTransform = "aws_s3_image_transform"
 
+// AWSCodeBuildTrigger starts an AWS CodeBuild build, unless one is in progress, with fetch and
+// node:crypto.
+const AWSCodeBuildTrigger = "aws_codebuild_trigger"
+
 // Setting is one key of an adapter's `config`.
 type Setting struct {
 	Name        string
@@ -267,6 +271,30 @@ var registry = map[string]Kind{
 			{Name: "Transform", Params: []ir.Param{{Name: "bucket", Type: stringType}, {Name: "key", Type: stringType}, {Name: "photo", Type: stringMapType}}, Returns: &stringMapType},
 		},
 		Dependencies: map[string]string{"sharp": catalog.Sharp},
+	},
+	AWSCodeBuildTrigger: {
+		Name: AWSCodeBuildTrigger,
+		Description: "Starts a build of an AWS CodeBuild project, unless one is in progress. `Start()` lists the " +
+			"project's latest builds, checks the `check_builds` newest of them, and starts a build only if none is " +
+			"in progress (queued or running). It resolves to `started` (`true` or `false`) and `build_id`: the " +
+			"build it started, or the one in progress. When the project's concurrent build limit refuses the build, " +
+			"it resolves to `started` `false` with an empty `build_id`. So a burst of events starts one build, which " +
+			"reads the data when it runs; a change made while a build runs waits for the next `Start()`. It calls " +
+			"the CodeBuild API with `fetch`, signing with the AWS credentials and region of the environment " +
+			"(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda " +
+			"sets, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_CODEBUILD` overrides the endpoint. The " +
+			"credentials need `codebuild:ListBuildsForProject`, `codebuild:BatchGetBuilds` and " +
+			"`codebuild:StartBuild` on the project.",
+		Settings: []Setting{{
+			Name:        "check_builds",
+			Description: "How many of the project's newest builds to check for one in progress (1 to 100).",
+			Default:     "5",
+			Check:       intUpTo(100),
+		}},
+		Env: []EnvVar{{Key: "project", Description: "The name of the CodeBuild project."}},
+		Methods: []ir.Method{
+			{Name: "Start", Returns: &stringMapType},
+		},
 	},
 }
 

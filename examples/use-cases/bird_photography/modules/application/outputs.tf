@@ -21,7 +21,7 @@ output "uploads" {
 }
 
 output "processor" {
-  description = "The photo processor's Lambda bundle, and the environment variables its adapters read, by key (table, bucket)."
+  description = "The photo processor's Lambda bundle, and the environment variables its adapters read, by key (table, bucket, project)."
   value = {
     zip_path   = data.archive_file.bundle["processor"].output_path
     zip_sha256 = data.archive_file.bundle["processor"].output_base64sha256
@@ -30,6 +30,15 @@ output "processor" {
       arch_adapter.photo_records.environment,
       arch_adapter.photo_metadata.environment,
       arch_adapter.photo_images.environment,
+      arch_adapter.site_build.environment,
     )
+  }
+}
+
+output "site_source" {
+  description = "The zip of the site's source, for its CodeBuild project to build, and its base64 SHA-256."
+  value = {
+    zip_path   = data.archive_file.site_source.output_path
+    zip_sha256 = data.archive_file.site_source.output_base64sha256
   }
 }

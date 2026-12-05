@@ -32,3 +32,8 @@ output "user_pool_client_id" {
   description = "The ID of the client uploaders sign in with. POSTs to uploads_url need its ID token as a bearer token."
   value       = module.infrastructure.user_pool_client_id
 }
+
+output "build_project" {
+  description = "The name of the site's CodeBuild project. Uploading a JPEG under uploads/ in the originals bucket starts a build of it, unless one is in progress."
+  value       = module.infrastructure.build_project
+}
