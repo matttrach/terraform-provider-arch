@@ -22,7 +22,7 @@
 | Releases | Merging the release-please pull request (see `RELEASING.md`) tags `v*` and creates a **GitHub release** with zipped binaries, SHA256SUMS and the manifest. There's **no GPG signing and no Terraform Registry publishing** for now. Milestones that only touch examples or CI don't cut a release. |
 | Language parity | Core-model features cover **Go and TypeScript**. Adapter kinds and entry-point kinds are **TypeScript-only** for 1.0. |
 | Network | `apply` may need network access (npm/go module downloads in staging). |
-| E2E | Runs in an AWS account **with a Route53 hosted zone**, shared with other workloads, so everything is scoped by name, path and tag. Auth is GitHub OIDC. Triggers are manual, nightly and release tags. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
+| E2E | Runs in an AWS account **with a Route53 hosted zone**, shared with other workloads, so everything is scoped by name, path and tag. Auth is GitHub OIDC. Triggers are manual, nightly and every update of the release pull request, which is merged automatically when the run and its checks pass. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
 | Every milestone | Includes tests first, acceptance tests, examples, `make generate` docs, a CHANGELOG entry, and green CI. It ends with a `plans/roadmap.md` status update. |
 | License | Unchanged until a possible move to the rancher namespace. |
 
@@ -142,7 +142,7 @@ flowchart LR
 - **Done when:** e2e `GET /health` returns 200, and the workflow destroys everything afterwards.
 - **As built:**
   - `docs/e2e-bootstrap.md` and `infra/bootstrap/` (Terraform, or the equivalent AWS CLI commands): GitHub OIDC provider, the `/arch-e2e-ci/arch-e2e-github` role, which only the `e2e` and `e2e-nightly` environments can assume, the permissions boundary it shares with every role a run creates, a budget alarm and account-wide S3 Block Public Access. State for the runs stays local on the runner.
-  - `.github/workflows/e2e.yml`: nightly, `v*` tags and manual, one run at a time; builds before getting credentials, runs `make teste2e`, retries the destroy from leftover state, then `e2e-sweep.sh` deletes `arch-e2e=true` resources older than six hours.
+  - `.github/workflows/e2e.yml`: nightly, manual and each release pull request update, one run at a time; builds before getting credentials, runs `make teste2e`, retries the destroy from leftover state, then `e2e-sweep.sh` deletes `arch-e2e=true` resources older than six hours.
   - `test/e2e` (`//go:build e2e`): `TestBirdPhotography` writes `terraform.tfvars.json` (name, region, tags, IAM path, boundary), applies, checks `/health` and an empty plan, and keeps its state when the destroy fails.
   - `bird_photography`: the application module (arch only, plus `terraform_data` and `archive_file`) generates a `Health` use case with no inputs and an `Api` composition root with a `lambda_http` entry, bundles it when a fragment's SHA-256 changes, removes `dist/` on destroy and zips the bundle. The infrastructure module deploys it: IAM role with the boundary, log group, `nodejs24.x` arm64 Lambda, function URL with both public permissions.
   - Verified locally without AWS: the application module applies, its zip's handler answers `200 {"status":"ok"}`, the second plan is empty and destroy leaves the target empty. The AWS half runs on the first E2E dispatch after merge.

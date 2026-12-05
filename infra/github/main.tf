@@ -37,18 +37,20 @@ module "repository" {
   name = var.repository
 
   environments = {
-    # Manual and release runs. The AWS role trusts only this environment and e2e-nightly, so
+    # Manual runs. The AWS role trusts only this environment and e2e-nightly, so
     # the ref restriction and the approval here are what keep other branches out of AWS.
     "e2e" = {
       reviewers = [for u in data.github_user.e2e_reviewer : tonumber(u.id)]
       branches  = ["main"]
       tags      = ["v*"]
     }
-    # The nightly schedule. Nobody approves a 07:17 UTC run, so there are no reviewers.
+    # Unattended runs: the nightly schedule, and the release workflow's run of each release
+    # pull request update, which merges the pull request when it passes. Nobody approves
+    # those, so there are no reviewers; only main can deploy.
     "e2e-nightly" = {
       branches = ["main"]
     }
   }
 
-  actions_variables = local.e2e_variables
+  actions_variables = merge(local.e2e_variables, local.release_app_variables)
 }

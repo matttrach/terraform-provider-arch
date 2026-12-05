@@ -34,3 +34,21 @@ variable "e2e_reviewers" {
   description = "GitHub usernames that must approve runs in the e2e environment."
   default     = ["matttrach"]
 }
+
+variable "release_app" {
+  type = object({
+    client_id             = string
+    installation_id       = number
+    private_key_encrypted = string
+    private_key_key_id    = string
+  })
+  description = <<-EOT
+    The GitHub App the release workflow uses to open and merge the release pull request
+    (RELEASING.md). scripts/create-release-app.mjs creates it and writes this variable to
+    release_app.auto.tfvars.json. private_key_encrypted is the App's private key encrypted with
+    the repository's Actions public key (key id private_key_key_id), so the state never holds it
+    in plain text. Leave it null to manage no App; the release workflow then uses the
+    GITHUB_TOKEN and leaves the release pull request for a person to merge.
+  EOT
+  default     = null
+}
