@@ -94,8 +94,9 @@ const s3ImageTransformClassTS = `/**
  * S3 into WebP variants with sharp, which strips their metadata, and puts them in the bucket in
  * the $DEST_VAR environment variable. It calls S3 with fetch, signed with the AWS credentials and
  * region of the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and
- * AWS_REGION, which AWS Lambda sets); AWS_ENDPOINT_URL_S3 overrides the endpoint, with path-style
- * URLs. sharp is loaded at run time, so it must be installed beside the bundle.
+ * AWS_REGION, which AWS Lambda sets, or the container credentials endpoint, which CodeBuild and ECS
+ * set); AWS_ENDPOINT_URL_S3 overrides the endpoint, with path-style URLs. sharp is loaded at run
+ * time, so it must be installed beside the bundle.
  */
 export class $NAME extends $BASE {
     readonly #env: Readonly<Record<string, string | undefined>>;
@@ -147,9 +148,7 @@ export class $NAME extends $BASE {
      */
     async #send(method: "GET" | "PUT", bucket: string, key: string, body: Uint8Array | undefined): Promise<Uint8Array> {
         const region = this.#require("AWS_REGION");
-        const accessKeyId = this.#require("AWS_ACCESS_KEY_ID");
-        const secretAccessKey = this.#require("AWS_SECRET_ACCESS_KEY");
-        const sessionToken = this.#env["AWS_SESSION_TOKEN"];
+        const { accessKeyId, secretAccessKey, sessionToken } = await this.#credentials();
         const endpoint = this.#env["AWS_ENDPOINT_URL_S3"];
         const path = "/" + key.split("/").map((part) => encodeURIComponent(part).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())).join("/");
         const url = endpoint !== undefined && endpoint !== ""
@@ -191,7 +190,7 @@ export class $NAME extends $BASE {
         }
         return new Uint8Array(await response.arrayBuffer());
     }
-
+` + awsCredentialsTS + `
     #require(variable: string): string {
         const value = this.#env[variable];
         if (value === undefined || value === "") {
@@ -409,5 +408,10 @@ const s3ImageTransformSpecTS = `describe("$NAME", () => {
             throw new Error("unexpected rejection " + message);
         }
     });
-});
+
+    function operation(e: Readonly<Record<string, string | undefined>>, fetchFn: typeof fetch): () => Promise<unknown> {
+        const adapter = new $NAME(e, fetchFn, now, resizer().resize);
+        return () => adapter.transform($SOURCE_BUCKET, $SOURCE_KEY, photo);
+    }
+` + awsCredentialsSpecTS + `});
 `

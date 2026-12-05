@@ -215,8 +215,8 @@ func TestGenerateAdapterS3Presign(t *testing.T) {
 			"--test-reporter=tap", "--test", "adapters/OriginalsUpload.spec.ts")
 		cmd.Dir = root
 		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "# pass 7") || !strings.Contains(string(out), "# fail 0") {
-			t.Errorf("expected 7 passing tests, got err=%v:\n%s\n%s", err, out, readFile(t, filepath.Join(root, "adapters", "OriginalsUpload.spec.ts")))
+		if err != nil || !strings.Contains(string(out), "# pass 12") || !strings.Contains(string(out), "# fail 0") {
+			t.Errorf("expected 12 passing tests, got err=%v:\n%s\n%s", err, out, readFile(t, filepath.Join(root, "adapters", "OriginalsUpload.spec.ts")))
 		}
 	})
 
@@ -236,6 +236,23 @@ func TestGenerateAdapterS3Presign(t *testing.T) {
 			t.Errorf("expected the signature test to fail, got:\n%s\n%s", out, path)
 		}
 	})
+
+	for name, mutation := range withCredentialsMutations(nil) {
+		t.Run(name, func(t *testing.T) {
+			broken := strings.Replace(src, mutation[0], mutation[1], 1)
+			if broken == src {
+				t.Fatalf("%q was not found", mutation[0])
+			}
+			writeTarget(t, root, map[string]string{"adapters/OriginalsUpload.ts": broken})
+			defer writeTarget(t, root, map[string]string{"adapters/OriginalsUpload.ts": src})
+			cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+				"--test-reporter=tap", "--test", "adapters/OriginalsUpload.spec.ts")
+			cmd.Dir = root
+			if out, _ := cmd.CombinedOutput(); strings.Contains(string(out), "# fail 0") {
+				t.Errorf("expected a failing test, got:\n%s", out)
+			}
+		})
+	}
 
 	t.Run("Rejects an invalid config", func(t *testing.T) {
 		bad := adapter
@@ -389,16 +406,16 @@ func TestGenerateAdapterDynamoDBRepository(t *testing.T) {
 	})
 
 	t.Run("The generated spec passes", func(t *testing.T) {
-		if out := spec(t); !strings.Contains(out, "# pass 8") || !strings.Contains(out, "# fail 0") {
-			t.Errorf("expected 8 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "Photos.spec.ts")))
+		if out := spec(t); !strings.Contains(out, "# pass 13") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 13 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "Photos.spec.ts")))
 		}
 	})
 
-	for name, mutation := range map[string][2]string{
+	for name, mutation := range withCredentialsMutations(map[string][2]string{
 		"The spec catches a wrong signing key":     {`"dynamodb", "aws4_request"]`, `"dynamodb", "aws4_request_"]`},
 		"The spec catches unsigned headers":        {`const signedHeaders = names.join(";");`, `const signedHeaders = "host";`},
 		"The spec catches a scan that stops early": {"} while (start !== undefined);", "} while (false);"},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			broken := strings.Replace(src, mutation[0], mutation[1], 1)
 			if broken == src {
@@ -469,19 +486,19 @@ func TestGenerateAdapterS3ImageMetadata(t *testing.T) {
 	})
 
 	t.Run("The generated spec passes", func(t *testing.T) {
-		if out := spec(t); !strings.Contains(out, "# pass 10") || !strings.Contains(out, "# fail 0") {
-			t.Errorf("expected 10 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "PhotoMetadata.spec.ts")))
+		if out := spec(t); !strings.Contains(out, "# pass 15") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 15 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "PhotoMetadata.spec.ts")))
 		}
 	})
 
-	for name, mutation := range map[string][2]string{
+	for name, mutation := range withCredentialsMutations(map[string][2]string{
 		"The spec catches a wrong signing key":       {`"s3", "aws4_request"]`, `"s3", "aws4_request_"]`},
 		"The spec catches XMP read before IPTC":      {`PhotoMetadata.#clean(iptc.get(5)?.[0]) ?? PhotoMetadata.#xmpText(xmp, "dc:title")`, `PhotoMetadata.#xmpText(xmp, "dc:title") ?? PhotoMetadata.#clean(iptc.get(5)?.[0])`},
 		"The spec catches duplicate keywords":        {`[...new Set([species, ...found.keywords])]`, `[species, ...found.keywords]`},
 		"The spec catches a missing slug fallback":   {`slug === "" ? "bird" : slug`, `slug`},
 		"The spec catches an unencoded key":          {`encodeURIComponent(part).replace(`, `part.replace(`},
 		"The spec catches a title kept with its ext": {`dot > 0 ? file.slice(0, dot) : file`, `file`},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			broken := strings.Replace(src, mutation[0], mutation[1], 1)
 			if broken == src {
@@ -560,12 +577,12 @@ func TestGenerateAdapterS3ImageTransform(t *testing.T) {
 	})
 
 	t.Run("The generated spec passes", func(t *testing.T) {
-		if out := spec(t); !strings.Contains(out, "# pass 11") || !strings.Contains(out, "# fail 0") {
-			t.Errorf("expected 11 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "PhotoImages.spec.ts")))
+		if out := spec(t); !strings.Contains(out, "# pass 16") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 16 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "PhotoImages.spec.ts")))
 		}
 	})
 
-	for name, mutation := range map[string][2]string{
+	for name, mutation := range withCredentialsMutations(map[string][2]string{
 		"The spec catches a wrong signing key":        {`"s3", "aws4_request"]`, `"s3", "aws4_request_"]`},
 		"The spec catches an unsigned payload":        {`createHash("sha256").update(payload)`, `createHash("sha256").update("")`},
 		"The spec catches an unchecked slug":          {`/^[a-z0-9]+(-[a-z0-9]+)*$/.test(givenSlug)`, `true`},
@@ -574,7 +591,7 @@ func TestGenerateAdapterS3ImageTransform(t *testing.T) {
 		"The spec catches a missing variant height":   {`result[variant + "_height"] = String(image.height);`, ``},
 		"The spec catches an enlarging resize":        {"await this.#resize(original, width, 75)", "await this.#resize(original, width * 2, 75)"},
 		"The spec catches the original's bucket used": {`await this.#send("PUT", destination, variantKey, image.data);`, `await this.#send("PUT", bucket, variantKey, image.data);`},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			broken := strings.Replace(src, mutation[0], mutation[1], 1)
 			if broken == src {
@@ -662,17 +679,17 @@ func TestGenerateAdapterCodeBuildTrigger(t *testing.T) {
 	})
 
 	t.Run("The generated spec passes", func(t *testing.T) {
-		if out := spec(t); !strings.Contains(out, "# pass 9") || !strings.Contains(out, "# fail 0") {
-			t.Errorf("expected 9 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "SiteBuild.spec.ts")))
+		if out := spec(t); !strings.Contains(out, "# pass 14") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 14 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "SiteBuild.spec.ts")))
 		}
 	})
 
-	for name, mutation := range map[string][2]string{
+	for name, mutation := range withCredentialsMutations(map[string][2]string{
 		"The spec catches a wrong signing key":          {`"codebuild", "aws4_request"]`, `"codebuild", "aws4_request_"]`},
 		"The spec catches a build started while busy":   {`if (busy !== undefined) {`, `if (false) {`},
 		"The spec catches checking too many builds":     {"ids.slice(0, 3)", "ids"},
 		"The spec catches a refused build that rejects": {`if (limited) {`, `if (false) {`},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			broken := strings.Replace(src, mutation[0], mutation[1], 1)
 			if broken == src {
@@ -701,4 +718,25 @@ func TestGenerateAdapterCodeBuildTrigger(t *testing.T) {
 			t.Errorf("expected TS2416, got:\n%s", diagnostics)
 		}
 	})
+}
+
+// withCredentialsMutations adds to the mutations of an AWS kind's adapter those of the
+// credentials method the AWS kinds share, which the shared container credentials spec must catch.
+func withCredentialsMutations(mutations map[string][2]string) map[string][2]string {
+	shared := map[string][2]string{
+		"The spec catches ignored container credentials": {
+			`if ((accessKeyId !== undefined && accessKeyId !== "") || (relative === "" && full === "")) {`, `if (true) {`},
+		"The spec catches credentials kept past their expiry": {
+			`cached.expires - 5 * 60 * 1000 > this.#now().getTime()`, `cached.expires + 5 * 60 * 1000 > this.#now().getTime()`},
+		"The spec catches credentials fetched every time": {
+			`this.#containerCredentials = credentials;`, `this.#containerCredentials = undefined;`},
+		"The spec catches a full URI that isn't HTTPS or local": {
+			`if (url.protocol !== "https:" && !local.includes(url.hostname)) {`, `if (false) {`},
+		"The spec catches a missing authorization token": {
+			`headers: token !== "" ? { authorization: token } : {}`, `headers: {}`},
+	}
+	for name, mutation := range mutations {
+		shared[name] = mutation
+	}
+	return shared
 }
