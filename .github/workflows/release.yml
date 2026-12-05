@@ -195,13 +195,15 @@ jobs:
             echo "::error::The e2e run of #$NUMBER at $SHA did not pass ($RESULT), so it isn't merged."
             exit 1
           fi
-      - name: Skip without the release App
-        if: vars.RELEASE_APP_CLIENT_ID == ''
+      # Setting the RELEASE_AUTO_MERGE variable to false pauses the merges, so the release pull
+      # request collects changes until someone merges it.
+      - name: Skip without the release App, or when paused
+        if: vars.RELEASE_APP_CLIENT_ID == '' || vars.RELEASE_AUTO_MERGE == 'false'
         run: |
-          echo "::notice::RELEASE_APP_CLIENT_ID isn't set, so #$NUMBER is left for a person to merge."
+          echo "::notice::The release App isn't set up or RELEASE_AUTO_MERGE is false, so #$NUMBER is left for a person to merge."
       - name: Wait for the pull request's checks
         id: checks
-        if: vars.RELEASE_APP_CLIENT_ID != ''
+        if: vars.RELEASE_APP_CLIENT_ID != '' && vars.RELEASE_AUTO_MERGE != 'false'
         run: |
           read -r state head < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '"\(.state) \(.head.sha)"')
           if [[ "$state" != open ]]; then

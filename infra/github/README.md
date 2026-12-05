@@ -16,7 +16,8 @@ values for this repository.
 | Actions permissions | All actions are allowed. The default `GITHUB_TOKEN` is read-only. It can create and approve pull requests, so release-please can open its release pull request (the release workflow grants the write permissions it needs). |
 | Environment `e2e` | Manual e2e runs. Needs approval from `e2e_reviewers`, and only `main` and `v*` tags can deploy. Admins can't bypass it. |
 | Environment `e2e-nightly` | Unattended e2e runs: the nightly schedule and the release workflow's run of each release pull request update. No reviewers, and only `main` can deploy. |
-| Actions variables | The five variables the e2e workflow reads: `AWS_E2E_ROLE_ARN`, `AWS_E2E_REGION`, `AWS_E2E_PERMISSIONS_BOUNDARY_ARN`, `E2E_HOSTED_ZONE_NAME` and `E2E_DOMAIN`. |
+| Actions variables | The five variables the e2e workflow reads: `AWS_E2E_ROLE_ARN`, `AWS_E2E_REGION`, `AWS_E2E_PERMISSIONS_BOUNDARY_ARN`, `E2E_HOSTED_ZONE_NAME` and `E2E_DOMAIN`. With `release_app` set, also `RELEASE_APP_CLIENT_ID`. |
+| Release App access ([release_app.tf](release_app.tf)) | With `release_app` set: the App's installation on the repository, and its private key as the Actions secret `RELEASE_APP_PRIVATE_KEY`. |
 
 The environments and variables replace the manual GitHub step of the e2e bootstrap guide
 (`docs/e2e-bootstrap.md`). The AWS role trusts only these two environments, so their reviewers
@@ -34,6 +35,7 @@ this configuration never deletes it.
 | `repository` | `terraform-provider-arch` | Name of the repository. |
 | `bootstrap_state` | the S3 backend of [infra/bootstrap](../bootstrap) | Where the AWS bootstrap keeps its state. Its `github_variables` output becomes the Actions variables. |
 | `e2e_reviewers` | `["matttrach"]` | Usernames that approve runs in the `e2e` environment. |
+| `release_app` | `null` | The release App's client id, installation id and encrypted private key. Written by `scripts/create-release-app.mjs`; see [The release App](#the-release-app). |
 
 The variables come straight from the bootstrap's state, so no output file is committed: they
 hold the AWS account id. After changing the AWS bootstrap, apply it, then apply this
@@ -65,6 +67,36 @@ The first plan imports two resources, creates the environments, deployment polic
 and Actions permissions, and updates the repository in place. That update only records
 `archive_on_destroy` in the state: the repository settings already match. Every plan after that
 should be empty. A non-empty plan means someone changed a setting in the UI.
+
+## The release App
+
+The release workflow opens and merges the release pull request with a GitHub App's token (see
+[RELEASING.md](../../RELEASING.md#the-release-app)). GitHub doesn't let Terraform or its API create
+Apps; they are created through the [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest),
+which needs a browser. [scripts/release-app.json](scripts/release-app.json) is the App's manifest:
+no webhook, private, and read and write access to contents, pull requests and issues (for
+release-please's labels). [scripts/create-release-app.mjs](scripts/create-release-app.mjs) runs
+the flow:
+
+```shell
+node infra/github/scripts/create-release-app.mjs
+```
+
+1. It opens a local page that posts the manifest to GitHub. Confirm the App's creation there;
+   it is named `matttrach-arch-release` unless you pass `--name`.
+2. GitHub redirects back to the script, which saves the private key to
+   `~/.config/terraform-provider-arch/<app>.private-key.pem` (`--key-dir` to change it), and sends
+   you on to install the App. Choose **Only select repositories** and this repository.
+3. The script waits for the installation, encrypts the private key with the repository's Actions
+   public key (`gh secret set --no-store`), and writes `release_app.auto.tfvars.json` here. The
+   file is gitignored; it only holds the client id, the installation id and the encrypted key,
+   which only GitHub can decrypt.
+
+Then review the file and run `terraform plan` and `terraform apply`. The plan adds the
+`RELEASE_APP_CLIENT_ID` variable, the `RELEASE_APP_PRIVATE_KEY` secret and the installation's
+access to the repository. After the apply you can delete the key file, or keep it somewhere safe;
+you can always generate a new key on the App's settings page and run `gh secret set --no-store`
+again to update `private_key_encrypted` and `private_key_key_id`.
 
 The lock file covers macOS and Linux on amd64 and arm64. After a provider upgrade, refresh it
 with:

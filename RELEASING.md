@@ -37,8 +37,9 @@ flowchart LR
    immutable releases, so files can only be added while the release is a draft; once published, a
    release and its tag can't change.
 
-To hold releases back for a while, delete the `RELEASE_APP_CLIENT_ID` variable; the release pull
-request then keeps collecting changes until you merge it or set the variable again. Don't push
+To hold releases back for a while, run `gh variable set RELEASE_AUTO_MERGE --body false`. The
+release pull request is still tested, but it keeps collecting changes until you merge it or
+delete the variable (`gh variable delete RELEASE_AUTO_MERGE`). Don't push
 to the release pull request yourself: the release workflow only runs on pushes to `main`, so
 your commit isn't tested or merged, and release-please replaces it on the next push to `main`.
 
@@ -49,16 +50,11 @@ release-please and the merge use a GitHub App's installation token rather than t
 made with it wouldn't start the release workflow, and the test runs of a pull request opened
 with it wait for a maintainer to approve them.
 
-To set it up:
-
-1. Create a GitHub App under **Settings > Developer settings > GitHub Apps > New GitHub App**,
-   owned by your account. Give it any name and homepage URL, turn **Webhook** off, and give it the
-   repository permissions **Contents**, **Pull requests** and **Issues** (for release-please's
-   labels), all read and write. Only allow installing it on your account.
-2. Generate a private key on the App's page and note its **Client ID**.
-3. Install the App on this repository only.
-4. Store both in the repository: `gh variable set RELEASE_APP_CLIENT_ID --body <client id>` and
-   `gh secret set RELEASE_APP_PRIVATE_KEY < <key file>.pem`. Then delete the key file.
+[infra/github](infra/github/README.md#the-release-app) sets it up: a script creates the App
+from its manifest and installs it on the repository, and Terraform gives the release workflow
+its client id (the `RELEASE_APP_CLIENT_ID` variable) and private key (the
+`RELEASE_APP_PRIVATE_KEY` secret). The App can read and write contents, pull requests and
+issues, and has no webhook.
 
 Without `RELEASE_APP_CLIENT_ID`, release-please uses the `GITHUB_TOKEN` as before, the e2e run
 still reports on the release pull request, and merging it is left to you.
