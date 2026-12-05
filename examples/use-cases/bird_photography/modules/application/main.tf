@@ -669,14 +669,19 @@ resource "terraform_data" "catalog" {
 }
 
 # The site's buildspec. CodeBuild gives the build its role's credentials through the container
-# credentials endpoint, which the generated adapters don't read, so it exports them first. The
-# build fails unless Catalog lists at least one photo.
+# credentials endpoint, which the generated adapters don't read, so it exports them first. It
+# writes photos.json with Catalog, builds the Astro site from it, syncs the pages to the site
+# bucket (leaving the processor's images/ alone) and invalidates CloudFront's cache. The
+# infrastructure sets SITE_BUCKET and SITE_DISTRIBUTION_ID.
 resource "file_local" "buildspec" {
   directory   = file_local_directory.site.path
   name        = "buildspec.yml"
   permissions = "0644"
   contents    = <<-EOT
     version: 0.2
+    env:
+      variables:
+        ASTRO_TELEMETRY_DISABLED: "1"
     phases:
       install:
         runtime-versions:
@@ -685,14 +690,39 @@ resource "file_local" "buildspec" {
         commands:
           - eval "$(aws configure export-credentials --format env)"
           - node catalog.mjs '{}' > photos.json
-          - jq -e '.photos | length > 0' photos.json
+          - npm install --no-audit --no-fund
+          - npm run build
+          - aws s3 sync dist/ "s3://$SITE_BUCKET/" --delete --exclude "images/*"
+          - aws cloudfront create-invalidation --distribution-id "$SITE_DISTRIBUTION_ID" --paths "/*"
   EOT
+}
+
+locals {
+  # The Astro site's source files, under site/ in this module.
+  site_files = fileset("${path.module}/site", "**")
+}
+
+# The site's source directories. One directory resource makes them all, and its destroy
+# removes site/src, the first directory it made, after the files in it are removed.
+resource "file_local_directory" "site_pages" {
+  path        = "${file_local_directory.site.path}/src/pages/birds/[species]"
+  permissions = "0755"
+}
+
+# Writes the Astro site's source files into the site directory.
+resource "file_local" "site" {
+  for_each    = local.site_files
+  directory   = dirname("${file_local_directory.site.path}/${each.value}")
+  name        = basename(each.value)
+  permissions = "0644"
+  contents    = file("${path.module}/site/${each.value}")
+  depends_on  = [file_local_directory.site_pages]
 }
 
 data "archive_file" "site_source" {
   type        = "zip"
   source_dir  = file_local_directory.site.path
   output_path = "${terraform_data.site_source.output.target_path}/${terraform_data.site_source.output.zip}"
-  excludes    = ["photos.json"]
-  depends_on  = [terraform_data.catalog, file_local.buildspec]
+  excludes    = ["photos.json", "node_modules/**", "dist/**", ".astro/**"]
+  depends_on  = [terraform_data.catalog, file_local.buildspec, file_local.site]
 }

@@ -44,3 +44,10 @@ output "build_project" {
   description = "The name of the site's CodeBuild project, which the processor starts a build of after recording a photo."
   value       = aws_codebuild_project.site.name
 }
+
+output "site_url" {
+  description = "The site's URL, on its CloudFront distribution's domain."
+  value       = "https://${aws_cloudfront_distribution.site.domain_name}"
+  # The site is readable only once its bucket lets the distribution read it.
+  depends_on = [aws_s3_bucket_policy.images]
+}

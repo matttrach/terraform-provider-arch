@@ -134,6 +134,10 @@ func TestBirdPhotography(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error reading the build_project output: %s", err)
 	}
+	siteURL, err := terraform.OutputE(t, options, "site_url")
+	if err != nil {
+		t.Fatalf("Error reading the site_url output: %s", err)
+	}
 
 	uploaded := ""
 	t.Run("upload", func(t *testing.T) {
@@ -174,14 +178,24 @@ func TestBirdPhotography(t *testing.T) {
 
 	// After recording the photo, the processor starts a build of the site, unless one is in
 	// progress, so the one upload makes exactly one build.
+	built := false
 	t.Run("build", func(t *testing.T) {
 		if images == nil {
 			t.Skip("Nothing was processed")
 		}
 		testBuild(t, region, buildProject)
+		built = !t.Failed()
 	})
 
-	// M24+ add their checks here (catalogue, custom domain, ...).
+	// The build published the site's pages, which CloudFront serves with the images.
+	t.Run("site", func(t *testing.T) {
+		if !built {
+			t.Skip("The site wasn't built")
+		}
+		testSite(t, siteURL, images)
+	})
+
+	// M26+ add their checks here (custom domain, search, ...).
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)

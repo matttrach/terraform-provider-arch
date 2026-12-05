@@ -1,0 +1,26 @@
+---
+// A species page, /birds/<species_slug>/: every photo of the species.
+import Layout from "../../../Layout.astro";
+import { image, species } from "../../../photos.mjs";
+
+export function getStaticPaths() {
+  return species().map((s) => ({ params: { species: s.slug }, props: { s } }));
+}
+
+const { s } = Astro.props;
+---
+
+<Layout title={s.name}>
+  <ul class="grid">
+    {
+      s.photos.map((photo) => (
+        <li>
+          <a href={`/birds/${s.slug}/${photo.photo_id}/`}>
+            <img {...image(photo, "medium")} loading="lazy" />
+            <span>{photo.title}</span>
+          </a>
+        </li>
+      ))
+    }
+  </ul>
+</Layout>

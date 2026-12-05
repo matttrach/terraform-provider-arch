@@ -64,6 +64,16 @@
       }
     },
     {
+      "Sid": "CloudFrontE2ESite",
+      "Effect": "Allow",
+      "Action": "cloudfront:*",
+      "Resource": [
+        "arn:aws:cloudfront::${account_id}:distribution/*",
+        "arn:aws:cloudfront::${account_id}:origin-access-control/*",
+        "arn:aws:cloudfront::${account_id}:function/arch-e2e-*"
+      ]
+    },
+    {
       "Sid": "AccountLevelReads",
       "Effect": "Allow",
       "Action": [

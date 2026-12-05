@@ -1,0 +1,20 @@
+---
+// The home page: one tile per species, with its first photo.
+import Layout from "../Layout.astro";
+import { image, species } from "../photos.mjs";
+---
+
+<Layout title="Bird Photography">
+  <ul class="grid">
+    {
+      species().map((s) => (
+        <li>
+          <a href={`/birds/${s.slug}/`}>
+            <img {...image(s.photos[0], "thumb")} loading="lazy" />
+            <span>{s.name}</span>
+          </a>
+        </li>
+      ))
+    }
+  </ul>
+</Layout>

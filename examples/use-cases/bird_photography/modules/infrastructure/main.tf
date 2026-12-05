@@ -241,7 +241,8 @@ resource "aws_dynamodb_table" "photos" {
 }
 
 # The images bucket holds the web images the processor publishes of each original, under
-# images/. It is private for now; the website serves it through CloudFront.
+# images/, and the site's pages, which the site's build syncs to the rest of the bucket. It stays
+# private: visitors reach it through CloudFront.
 resource "aws_s3_bucket" "images" {
   bucket        = "${var.name}-images"
   force_destroy = true
@@ -253,6 +254,97 @@ resource "aws_s3_bucket_public_access_block" "images" {
   block_public_policy     = true
   ignore_public_acls      = true
   restrict_public_buckets = true
+}
+
+# Only the site's distribution may read the bucket. A policy for a service principal,
+# conditioned on the distribution, isn't public, so the public access block allows it.
+data "aws_iam_policy_document" "images" {
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.images.arn}/*"]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceArn"
+      values   = [aws_cloudfront_distribution.site.arn]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "images" {
+  bucket     = aws_s3_bucket.images.id
+  policy     = data.aws_iam_policy_document.images.json
+  depends_on = [aws_s3_bucket_public_access_block.images]
+}
+
+# CloudFront signs its requests to the bucket (origin access control).
+resource "aws_cloudfront_origin_access_control" "site" {
+  name                              = "${var.name}-site"
+  origin_access_control_origin_type = "s3"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
+}
+
+# Maps a page's path to its index.html: /birds/x/ and /birds/x (no dot in the last segment)
+# become /birds/x/index.html.
+resource "aws_cloudfront_function" "rewrite" {
+  name    = "${var.name}-rewrite"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = <<-EOT
+    function handler(event) {
+      var request = event.request;
+      if (request.uri.endsWith("/")) {
+        request.uri += "index.html";
+      } else if (!request.uri.split("/").pop().includes(".")) {
+        request.uri += "/index.html";
+      }
+      return request;
+    }
+  EOT
+}
+
+# The site's distribution, on CloudFront's default domain for now.
+resource "aws_cloudfront_distribution" "site" {
+  enabled             = true
+  is_ipv6_enabled     = true
+  comment             = "${var.name} site"
+  default_root_object = "index.html"
+  price_class         = "PriceClass_100"
+
+  origin {
+    origin_id                = "site"
+    domain_name              = aws_s3_bucket.images.bucket_regional_domain_name
+    origin_access_control_id = aws_cloudfront_origin_access_control.site.id
+  }
+
+  default_cache_behavior {
+    target_origin_id       = "site"
+    viewer_protocol_policy = "redirect-to-https"
+    allowed_methods        = ["GET", "HEAD"]
+    cached_methods         = ["GET", "HEAD"]
+    compress               = true
+    # The managed CachingOptimized policy. Each site build invalidates the cache.
+    cache_policy_id = "658327ea-f89d-4fab-a63d-7e88639e58f6"
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.rewrite.arn
+    }
+  }
+
+  restrictions {
+    geo_restriction {
+      restriction_type = "none"
+    }
+  }
+
+  viewer_certificate {
+    cloudfront_default_certificate = true
+  }
 }
 
 # The processor reads each original, publishes its images, writes its record and starts a
@@ -354,7 +446,8 @@ resource "aws_cloudwatch_log_group" "site" {
   retention_in_days = 1
 }
 
-# The site's builds read its source, write their logs and read the photo table.
+# The site's builds read its source, write their logs, read the photo table, sync the pages to
+# the images bucket and invalidate the distribution's cache.
 data "aws_iam_policy_document" "site" {
   statement {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
@@ -371,6 +464,18 @@ data "aws_iam_policy_document" "site" {
   statement {
     actions   = ["dynamodb:Scan"]
     resources = [aws_dynamodb_table.photos.arn]
+  }
+  statement {
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.images.arn]
+  }
+  statement {
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.images.arn}/*"]
+  }
+  statement {
+    actions   = ["cloudfront:CreateInvalidation"]
+    resources = [aws_cloudfront_distribution.site.arn]
   }
 }
 
@@ -410,6 +515,16 @@ resource "aws_codebuild_project" "site" {
         name  = environment_variable.value
         value = { table = aws_dynamodb_table.photos.name }[environment_variable.key]
       }
+    }
+
+    # Where the buildspec publishes the site.
+    environment_variable {
+      name  = "SITE_BUCKET"
+      value = aws_s3_bucket.images.bucket
+    }
+    environment_variable {
+      name  = "SITE_DISTRIBUTION_ID"
+      value = aws_cloudfront_distribution.site.id
     }
   }
 

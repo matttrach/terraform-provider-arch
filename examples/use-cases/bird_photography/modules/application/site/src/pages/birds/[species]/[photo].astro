@@ -1,0 +1,21 @@
+---
+// A photo page, /birds/<species_slug>/<photo_id>/: the photo at full size.
+import Layout from "../../../Layout.astro";
+import { image, photos } from "../../../photos.mjs";
+
+export function getStaticPaths() {
+  return photos.map((photo) => ({
+    params: { species: photo.species_slug, photo: photo.photo_id },
+    props: { photo },
+  }));
+}
+
+const { photo } = Astro.props;
+---
+
+<Layout title={photo.title}>
+  <figure>
+    <img {...image(photo, "full")} />
+    <figcaption><a href={`/birds/${photo.species_slug}/`}>{photo.species}</a></figcaption>
+  </figure>
+</Layout>
