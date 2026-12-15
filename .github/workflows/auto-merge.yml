@@ -20,6 +20,13 @@
 # Auto-merge is turned on with the release App's token (RELEASE_APP_CLIENT_ID and
 # RELEASE_APP_PRIVATE_KEY), so the App makes the merge: a merge made with the GITHUB_TOKEN
 # wouldn't start the workflows that run on pushes to main, such as the release workflow.
+#
+# GitHub sometimes leaves a pull request open after its checks pass, with auto-merge on and
+# nothing blocking it. So each time the Tests workflow passes for a pull request whose
+# auto-merge is on, this workflow runs again, waits for GitHub to see the pull request as
+# mergeable, and merges it if GitHub hasn't. Pull requests whose auto-merge was turned off
+# are left alone. GitHub runs workflow_run workflows from the default branch, so this
+# trigger uses main's copy of this file, not the pull request's.
 name: Auto-merge
 
 on:
@@ -30,31 +37,87 @@ on:
       - synchronize
       - ready_for_review
       - edited # includes a change of the base branch
+  workflow_run:
+    workflows:
+      - Tests
+    types:
+      - completed
 
 permissions:
   contents: read
 
 concurrency:
-  group: auto-merge-${{ github.event.pull_request.number }}
+  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
   cancel-in-progress: true
 
 jobs:
   auto-merge:
     name: Auto-merge
+    # workflow_run lists only pull requests from this repository, not from forks.
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      vars.RELEASE_APP_CLIENT_ID != ''
+      vars.RELEASE_APP_CLIENT_ID != '' && (
+        (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'workflow_run' &&
+          github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          toJSON(github.event.workflow_run.pull_requests) != '[]')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Decide
-        id: decide
+      - name: Read the pull request
+        id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.pull_request.number }}
+          EVENT: ${{ github.event_name }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
           DRAFT: ${{ github.event.pull_request.draft }}
           BASE: ${{ github.event.pull_request.base.ref }}
           HEAD: ${{ github.event.pull_request.head.ref }}
+          URL: ${{ github.event.pull_request.html_url }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          retry=false
+          if [[ "$EVENT" == workflow_run ]]; then
+            # The event's copy of the pull request is trimmed, so read the rest of it.
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
+            DRAFT=$(jq -r .draft <<<"$pr")
+            BASE=$(jq -r .base.ref <<<"$pr")
+            HEAD=$(jq -r .head.ref <<<"$pr")
+            URL=$(jq -r .html_url <<<"$pr")
+            retry=true
+            skip=""
+            if [[ $(jq -r .state <<<"$pr") != open ]]; then
+              skip="it's no longer open"
+            elif [[ $(jq -r .head.sha <<<"$pr") != "$RUN_SHA" ]]; then
+              skip="it has a newer head, whose own Tests run will come here"
+            elif [[ $(jq -r '.auto_merge != null' <<<"$pr") != true ]]; then
+              skip="its auto-merge is off"
+            fi
+            if [[ -n "$skip" ]]; then
+              echo "::notice::Not retrying the merge of #$NUMBER: $skip."
+              retry=skip
+            fi
+          fi
+          {
+            echo "number=$NUMBER"
+            echo "draft=$DRAFT"
+            echo "base=$BASE"
+            echo "head=$HEAD"
+            echo "url=$URL"
+            echo "retry=$retry"
+          } >>"$GITHUB_OUTPUT"
+      - name: Decide
+        id: decide
+        if: steps.pr.outputs.retry != 'skip'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+          DRAFT: ${{ steps.pr.outputs.draft }}
+          BASE: ${{ steps.pr.outputs.base }}
+          HEAD: ${{ steps.pr.outputs.head }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           AUTO_MERGE: ${{ vars.AUTO_MERGE }}
         run: |
@@ -91,5 +154,26 @@ jobs:
         if: steps.decide.outputs.enable == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge "$URL" --auto --squash
+          URL: ${{ steps.pr.outputs.url }}
+          RETRY: ${{ steps.pr.outputs.retry }}
+        run: |
+          if [[ "$RETRY" == true ]]; then
+            # GitHub takes a moment to see that the checks passed. Once it does, it merges
+            # the pull request itself, or gh merges it.
+            for try in {1..12}; do
+              read -r state merge_state < <(gh pr view "$URL" --json state,mergeStateStatus \
+                --jq '"\(.state) \(.mergeStateStatus)"')
+              if [[ "$state" != OPEN || "$merge_state" == CLEAN ]]; then
+                break
+              fi
+              if ((try < 12)); then
+                sleep 10
+              fi
+            done
+            if [[ "$state" != OPEN ]]; then
+              echo "::notice::$URL is $state."
+              exit 0
+            fi
+            echo "::notice::$URL is still open after its checks passed ($merge_state)."
+          fi
+          gh pr merge "$URL" --auto --squash

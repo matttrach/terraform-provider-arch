@@ -20,10 +20,12 @@ flowchart LR
    title that isn't conventional is just left out of the changelog. The auto-merge workflow
    (`.github/workflows/auto-merge.yml`) turns on auto-merge for each pull request to `main`, so
    it merges as soon as the Tests workflow's `CI` check passes, which the `main` ruleset
-   requires. Drafts, pull requests to other branches (such as the upper pull requests of a
-   stack), the release pull request and pull requests that change `.github/workflows` are left
-   for a person to merge. `gh variable set AUTO_MERGE --body false` stops it turning auto-merge
-   on for new pull requests.
+   requires. If GitHub leaves one open after `CI` passes, the workflow runs again when the
+   Tests workflow completes and merges it. Drafts, pull requests to other branches (such as
+   the upper pull requests of a stack), the release pull request and pull requests that change
+   `.github/workflows` are left for a person to merge.
+   `gh variable set AUTO_MERGE --body false` stops it turning auto-merge on for new pull
+   requests.
 2. On every push to `main`, the release workflow (`.github/workflows/release.yml`) runs
    release-please. It opens, or updates, a pull request titled `chore: release X.Y.Z`. That pull
    request bumps the version in `.release-please-manifest.json` and `version.txt`, and adds the
