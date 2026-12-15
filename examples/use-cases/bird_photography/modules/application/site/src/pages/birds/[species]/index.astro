@@ -1,23 +1,28 @@
 ---
-// A species page, /birds/<species_slug>/: every photo of the species.
+// A species page, /birds/<species_slug>/: every photo of the species. SitePresenter gives a
+// page per species, as getStaticPaths returns them.
 import Layout from "../../../Layout.astro";
-import { image, species } from "../../../photos.mjs";
+import { sitePresenter } from "../../../presenter.mjs";
 
-export function getStaticPaths() {
-  return species().map((s) => ({ params: { species: s.slug }, props: { s } }));
-}
+export const getStaticPaths = sitePresenter.speciesPages;
 
-const { s } = Astro.props;
+const { title, description, canonical, items } = Astro.props;
 ---
 
-<Layout title={s.name} description={`Photographs of the ${s.name}.`}>
+<Layout title={title} description={description} canonical={canonical}>
   <ul class="grid">
     {
-      s.photos.map((photo) => (
+      items.map((item) => (
         <li>
-          <a href={`/birds/${s.slug}/${photo.photo_id}/`}>
-            <img {...image(photo, "medium")} loading="lazy" />
-            <span>{photo.title}</span>
+          <a href={item.href}>
+            <img
+              src={item.imageSrc}
+              width={item.imageWidth}
+              height={item.imageHeight}
+              alt={item.imageAlt}
+              loading="lazy"
+            />
+            <span>{item.label}</span>
           </a>
         </li>
       ))

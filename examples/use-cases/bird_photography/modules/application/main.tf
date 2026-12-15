@@ -547,7 +547,8 @@ data "archive_file" "bundle" {
 }
 
 # The site's source, which the infrastructure uploads for its CodeBuild project to build: the
-# site directory, made with the file provider, with the Catalog program and the buildspec.
+# site directory, made with the file provider, with the Catalog program, the SitePresenter bundle
+# and the buildspec.
 # Removing it removes the zip, after the bundles are removed, so destroy leaves no build output.
 resource "terraform_data" "site_source" {
   input = {
@@ -615,6 +616,151 @@ resource "arch_use_case" "list_photos" {
   result = {
     photos = "photos"
   }
+}
+
+# Photo is a photo table record as the site reads it. The processor records every value as a
+# string; the presenter decodes the sizes as numbers and keywords from its JSON array.
+resource "arch_entity" "photo" {
+  name   = "Photo"
+  domain = arch_port.photo_table.domain
+  fields = [
+    { name = "title", type = "string" },
+    { name = "description", type = "string", optional = true },
+    { name = "species", type = "string" },
+    { name = "species_slug", type = "string" },
+    { name = "keywords", type = "list(string)" },
+    { name = "taken_at", type = "string", optional = true },
+    { name = "thumb_key", type = "string" },
+    { name = "thumb_width", type = "int" },
+    { name = "thumb_height", type = "int" },
+    { name = "medium_key", type = "string" },
+    { name = "medium_width", type = "int" },
+    { name = "medium_height", type = "int" },
+    { name = "full_key", type = "string" },
+    { name = "full_width", type = "int" },
+    { name = "full_height", type = "int" },
+  ]
+  depends_on = [arch_project.this]
+}
+
+# SitePresenter turns ListPhotos' photos, sorted by title, into what the site's pages print, so
+# the pages only loop and print. Its views feed Astro's getStaticPaths ({ params, props }), and
+# the sitemap and robots.txt endpoints return its responses. At build time it reads photos.json,
+# which the buildspec writes with Catalog, and the site's URL from SITE_URL. A photo missing a
+# required value, or with one that isn't a number or a JSON list, fails the build, naming it.
+resource "arch_presenter" "site" {
+  name     = "SitePresenter"
+  use_case = arch_use_case.list_photos.name
+  output   = "photos"
+  entity = {
+    name   = arch_entity.photo.name
+    domain = arch_entity.photo.domain
+    fields = arch_entity.photo.fields
+    id     = "photo_id"
+  }
+  sort_by = "photo.title"
+  source = {
+    json_file    = "photos.json"
+    site_url_env = "SITE_URL"
+    site_url     = "http://localhost:4321"
+  }
+  views = [
+    # The home page's title, description and address.
+    {
+      name = "home"
+      kind = "object"
+      fields = {
+        title       = "'Bird Photography'"
+        description = "'Bird photographs, by species.'"
+        canonical   = "site + '/'"
+      }
+    },
+    # The home page's tiles: one per species, with its first photo.
+    {
+      name     = "species_tiles"
+      group_by = "photo.species_slug"
+      sort_by  = "photo.species"
+      fields = {
+        href         = "'/birds/' + photo.species_slug + '/'"
+        name         = "photo.species"
+        image_src    = "'/' + photo.thumb_key"
+        image_width  = "photo.thumb_width"
+        image_height = "photo.thumb_height"
+        image_alt    = "photo.title"
+      }
+    },
+    # A page per species, /birds/<species_slug>/, with every photo of the species.
+    {
+      name     = "species_pages"
+      group_by = "photo.species_slug"
+      sort_by  = "photo.species"
+      params   = { species = "photo.species_slug" }
+      fields = {
+        title       = "photo.species"
+        description = "'Photographs of the ' + photo.species + '.'"
+        canonical   = "site + '/birds/' + photo.species_slug + '/'"
+      }
+      items = {
+        href         = "'/birds/' + photo.species_slug + '/' + photo.id + '/'"
+        label        = "photo.title"
+        image_src    = "'/' + photo.medium_key"
+        image_width  = "photo.medium_width"
+        image_height = "photo.medium_height"
+        image_alt    = "photo.title"
+      }
+    },
+    # A page per photo, /birds/<species_slug>/<photo_id>/, with the photo at full size and
+    # ImageObject structured data so search engines can index the image.
+    {
+      name   = "photo_pages"
+      params = { species = "photo.species_slug", photo = "photo.id" }
+      fields = {
+        title        = "photo.title"
+        description  = "photo.description"
+        canonical    = "site + '/birds/' + photo.species_slug + '/' + photo.id + '/'"
+        image_src    = "'/' + photo.full_key"
+        image_width  = "photo.full_width"
+        image_height = "photo.full_height"
+        image_alt    = "photo.title"
+        image_url    = "site + '/' + photo.full_key"
+        species_href = "'/birds/' + photo.species_slug + '/'"
+        species_name = "photo.species"
+        keywords     = "photo.keywords.join(', ')"
+      }
+      json_ld = {
+        kind = "schema_org_image_object"
+        fields = {
+          name            = "photo.title"
+          caption         = "photo.description != '' ? photo.description : photo.title"
+          description     = "photo.description != '' ? photo.description : photo.title"
+          content_url     = "site + '/' + photo.full_key"
+          thumbnail_url   = "site + '/' + photo.thumb_key"
+          url             = "site + '/birds/' + photo.species_slug + '/' + photo.id + '/'"
+          encoding_format = "'image/webp'"
+          width           = "photo.full_width"
+          height          = "photo.full_height"
+          keywords        = "photo.keywords.join(', ')"
+          date_created    = "photo.taken_at"
+        }
+      }
+    },
+    # Every page, and the full image on each photo's page, so search engines find the photos.
+    {
+      name = "sitemap_xml"
+      kind = "sitemap_xml"
+      sources = [
+        { view = "home", loc = "canonical" },
+        { view = "species_pages", loc = "canonical" },
+        { view = "photo_pages", loc = "canonical", image = "image_url" },
+      ]
+    },
+    # Every crawler may index the whole site, and the sitemap lists its pages.
+    {
+      name   = "robots_txt"
+      kind   = "robots_txt"
+      fields = { sitemap = "site + '/sitemap.xml'" }
+    },
+  ]
 }
 
 # Catalog runs ListPhotos from the command line, printing the photos as JSON, so the site's build
@@ -720,10 +866,42 @@ resource "file_local" "site" {
   depends_on  = [file_local_directory.site_pages]
 }
 
+# Bundles SitePresenter, with the Photo entity it decodes into, into one ES module the site's
+# pages import, and copies it into the site's source, whenever the generated code changes.
+resource "terraform_data" "site_presenter" {
+  input = {
+    target_path = var.target_path
+    command = join(" ", [
+      "npx --no esbuild presenters/${arch_presenter.site.name}.ts --bundle --platform=node --target=node24",
+      "--format=esm --outfile=dist/${arch_presenter.site.name}/presenter.mjs",
+    ])
+    out_file  = "dist/${arch_presenter.site.name}/presenter.mjs"
+    dir       = "dist/${arch_presenter.site.name}"
+    site_file = "${file_local_directory.site.path}/src/presenter.mjs"
+  }
+  triggers_replace = [
+    for fragment in concat(arch_entity.photo.fragments, arch_presenter.site.fragments) : fragment.sha256
+  ]
+
+  provisioner "local-exec" {
+    command     = "${self.input.command} && cp ${self.input.out_file} ${self.input.site_file}"
+    working_dir = self.input.target_path
+  }
+
+  provisioner "local-exec" {
+    when        = destroy
+    command     = "rm -rf ${self.input.dir} ${self.input.site_file} && (rmdir dist 2>/dev/null || true)"
+    working_dir = self.input.target_path
+  }
+
+  # site/src, which the pages directory makes, holds the bundle, and is removed after it.
+  depends_on = [file_local_directory.site_pages]
+}
+
 data "archive_file" "site_source" {
   type        = "zip"
   source_dir  = file_local_directory.site.path
   output_path = "${terraform_data.site_source.output.target_path}/${terraform_data.site_source.output.zip}"
   excludes    = ["photos.json", "node_modules/**", "dist/**", ".astro/**"]
-  depends_on  = [terraform_data.catalog, file_local.buildspec, file_local.site]
+  depends_on  = [terraform_data.catalog, terraform_data.site_presenter, file_local.buildspec, file_local.site]
 }

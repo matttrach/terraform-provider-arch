@@ -1,17 +1,27 @@
 ---
-// The home page: one tile per species, with its first photo.
+// The home page: one tile per species, with its first photo. SitePresenter, which the
+// application module generates and bundles into ../presenter.mjs, gives what it prints.
 import Layout from "../Layout.astro";
-import { image, species } from "../photos.mjs";
+import { sitePresenter } from "../presenter.mjs";
+
+const { title, description, canonical } = sitePresenter.home();
+const tiles = sitePresenter.speciesTiles();
 ---
 
-<Layout title="Bird Photography" description="Bird photographs, by species.">
+<Layout title={title} description={description} canonical={canonical}>
   <ul class="grid">
     {
-      species().map((s) => (
+      tiles.map((tile) => (
         <li>
-          <a href={`/birds/${s.slug}/`}>
-            <img {...image(s.photos[0], "thumb")} loading="lazy" />
-            <span>{s.name}</span>
+          <a href={tile.href}>
+            <img
+              src={tile.imageSrc}
+              width={tile.imageWidth}
+              height={tile.imageHeight}
+              alt={tile.imageAlt}
+              loading="lazy"
+            />
+            <span>{tile.name}</span>
           </a>
         </li>
       ))
