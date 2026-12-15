@@ -119,10 +119,14 @@ func TestPresenterSite(t *testing.T) {
 	// with SITE_URL set.
 	checkRender(t, testDir, presenterFile)
 
-	// 5. Idempotency: a second plan has no changes.
+	// 5. A record missing a required value, or with one that doesn't parse, fails the build,
+	// naming the record and the values.
+	checkInvalid(t, testDir, presenterFile)
+
+	// 6. Idempotency: a second plan has no changes.
 	util.AssertEmptyPlan(t, terraformOptions)
 
-	// 6. Without a source the presenter keeps its views but loses fromSource and the object, and
+	// 7. Without a source the presenter keeps its views but loses fromSource and the object, and
 	// stops owning the object.
 	terraformOptions.Vars["with_source"] = false
 	_, err = terraform.ApplyE(t, terraformOptions)
@@ -143,7 +147,7 @@ func TestPresenterSite(t *testing.T) {
 	}
 	util.AssertEmptyPlan(t, terraformOptions)
 
-	// 7. Destroy leaves the target empty.
+	// 8. Destroy leaves the target empty.
 	_, err = terraform.DestroyE(t, terraformOptions)
 	if err != nil {
 		t.Fatalf("Error destroying %s: %s", useCase, err)
@@ -264,6 +268,37 @@ func checkRender(t *testing.T, testDir, presenterFile string) {
 	}
 	if !strings.Contains(got.Robots, "Sitemap: https://birds.example/sitemap.xml") {
 		t.Errorf("Expected robots.txt to name the sitemap, got:\n%s", got.Robots)
+	}
+}
+
+// invalidPhotos is a ListPhotos output whose second record has no species and a full_width
+// that isn't a number.
+const invalidPhotos = `{"photos": [
+  {"photo_id": "p1", "title": "A lark at dawn", "species": "Sky Lark", "species_slug": "sky-lark",
+   "keywords": "[\"lark\"]", "full_key": "images/p1/full.webp", "full_width": "1600", "full_height": "1067",
+   "thumb_key": "images/p1/thumb.webp", "thumb_width": "320", "thumb_height": "213"},
+  {"photo_id": "p2", "title": "Song in flight", "species_slug": "sky-lark",
+   "keywords": "[\"lark\"]", "full_key": "images/p2/full.webp", "full_width": "wide", "full_height": "1200",
+   "thumb_key": "images/p2/thumb.webp", "thumb_width": "320", "thumb_height": "240"}
+]}`
+
+// checkInvalid runs the presenter, as checkRender does, over invalidPhotos, and checks that Node
+// fails with the presenter's error.
+func checkInvalid(t *testing.T, testDir, presenterFile string) {
+	t.Helper()
+	buildDir := filepath.Join(testDir, "invalid")
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		t.Fatalf("Error creating %s: %s", buildDir, err)
+	}
+	if err := os.WriteFile(filepath.Join(buildDir, "photos.json"), []byte(invalidPhotos), 0o600); err != nil {
+		t.Fatalf("Error writing photos.json: %s", err)
+	}
+	cmd := exec.Command("node", "--input-type=module", "-e", fmt.Sprintf(render, presenterFile))
+	cmd.Dir = buildDir
+	out, err := cmd.CombinedOutput()
+	want := `GalleryPresenter: record "p2" is not a valid Photo: missing species; invalid full_width`
+	if err == nil || !strings.Contains(string(out), want) {
+		t.Errorf("Expected node to fail with %q, got err=%v:\n%s", want, err, out)
 	}
 }
 
