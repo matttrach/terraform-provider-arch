@@ -29,7 +29,11 @@ module "application" {
 
 # The infrastructure module deploys the bundle the application module built.
 module "infrastructure" {
-  source               = "./modules/infrastructure"
+  source = "./modules/infrastructure"
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
   name                 = var.name
   iam_path             = var.iam_path
   permissions_boundary = var.permissions_boundary
@@ -38,4 +42,6 @@ module "infrastructure" {
   processor            = module.application.processor
   site_source          = module.application.site_source
   uploader             = var.uploader
+  domain               = var.domain
+  hosted_zone_name     = var.hosted_zone_name
 }

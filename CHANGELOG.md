@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.15.0...v0.16.0) (2026-12-05)
+
+
+### Features
+
+* add the CodeBuild trigger kind (M23) ([#49](https://github.com/matttrach/terraform-provider-arch/issues/49)) ([5b848d3](https://github.com/matttrach/terraform-provider-arch/commit/5b848d3334e036c2fe81614859596c4dea485956))
+* bundle cli composition roots for the site data (M24) ([#50](https://github.com/matttrach/terraform-provider-arch/issues/50)) ([df85b34](https://github.com/matttrach/terraform-provider-arch/commit/df85b34cda5b8e12a7c924a99c7d989945857b34))
+* read container credentials in the AWS adapter kinds ([#56](https://github.com/matttrach/terraform-provider-arch/issues/56)) ([36a7e31](https://github.com/matttrach/terraform-provider-arch/commit/36a7e31d04a108e1de4c3b978f7b27d845b1b44e))
+
 ## [0.15.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.14.0...v0.15.0) (2026-12-05)
 
 
