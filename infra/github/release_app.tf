@@ -28,3 +28,18 @@ resource "github_actions_secret" "release_app_private_key" {
 
   depends_on = [module.repository]
 }
+
+# The same key as a Dependabot secret. Workflows that Dependabot starts get Dependabot secrets
+# instead of Actions secrets, so this is what lets the auto-merge workflow turn on auto-merge for
+# Dependabot's pull requests. Dependabot secrets have their own public key, so the value is
+# encrypted separately.
+resource "github_dependabot_secret" "release_app_private_key" {
+  count = try(var.release_app.dependabot_private_key_encrypted, null) == null ? 0 : 1
+
+  repository      = var.repository
+  secret_name     = "RELEASE_APP_PRIVATE_KEY"
+  value_encrypted = var.release_app.dependabot_private_key_encrypted
+  key_id          = var.release_app.dependabot_private_key_key_id
+
+  depends_on = [module.repository]
+}
