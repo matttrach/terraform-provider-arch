@@ -25,6 +25,7 @@
 | E2E | Runs in an AWS account **with a Route53 hosted zone**, shared with other workloads, so everything is scoped by name, path and tag. Auth is GitHub OIDC. Triggers are manual, nightly and every update of the release pull request, which is merged automatically when the run and its checks pass. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
 | Every milestone | Includes tests first, acceptance tests, examples, `make generate` docs, a CHANGELOG entry, and green CI. It ends with a `plans/roadmap.md` status update. |
 | License | Unchanged until a possible move to the rancher namespace. |
+| Templates are thin | Every decision a page makes (sorting, grouping, paths, image attributes, structured data, XML) lives in generated TypeScript. A template only imports a view model, loops over it and prints its fields. |
 
 ```mermaid
 flowchart LR
@@ -271,13 +272,73 @@ flowchart LR
   - Boundary: `ACMRequestTaggedCertificates` (request and tag only with `arch-e2e=true`), `ACME2ECertificates` (describe, list tags, tag and delete only tagged certificates) and `acm:ListCertificates`. The existing Route53 grant already covers the validation and alias records under the e2e domain. It needs a bootstrap apply before it merges.
   - E2E: with `E2E_DOMAIN` set, the test passes `domain = <run id>.<E2E_DOMAIN>`; the `domain` subtest checks `site_url`, and the `site` subtest's checks then run on the custom domain over its certificate.
 
-### M27: Upload page → `v0.22.0`
+### M26c: Site presenter → `v0.22.0`
+- **Goal:** the bird site's pages hold no logic. M25 and M26a left sorting, grouping, paths, image attributes, JSON-LD and the sitemap's XML in hand-written JavaScript (`site/src/photos.mjs`, the endpoints and the pages' frontmatter). A new resource, `arch_presenter`, generates that code, with its tests, from HCL. It's the presenter of Clean Architecture, in the interface adapters layer: it maps a use case's output to view models.
+- **Design:**
+  - `arch_presenter` generates `presenters/<Name>.ts` and `presenters/<Name>.spec.ts`. The class `<Name>` takes the use case's `<UseCase>Output` and the site's address, and has one method per view. It's pure: no I/O.
+  - The output (`output`, a `list(map(string))` of the use case) is decoded into the entity given by `entity` (name, domain, fields, and the record key of its id), through the entity's `fromJSON`. Each string is turned into the field's type (`Number` for int and double, `JSON.parse` for lists and maps, `"true"` for bool), and a missing required value gets its zero value, so one bad record doesn't fail the build. The presenter value-imports the entity and type-imports the output.
+  - `sort_by`, `group_by`, `params` and every field are CEL over the entity, as `<entity>.<field>` (such as `photo.title`, and `photo.id`), and `site`, the site's address without a trailing slash. Field types come from the entity; optional fields read as their zero value. The CEL subset is the use case steps' one (no macros, indexes or division), with field selection on the entity and the strings extension's `join` for lists of strings.
+  - `sort_by` at the top level orders the entities (strings with `localeCompare`, numbers numerically, stable). A view's `group_by` makes one row per group, in first-seen order, where the entity is the group's first; its `sort_by` then orders the rows. A grouped view's `items` gives the fields of each of the group's entities, as a nested list.
+  - A view with `params` returns what Astro's `getStaticPaths` takes: `{ params, props }`, where props are the view's fields. Field names are snake_case in HCL and camelCase in TypeScript; view names become method names (`species_pages` becomes `speciesPages`).
+  - Kinds, hard-coded TypeScript tested by hand-written specs that fail when the code is mutated, as for adapter kinds: `object` (one row, over `site` only), `sitemap_xml` (the view's `sources` name other views and the fields holding each row's absolute address and image; it returns a `Response` with the XML and `application/xml`) and `robots_txt` (allow all, with the `sitemap` field; `text/plain`). A view's `json_ld` block with `kind = "schema_org_image_object"` adds a `jsonLd` field: the `ImageObject` JSON-LD of its fields, with empty values left out, `width` and `height` as numbers, and `<` escaped so it can't close the script element.
+  - The generated spec checks every CEL view against expected values that the provider computes by evaluating the same CEL in Go over a generated fixture (three records, two in the same group, one without its optional fields), so the generated TypeScript and CEL can't disagree.
+  - `source` (optional) adds module-level functions for a site's build, one per view, that read the output from a JSON file (`json_file`, relative to the working directory) and the address from an environment variable (`site_url_env`, else `site_url`) on first use. Astro pages export them directly: `export const getStaticPaths = speciesPages;`, `export { sitemapXml as GET } from ...`.
+  - TypeScript only for 1.0, like adapter kinds: a Go project fails at plan time. `presenters` is a layer in the dependency rule and the type-check, at the depth of the adapters.
+  - The bird example keeps `ListPhotos` returning `list(map(string))`: returning `list(Photo)` would need the steps DSL to map lists, a separate change. `Photo` becomes an `arch_entity`, and the presenter decodes the records into it at the boundary.
+  - The site imports the generated TypeScript directly (Vite compiles it), from a copy of `presenters/` and `domain/` inside `site/`, since CodeBuild only gets the site directory. If that doesn't build, it falls back to an esbuild bundle like `catalog.mjs`.
+  - Example HCL:
+    ```hcl
+    resource "arch_presenter" "site" {
+      name     = "SitePresenter"
+      use_case = arch_use_case.list_photos.name
+      output   = "photos"
+      entity = {
+        name   = arch_entity.photo.name
+        domain = arch_entity.photo.domain
+        fields = arch_entity.photo.fields
+        id     = "photo_id"
+      }
+      sort_by = "photo.title"
+      source  = { json_file = "photos.json", site_url_env = "SITE_URL", site_url = "http://localhost:4321" }
+      views = [
+        { name = "home", kind = "object", fields = { canonical = "site + '/'" } },
+        {
+          name     = "species_pages"
+          group_by = "photo.species_slug"
+          sort_by  = "photo.species"
+          params   = { species = "photo.species_slug" }
+          fields   = { title = "photo.species", canonical = "site + '/birds/' + photo.species_slug + '/'" }
+          items    = { href = "'/birds/' + photo.species_slug + '/' + photo.id + '/'", label = "photo.title" }
+        },
+        {
+          name    = "photo_pages"
+          params  = { species = "photo.species_slug", photo = "photo.id" }
+          fields  = { title = "photo.title", keywords = "photo.keywords.join(', ')", image_url = "site + '/' + photo.full_key" }
+          json_ld = { kind = "schema_org_image_object", fields = { name = "photo.title", content_url = "site + '/' + photo.full_key" } }
+        },
+        {
+          name = "sitemap_xml"
+          kind = "sitemap_xml"
+          sources = [
+            { view = "home", loc = "canonical" },
+            { view = "species_pages", loc = "canonical" },
+            { view = "photo_pages", loc = "canonical", image = "image_url" },
+          ]
+        },
+        { name = "robots_txt", kind = "robots_txt", fields = { sitemap = "site + '/sitemap.xml'" } },
+      ]
+    }
+    ```
+  - The bird site's `src/photos.mjs` goes away; the pages and endpoints only import, loop and print. A test of the example fails if `site/src` gets a script with logic or a frontmatter that declares a function.
+- **E2E:** unchanged: the `site` subtest's checks (pages, JSON-LD, sitemap, robots.txt, search) pass on pages built from the generated presenter.
+
+### M27: Upload page → `v0.23.0`
 - Generated upload page: Cognito SRP login, drag-and-drop, presigned POST.
 - **E2E:** Playwright logs in, uploads, and the photo appears on the site. This is **the full loop**.
 
 ## Phase G: 1.0
 
-### M28: Hardening → `v0.23.0`
+### M28: Hardening → `v0.24.0`
 - Performance: faster staging copies, npm/go caches.
 - Polished error messages.
 - Docs for every resource and kind.
@@ -290,6 +351,10 @@ flowchart LR
 
 ### M29: Release candidates → `v1.0.0`
 - Tag `v1.0.0-rc.N` until the full bird e2e passes on **3 nightly runs in a row**, then tag **`v1.0.0`**.
+
+## Later (post-1.0)
+
+- Templates as a supported language: `.astro` files generated through `@astrojs/compiler`, and CSS. Until then the example writes them with the file provider, and they stay thin (see the ground rules).
 
 ---
 
@@ -324,7 +389,8 @@ flowchart LR
 | M23 Static-site build trigger | v0.18.0 | Merged |
 | M24 Site data | v0.19.0 | Merged |
 | M25 Astro site + CloudFront | v0.20.0 | Merged |
-| M26 SEO, custom domain, search | v0.21.0 | In progress (M26a SEO and search merged, M26b custom domain in review) |
-| M27 Upload page | v0.22.0 | Not started |
-| M28 Hardening | v0.23.0 | In progress (container credentials merged) |
+| M26 SEO, custom domain, search | v0.21.0 | Merged |
+| M26c Site presenter | v0.22.0 | In progress |
+| M27 Upload page | v0.23.0 | Not started |
+| M28 Hardening | v0.24.0 | In progress (container credentials merged) |
 | M29 Release candidates | v1.0.0 | Not started |
