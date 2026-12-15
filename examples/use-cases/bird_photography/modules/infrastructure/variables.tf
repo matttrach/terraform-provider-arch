@@ -61,3 +61,15 @@ variable "uploader" {
   default     = null
   sensitive   = true
 }
+
+variable "domain" {
+  type        = string
+  description = "The domain to serve the site on, with a certificate for it. Null serves the site on CloudFront's default domain."
+  default     = null
+}
+
+variable "hosted_zone_name" {
+  type        = string
+  description = "The Route53 public hosted zone the domain is in. Null when domain is null."
+  default     = null
+}

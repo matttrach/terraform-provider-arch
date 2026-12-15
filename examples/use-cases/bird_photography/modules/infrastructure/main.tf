@@ -307,13 +307,15 @@ resource "aws_cloudfront_function" "rewrite" {
   EOT
 }
 
-# The site's distribution, on CloudFront's default domain for now.
+# The site's distribution, on var.domain when it's set (domain.tf), or on CloudFront's default
+# domain.
 resource "aws_cloudfront_distribution" "site" {
   enabled             = true
   is_ipv6_enabled     = true
   comment             = "${var.name} site"
   default_root_object = "index.html"
   price_class         = "PriceClass_100"
+  aliases             = local.custom_domain ? [var.domain] : []
 
   origin {
     origin_id                = "site"
@@ -343,7 +345,10 @@ resource "aws_cloudfront_distribution" "site" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = true
+    cloudfront_default_certificate = !local.custom_domain
+    acm_certificate_arn            = local.custom_domain ? aws_acm_certificate_validation.site[0].certificate_arn : null
+    ssl_support_method             = local.custom_domain ? "sni-only" : null
+    minimum_protocol_version       = local.custom_domain ? "TLSv1.2_2021" : "TLSv1"
   }
 }
 
@@ -520,7 +525,7 @@ resource "aws_codebuild_project" "site" {
     # The site's address, which its sitemap and structured data link to.
     environment_variable {
       name  = "SITE_URL"
-      value = "https://${aws_cloudfront_distribution.site.domain_name}"
+      value = "https://${local.site_domain}"
     }
 
     # Where the buildspec publishes the site.

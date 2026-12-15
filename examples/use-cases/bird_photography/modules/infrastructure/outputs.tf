@@ -46,8 +46,9 @@ output "build_project" {
 }
 
 output "site_url" {
-  description = "The site's URL, on its CloudFront distribution's domain."
-  value       = "https://${aws_cloudfront_distribution.site.domain_name}"
-  # The site is readable only once its bucket lets the distribution read it.
-  depends_on = [aws_s3_bucket_policy.images]
+  description = "The site's URL, on var.domain when it's set, or on its CloudFront distribution's domain."
+  value       = "https://${local.site_domain}"
+  # The site is readable only once its bucket lets the distribution read it, and on a custom
+  # domain only once the domain's records point at the distribution.
+  depends_on = [aws_s3_bucket_policy.images, aws_route53_record.site]
 }
