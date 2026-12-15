@@ -39,10 +39,10 @@ flowchart LR
 > - Turn off `block_public_s3` if any other bucket serves public content. It applies to every
 >   bucket in the account.
 > - The role can list and read some account-level metadata, such as IAM roles and bucket names.
-> - CloudFront, Cognito and ACM can't be scoped by name. Cognito is scoped by the `arch-e2e=true`
->   tag. CloudFront supports tag conditions only partly, so the role can manage every CloudFront
->   distribution and origin access control in the account (functions are scoped by name). ACM has
->   no grant yet.
+> - CloudFront, Cognito and ACM can't be scoped by name. Cognito and ACM are scoped by the
+>   `arch-e2e=true` tag. CloudFront supports tag conditions only partly, so the role can manage
+>   every CloudFront distribution and origin access control in the account (functions are scoped
+>   by name).
 
 The Terraform configuration is in [infra/bootstrap/](../infra/bootstrap/). Its `backend.tf` keeps
 the maintainer's state in S3; remove it (Option A) to keep your state locally instead.
@@ -269,13 +269,14 @@ branches can't get a token the role accepts.
 [boundary.json.tftpl](../infra/bootstrap/policies/boundary.json.tftpl) is the role's only policy. It
 is also the boundary of every role the e2e run creates, so those roles can't do more than the
 CI role can. It must stay under IAM's 6,144-character limit for managed policies (it is about
-4,800 without whitespace).
+5,350 without whitespace).
 
 | Statement | Effect |
 | --- | --- |
 | `S3E2EBuckets`, `LambdaE2EFunctions`, `DynamoDBE2ETables`, `CodeBuildE2EProjects`, `LogsE2EGroups` | Full access, but only to resources named `arch-e2e-*` (log groups also under `/aws/lambda/` and `/aws/codebuild/`). |
 | `CognitoCreateTaggedUserPools`, `CognitoE2EUserPools` | Create user pools only with the tag `arch-e2e=true`, and manage only user pools with it. |
-| `CloudFrontE2ESite` | Full access to every CloudFront distribution and origin access control in the account, and to functions named `arch-e2e-*`. Distribution and origin access control ids are random, and CloudFront supports tag conditions only partly, so they aren't scoped. ACM has no grant yet (M26). |
+| `CloudFrontE2ESite` | Full access to every CloudFront distribution and origin access control in the account, and to functions named `arch-e2e-*`. Distribution and origin access control ids are random, and CloudFront supports tag conditions only partly, so they aren't scoped. |
+| `ACMRequestTaggedCertificates`, `ACME2ECertificates` | Request certificates only with the tag `arch-e2e=true`, and describe, tag and delete only certificates with it. The site's certificate is validated through DNS records under the e2e domain. |
 | `AccountLevelReads` | List and read calls that don't take a resource, plus `iam:Get*`, `iam:List*` and `sts:GetCallerIdentity`. |
 | `Route53ZoneReads`, `Route53E2ERecords` | Read the e2e hosted zone, and change records only when every record name is the e2e domain or under it. |
 | `IAMRolesWithBoundary` | Create roles and change their policies only under `/arch-e2e/`, and only if the role has this boundary. |
@@ -446,9 +447,9 @@ reports nothing.
 - **More OIDC claims.** Add conditions on `job_workflow_ref` so only `e2e.yml` can assume the
   role. This needs the OIDC subject or claim customization for the repository. Check the current
   GitHub and AWS documentation before relying on it.
-- **Tag-scoped CloudFront and ACM.** Grant create only with `aws:RequestTag/arch-e2e`, and updates
-  and deletes only with `aws:ResourceTag/arch-e2e`, once it is confirmed that CloudFront evaluates
-  them for every distribution action (Cognito already is).
+- **Tag-scoped CloudFront.** Grant create only with `aws:RequestTag/arch-e2e`, and updates and
+  deletes only with `aws:ResourceTag/arch-e2e`, once it is confirmed that CloudFront evaluates
+  them for every distribution action (Cognito and ACM already are).
 
 ## Removing the bootstrap
 
