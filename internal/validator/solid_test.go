@@ -65,6 +65,9 @@ func TestValidateDependencyRule(t *testing.T) {
 		{"application importing adapters", "application/IssueRefund.go", []string{"adapters"}, "application/IssueRefund.go imports adapters: application must not depend on adapters"},
 		{"application importing the composition root", "application/IssueRefund.ts", []string{"app/RefundsAPI.ts"}, "application/IssueRefund.ts imports app/RefundsAPI.ts: application must not depend on app"},
 		{"adapters importing the composition root", "adapters/PaymentReaderSQL.go", []string{"cmd/refundsapi"}, "adapters/PaymentReaderSQL.go imports cmd/refundsapi: adapters must not depend on cmd"},
+		{"presenters importing domain and adapters", "presenters/SitePresenter.ts", []string{"domain/photos/Photo.ts", "adapters/PhotoStore.ts"}, ""},
+		{"presenters importing the composition root", "presenters/SitePresenter.ts", []string{"app/Site.ts"}, "presenters/SitePresenter.ts imports app/Site.ts: presenters must not depend on app"},
+		{"application importing presenters", "application/ListPhotos.ts", []string{"presenters/SitePresenter.ts"}, "application/ListPhotos.ts imports presenters/SitePresenter.ts: application must not depend on presenters"},
 		{
 			"every violation is reported",
 			"domain/refunds/Refund.go",

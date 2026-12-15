@@ -237,13 +237,18 @@ const (
 	OpAdd        Op = "add"        // Args[0] + Args[1], numbers or strings
 	OpSub        Op = "sub"        // Args[0] - Args[1]
 	OpMul        Op = "mul"        // Args[0] * Args[1]
-	OpSize       Op = "size"       // the number of code points in the string Args[0]
+	OpSize       Op = "size"       // the number of code points in the string Args[0], or of elements in the list Args[0]
 	OpStartsWith Op = "startsWith" // the string Args[0] starts with Args[1]
 	OpEndsWith   Op = "endsWith"   // the string Args[0] ends with Args[1]
 	OpContains   Op = "contains"   // the string Args[0] contains Args[1]
 	OpIn         Op = "in"         // Args[0] equals one of Args[1:], which all have Args[0]'s type
 	OpMap        Op = "map"        // a map(string) of key Args[2i] (a string literal) to value Args[2i+1]
+	OpJoin       Op = "join"       // the elements of the list(string) Args[0], separated by Args[1]
 )
+
+// TypeStringList is the value type of a list(string) entity field in a presenter expression,
+// which only OpJoin and OpSize take.
+const TypeStringList ValueType = "list(string)"
 
 // TypeStringMap is the value type of a map literal (OpMap): a map of strings.
 const TypeStringMap ValueType = "map(string)"

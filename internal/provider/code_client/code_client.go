@@ -109,6 +109,15 @@ func EntitySymbols(language string, name string, constrained bool) []string {
 	return symbols
 }
 
+// PresenterSymbols names every symbol a presenter owns: its class and, when it reads its output
+// from a source, the const object of one function per view.
+func PresenterSymbols(presenter ir.Presenter) []string {
+	if presenter.Source != nil {
+		return []string{presenter.Name, ir.PresenterConstName(presenter.Name)}
+	}
+	return []string{presenter.Name}
+}
+
 // CompositionRootSymbols names every symbol a composition root owns: the `<Name>` struct, its
 // `New<Name>` constructor and `main` in Go; the `<Name>` interface and its `create<Name>`
 // factory in TypeScript, and the entry's function (ir.EntrySymbol) when it has an entry of the
@@ -153,6 +162,12 @@ type CodeClient interface {
 	// WriteAdapterTest upserts the spec of an adapter with a kind, named after the adapter, in the
 	// file at path, creating it if needed. Kinds are TypeScript only.
 	WriteAdapterTest(path string, language string, adapter ir.Adapter) error
+	// WritePresenter upserts the presenter's PresenterSymbols in the file at path, creating it if
+	// needed. Presenters are TypeScript only.
+	WritePresenter(path string, language string, presenter ir.Presenter) error
+	// WritePresenterTest upserts the spec of a presenter, named after the presenter, in the file
+	// at path, creating it if needed. Presenters are TypeScript only.
+	WritePresenterTest(path string, language string, presenter ir.Presenter) error
 	// WriteCompositionRoot upserts every one of the root's CompositionRootSymbols in the file
 	// at path, creating it if needed. An entry's use case must have an execute method in the
 	// target (application/<UseCase>.ts beside the root's directory); its shape fills in the entry's

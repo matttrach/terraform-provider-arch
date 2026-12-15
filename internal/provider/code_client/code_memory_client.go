@@ -36,6 +36,10 @@ type MemoryCodeClient struct {
 	Adapters map[string]ir.Adapter
 	// AdapterTests holds the last adapter whose spec was written to each path.
 	AdapterTests map[string]ir.Adapter
+	// Presenters holds the last presenter written to each path.
+	Presenters map[string]ir.Presenter
+	// PresenterTests holds the last presenter whose spec was written to each path.
+	PresenterTests map[string]ir.Presenter
 	// TestScenarios holds a copy of the last scenarios written to each use case test path.
 	TestScenarios map[string][]ir.Scenario
 	// CompositionRoots holds a copy of the last composition root written to each path.
@@ -135,6 +139,27 @@ func (c *MemoryCodeClient) WriteAdapterTest(path string, _ string, adapter ir.Ad
 	}
 	c.AdapterTests[path] = adapter
 	c.add(path, adapter.Name)
+	return nil
+}
+
+func (c *MemoryCodeClient) WritePresenter(path string, _ string, presenter ir.Presenter) error {
+	if c.Presenters == nil {
+		c.Presenters = make(map[string]ir.Presenter)
+	}
+	c.Presenters[path] = presenter
+	_ = c.Remove(path, ir.PresenterConstName(presenter.Name))
+	for _, symbol := range PresenterSymbols(presenter) {
+		c.add(path, symbol)
+	}
+	return nil
+}
+
+func (c *MemoryCodeClient) WritePresenterTest(path string, _ string, presenter ir.Presenter) error {
+	if c.PresenterTests == nil {
+		c.PresenterTests = make(map[string]ir.Presenter)
+	}
+	c.PresenterTests[path] = presenter
+	c.add(path, presenter.Name)
 	return nil
 }
 
