@@ -6,8 +6,8 @@ name: E2E
 # demand, and for every update of the release pull request. Manual runs wait for a reviewer in
 # the 'e2e' environment. Nightly runs use the 'e2e-nightly' environment, which has no reviewers.
 # The release workflow calls this one (workflow_call) after release-please updates its pull
-# request, on that pull request's head commit, in 'e2e-nightly' too, and merges the pull request
-# when it passes. See RELEASING.md.
+# request, on that pull request's merge commit into main, in 'e2e-nightly' too, and merges the
+# pull request when it passes. See RELEASING.md.
 on:
   workflow_dispatch:
   workflow_call:
