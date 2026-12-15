@@ -1,0 +1,20 @@
+# Weekly file system tests on macOS. They don't gate pull requests: macOS runners can queue for
+# a long time, and development happens on macOS, where every change already runs the unit tests
+# (go test -race ./internal/...) before it is committed. A failed run notifies whoever last
+# changed this schedule. Run it by hand from the Actions tab to check a change sooner.
+name: macOS
+
+on:
+  schedule:
+    - cron: "43 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fs-tests:
+    name: File system tests
+    uses: ./.github/workflows/fs-tests.yml
+    with:
+      os: macos-latest
