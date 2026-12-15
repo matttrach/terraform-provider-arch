@@ -41,6 +41,9 @@ variable "release_app" {
     installation_id       = number
     private_key_encrypted = string
     private_key_key_id    = string
+
+    dependabot_private_key_encrypted = optional(string)
+    dependabot_private_key_key_id    = optional(string)
   })
   description = <<-EOT
     The GitHub App the release workflow uses to open and merge the release pull request
@@ -49,6 +52,20 @@ variable "release_app" {
     the repository's Actions public key (key id private_key_key_id), so the state never holds it
     in plain text. Leave it null to manage no App; the release workflow then uses the
     GITHUB_TOKEN and leaves the release pull request for a person to merge.
+
+    dependabot_private_key_encrypted is the same key encrypted with the repository's Dependabot
+    public key (key id dependabot_private_key_key_id). Workflows that Dependabot starts only get
+    Dependabot secrets, so without it the auto-merge workflow can't turn on auto-merge for
+    Dependabot's pull requests. scripts/encrypt-release-app-key.mjs writes both pairs.
   EOT
   default     = null
+
+  validation {
+    # try: with no App, the attributes can't be read, and there's nothing to check.
+    condition = try(
+      (var.release_app.dependabot_private_key_encrypted == null) == (var.release_app.dependabot_private_key_key_id == null),
+      true,
+    )
+    error_message = "Set both dependabot_private_key_encrypted and dependabot_private_key_key_id, or neither."
+  }
 }

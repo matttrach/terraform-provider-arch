@@ -15,8 +15,9 @@
 //   out of the repository. The tfvars file holds it encrypted for the repository instead, so
 //   you can delete this file once infra/github is applied.
 // - infra/github/release_app.auto.tfvars.json: the client id, the installation id, and the
-//   private key encrypted with the repository's Actions public key (gh secret set --no-store).
-//   Only GitHub can decrypt it. The file is gitignored.
+//   private key encrypted with the repository's Actions public key and, separately, with its
+//   Dependabot public key (gh secret set --no-store). Only GitHub can decrypt them. The file is
+//   gitignored.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createSign, randomBytes } from "node:crypto";
@@ -148,14 +149,22 @@ console.log(`Created ${app.html_url} (client id ${app.client_id}). Private key: 
 const installationId = await waitForInstallation(app, app.pem);
 console.log(`Installed (installation ${installationId}).`);
 
-const encrypted = gh(["secret", "set", "RELEASE_APP_PRIVATE_KEY", "--no-store", "--repo", repo], app.pem);
-const keyId = gh(["api", `repos/${repo}/actions/secrets/public-key`, "--jq", ".key_id"]);
+// Encrypted once for the Actions secret and once for the Dependabot secret, which have different
+// public keys (see encrypt-release-app-key.mjs, which does the same for an existing App).
+const encrypt = (kind) => ({
+  encrypted: gh(["secret", "set", "RELEASE_APP_PRIVATE_KEY", "--app", kind, "--no-store", "--repo", repo], app.pem),
+  keyId: gh(["api", `repos/${repo}/${kind}/secrets/public-key`, "--jq", ".key_id"]),
+});
+const actions = encrypt("actions");
+const dependabot = encrypt("dependabot");
 const tfvars = {
   release_app: {
     client_id: app.client_id,
     installation_id: installationId,
-    private_key_encrypted: encrypted,
-    private_key_key_id: keyId,
+    private_key_encrypted: actions.encrypted,
+    private_key_key_id: actions.keyId,
+    dependabot_private_key_encrypted: dependabot.encrypted,
+    dependabot_private_key_key_id: dependabot.keyId,
   },
 };
 writeFileSync(tfvarsPath, `${JSON.stringify(tfvars, null, 2)}\n`);
