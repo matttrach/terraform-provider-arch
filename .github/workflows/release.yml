@@ -99,9 +99,12 @@ jobs:
 
   # Checks the release pull request that release-please just opened or updated, or else the one
   # that is open: release-please doesn't report a pull request it left the same, as after a
-  # commit that isn't in the changelog, or when this run is re-run. A head commit whose e2e run
-  # already passed isn't tested again, only merged. This runs here, after a push to main, rather
-  # than on a pull_request event, so no other pull request or branch can start it, and the e2e
+  # commit that isn't in the changelog, or when this run is re-run. The e2e run tests the pull
+  # request's merge commit (GitHub's test merge of its head into main), not its head: after a
+  # commit that isn't in the changelog, release-please leaves the head behind main, but the squash
+  # merge releases what main has. A merge commit whose main the e2e run already passed with isn't
+  # tested again, only merged. This runs here, after a push to main, rather than on a
+  # pull_request event, so no other pull request or branch can start it, and the e2e
   # environments can keep accepting main only.
   release-pr:
     name: Release PR
@@ -112,21 +115,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read # to read the merge commit
       pull-requests: read # to read the pull request
       statuses: write # to mark its e2e check pending
     outputs:
       number: ${{ steps.pr.outputs.number }}
       sha: ${{ steps.pr.outputs.sha }}
+      merge_sha: ${{ steps.pr.outputs.merge_sha }}
+      base_sha: ${{ steps.pr.outputs.base_sha }}
       test: ${{ steps.pr.outputs.test }}
     env:
       GH_TOKEN: ${{ github.token }}
       CONTEXT: "E2E: bird_photography"
     steps:
-      - name: Find the head commit
+      - name: Find the head and merge commits
         id: pr
         env:
           NUMBER: ${{ needs.release-please.outputs.pr_number }}
           BRANCH: release-please--branches--${{ github.ref_name }}
+          TARGET: ${{ github.ref_name }}
         run: |
           if [[ -z "$NUMBER" ]]; then
             NUMBER="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')"
@@ -144,10 +151,28 @@ jobs:
             echo "::error::#$NUMBER is not an open release-please pull request of $GITHUB_REPOSITORY ($state, $repo:$branch)."
             exit 1
           fi
-          # Statuses are listed newest first.
-          last="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/statuses" --jq "[.[] | select(.context == \"$CONTEXT\")][0].state // empty")"
-          if [[ "$last" == success ]]; then
-            echo "::notice::The e2e run of #$NUMBER at $sha passed already, so it isn't run again."
+          # GitHub computes the test merge in the background after main or the head moves, so
+          # wait until the merge commit's first parent is main's current head.
+          merge_sha="" base_sha=""
+          for _ in $(seq 1 15); do
+            main="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET" --jq .sha)"
+            candidate="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.merge_commit_sha // empty')"
+            if [[ -n "$candidate" ]] &&
+              [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$candidate" --jq '.parents[0].sha')" == "$main" ]]; then
+              merge_sha="$candidate" base_sha="$main"
+              break
+            fi
+            sleep 10
+          done
+          if [[ -z "$merge_sha" ]]; then
+            echo "::error::GitHub has no merge commit of #$NUMBER into $TARGET; it may have conflicts."
+            exit 1
+          fi
+          # Statuses are listed newest first. A passing run's description names the main it
+          # passed with.
+          last="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/statuses" --jq "[.[] | select(.context == \"$CONTEXT\")][0] | \"\(.state) \(.description)\"")"
+          if [[ "$last" == "success Passed with main at ${base_sha:0:12}" ]]; then
+            echo "::notice::The e2e run of #$NUMBER at $sha passed already with main at $base_sha, so it isn't run again."
             test=false
           else
             test=true
@@ -155,6 +180,8 @@ jobs:
           {
             echo "number=$NUMBER"
             echo "sha=$sha"
+            echo "merge_sha=$merge_sha"
+            echo "base_sha=$base_sha"
             echo "test=$test"
           } >>"$GITHUB_OUTPUT"
       # The result shows on the pull request, next to its other checks.
@@ -167,7 +194,7 @@ jobs:
           -f state=pending -f context="$CONTEXT" -f description="Running"
           -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
-  # The e2e run of the release pull request's head commit. It uses the e2e-nightly environment,
+  # The e2e run of the release pull request's merge commit. It uses the e2e-nightly environment,
   # which has no reviewers, so it runs and merges unattended. Runs wait for each other; when
   # several updates queue up, only the newest waits.
   release-pr-e2e:
@@ -179,12 +206,12 @@ jobs:
       id-token: write # to assume the AWS role through GitHub OIDC
     uses: ./.github/workflows/e2e.yml
     with:
-      ref: ${{ needs.release-pr.outputs.sha }}
+      ref: ${{ needs.release-pr.outputs.merge_sha }}
       environment: e2e-nightly
 
   # Reports the e2e result on the pull request, and merges it when the e2e run and its other
-  # checks passed and nothing was pushed to it since. The merge is a push to main, so it starts
-  # this workflow again, and that run creates the release.
+  # checks passed and nothing was pushed to it or to main since. The merge is a push to main, so
+  # it starts this workflow again, and that run creates the release.
   release-pr-merge:
     name: Release PR merge
     needs:
@@ -195,6 +222,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       checks: read # to wait for the pull request's checks
+      contents: read # to read main's head
       pull-requests: read # to read the pull request
       statuses: write # to report the e2e result
     env:
@@ -202,14 +230,18 @@ jobs:
       CONTEXT: "E2E: bird_photography"
       NUMBER: ${{ needs.release-pr.outputs.number }}
       SHA: ${{ needs.release-pr.outputs.sha }}
+      BASE_SHA: ${{ needs.release-pr.outputs.base_sha }}
+      TARGET: ${{ github.ref_name }}
     steps:
       - name: Report the e2e result
         if: needs.release-pr.outputs.test == 'true'
         env:
           RESULT: ${{ needs.release-pr-e2e.result }}
         run: |
+          # release-pr compares the description with main's head to skip a passed run, so keep
+          # its format in step.
           case "$RESULT" in
-            success) state=success description="Passed" ;;
+            success) state=success description="Passed with main at ${BASE_SHA:0:12}" ;;
             failure) state=failure description="Failed" ;;
             *) state=error description="Did not finish ($RESULT)" ;;
           esac
@@ -253,9 +285,16 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       # With the App's token, so the push to main starts this workflow again. If the pull
-      # request moved since the checks, the merge fails instead of merging untested changes.
+      # request moved since the checks, the merge fails instead of merging untested changes. If
+      # main moved since the e2e run, the run for that push tests and merges it instead.
       - name: Merge the release pull request
         if: steps.checks.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$SHA"
+        run: |
+          main="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET" --jq .sha)"
+          if [[ "$main" != "$BASE_SHA" ]]; then
+            echo "::notice::$TARGET moved to $main since the e2e run passed with $BASE_SHA; the run for $main merges #$NUMBER."
+            exit 0
+          fi
+          gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$SHA"
