@@ -202,8 +202,8 @@ func TestGeneratePresenter(t *testing.T) {
 
 	t.Run("The generated spec passes", func(t *testing.T) {
 		out, ok := runPresenterSpec(t, root, "SitePresenter")
-		if !ok || !strings.Contains(out, "# pass 12") {
-			t.Errorf("expected 12 passing tests, got:\n%s\n%s\n%s", out, src, readFile(t, specPath))
+		if !ok || !strings.Contains(out, "# pass 14") {
+			t.Errorf("expected 14 passing tests, got:\n%s\n%s\n%s", out, src, readFile(t, specPath))
 		}
 	})
 
@@ -241,7 +241,20 @@ func TestGeneratePresenter(t *testing.T) {
 		{"No Allow line", `Allow: /\n`, ``},
 		{"No < escaping", `.replace(/</g, "\\u003c")`, ``},
 		{"Empty JSON-LD values kept", `value !== undefined && value !== ""`, `value !== undefined`},
-		{"Numbers as strings", "return int ? Math.trunc(n) : n;", "return String(value) as unknown as number;"},
+		{"Numbers as strings", "return /^[+-]?\\d+$/.test(raw) ? Number(raw) : undefined;", "return /^[+-]?\\d+$/.test(raw) ? raw : undefined;"},
+		{"Fractional ints", "return /^[+-]?\\d+$/.test(raw) ? Number(raw) : undefined;", "return Number.isFinite(Number(raw)) ? Number(raw) : undefined;"},
+		{"Lenient doubles", "/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(raw) && ", ""},
+		{"Lenient bools", `raw === "false" ? false : undefined`, `raw === "false" ? false : false`},
+		{"Lenient times", "Number.isNaN(Date.parse(raw)) ? undefined : raw", "raw"},
+		{"Lists of anything", `json.every((item) => typeof item === "string")`, "true"},
+		{"Lists from objects", "return Array.isArray(json) ? json : undefined;", "return json;"},
+		{"Maps from arrays", "!Array.isArray(json) ? json : undefined", "true ? json : undefined"},
+		{"Required as optional", `title: SitePresenter.value(record, "title", "string", true, problems)`, `title: SitePresenter.value(record, "title", "string", false, problems)`},
+		{"Empty as present", `raw === null || raw === ""`, "raw === null"},
+		{"Missing unnamed", `errors.push("missing " + problems.missing.join(", "));`, `errors.push("missing");`},
+		{"Invalid unnamed", `errors.push("invalid " + problems.invalid.join(", "));`, `errors.push("invalid");`},
+		{"Zero based label", `"#" + (index + 1)`, `"#" + index`},
+		{"Decoded anyway", "if (errors.length === 0) {", "if (true) {"},
 		{"No optional default", `(photo.description ?? "")`, `photo.description`},
 		{"No trailing slash trim", `site.replace(/\/+$/, "")`, `site`},
 		{"Wrong content type", `"Content-Type": "application/xml"`, `"Content-Type": "text/xml"`},
@@ -308,7 +321,62 @@ func TestGeneratePresenterMinimal(t *testing.T) {
 	if len(diagnostics) > 0 {
 		t.Errorf("expected no diagnostics, got:\n%s\n%s", strings.Join(diagnostics, "\n"), src)
 	}
-	if out, ok := runPresenterSpec(t, root, "TitlePresenter"); !ok || !strings.Contains(out, "# pass 3") {
-		t.Errorf("expected 3 passing tests, got:\n%s\n%s", out, src)
+	if out, ok := runPresenterSpec(t, root, "TitlePresenter"); !ok || !strings.Contains(out, "# pass 4") {
+		t.Errorf("expected 4 passing tests, got:\n%s\n%s", out, src)
+	}
+}
+
+func TestGeneratePresenterValidates(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	// An entity with constraints: decode calls its validate, and names the record that fails it.
+	entity := constrained(t, ir.Entity{Name: "Photo", Domain: "photos", Fields: []ir.Field{
+		presenterField(t, "title", "string", false),
+		presenterField(t, "width", "int", false),
+	}}, [3]string{"width_positive", "width > 0", "a photo needs a width"})
+	cfg := validator.PresenterConfig{
+		Name: "TitlePresenter", UseCase: "ListPhotos", Output: "photos", Entity: entity, IDKey: "photo_id",
+		Views: []validator.ViewConfig{{Name: "titles", Fields: map[string]string{"title": "photo.title"}}},
+	}
+	p, err := validator.CompilePresenter(cfg)
+	if err != nil {
+		t.Fatalf("CompilePresenter() error: %v", err)
+	}
+	root := presenterTarget(t, p)
+	path := filepath.Join(root, "presenters", "TitlePresenter.ts")
+	src := readFile(t, path)
+	if out, ok := runPresenterSpec(t, root, "TitlePresenter"); !ok {
+		t.Fatalf("expected the spec to pass, got:\n%s\n%s", out, src)
+	}
+	writeTarget(t, root, map[string]string{
+		"run.ts": "import { TitlePresenter } from \"./presenters/TitlePresenter.ts\";\n" +
+			"try {\n" +
+			"    new TitlePresenter({ photos: [{ photo_id: \"p1\", title: \"Lark\", width: \"0\" }] }, \"https://birds.example\");\n" +
+			"    console.log(\"decoded\");\n" +
+			"} catch (error) {\n" +
+			"    console.log(error instanceof Error ? error.message : error);\n" +
+			"}\n",
+	})
+	run := func() string {
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "run.ts")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("run: %v\n%s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	want := `TitlePresenter: record "p1" is not a valid Photo: a photo needs a width`
+	if got := run(); got != want {
+		t.Errorf("expected %q, got %q in:\n%s", want, got, src)
+	}
+
+	// Without the validate call the record decodes, so the check above catches its removal.
+	if err := os.WriteFile(path, []byte(strings.Replace(src, "entity.validate();", "", 1)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(); got != "decoded" {
+		t.Errorf("expected the record to decode without validate, got %q", got)
 	}
 }

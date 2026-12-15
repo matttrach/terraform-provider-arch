@@ -118,7 +118,9 @@ func (r *presenterResource) Schema(ctx context.Context, req resource.SchemaReque
 			"print, declared as CEL over the entity. A generated spec, `presenters/<Name>.spec.ts`, checks every " +
 			"view against what the CEL returns for a fixture of records. List views with `params` return Astro's " +
 			"`getStaticPaths` shape, `{ params, props }`; the `sitemap_xml` and `robots_txt` kinds return a " +
-			"`Response` an endpoint can export as is.",
+			"`Response` an endpoint can export as is. Decoding throws for a record missing a required value, or " +
+			"with a value that doesn't parse as its field's type, naming the record and every such value, so a " +
+			"site's build fails instead of printing empty values.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{

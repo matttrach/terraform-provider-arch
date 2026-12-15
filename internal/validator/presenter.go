@@ -561,10 +561,12 @@ func fixtureValue(f ir.Field, i int) string {
 	return "{}"
 }
 
-// DecodeRecord decodes a record into the values of a presenter's entity variables, as the
+// DecodeRecord decodes a valid record into the values of a presenter's entity variables, as the
 // generated presenter does: decimal numbers, bools as "true", and lists of strings from their
-// JSON, keeping the strings. A missing required field holds its zero value, and so does a missing
-// optional field, since the expressions read it as such.
+// JSON. It only gives the fixture's expectations, whose records are valid, so it doesn't check
+// them: the generated presenter throws for a record missing a required value or with a value
+// that doesn't parse. A missing optional field holds its zero value, since the expressions read
+// it as such.
 func DecodeRecord(entity ir.Entity, idKey string, record map[string]string) map[string]any {
 	v := ir.PresenterVar(entity.Name)
 	values := map[string]any{v + ".id": record[idKey]}
