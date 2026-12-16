@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/matttrach/terraform-provider-arch/internal/ast/ts_ast"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
@@ -94,7 +96,7 @@ func TestDescribeExecute(t *testing.T) {
 		file, class string
 		want        ts_ast.ExecuteShape
 	}{
-		{"Greet.ts", "Greet", ts_ast.ExecuteShape{Found: true, HasInput: true, HasOutput: true}},
+		{"Greet.ts", "Greet", ts_ast.ExecuteShape{Found: true, HasInput: true, HasOutput: true, Inputs: []string{"name", "photoId"}}},
 		{"Ping.ts", "Ping", ts_ast.ExecuteShape{Found: true}},
 		{"Greet.ts", "GreetInput", ts_ast.ExecuteShape{}},
 		{"Missing.ts", "Missing", ts_ast.ExecuteShape{}},
@@ -105,8 +107,44 @@ func TestDescribeExecute(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != tc.want {
-				t.Errorf("got %+v, want %+v", got, tc.want)
+			if diff := cmp.Diff(tc.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("unexpected shape (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestDescribeAdapter(t *testing.T) {
+	root := t.TempDir()
+	writeTarget(t, root, map[string]string{
+		"adapters/Sender.ts": `import type { Readable } from "node:stream";
+import { Unimplemented } from "../domain/Sender.ts";
+import * as fs from "node:fs";
+
+export class Sender extends Unimplemented {
+    static readonly environment: readonly string[] = ["BASE_URL"];
+    static other = 1;
+}
+`,
+		"adapters/Plain.ts": "export class Plain {\n    environment = [];\n}\n",
+	})
+	testCases := []struct {
+		file, class string
+		want        ts_ast.AdapterShape
+	}{
+		{"Sender.ts", "Sender", ts_ast.AdapterShape{Found: true, Imports: []string{"../domain/Sender.ts", "node:fs"}, Environment: true}},
+		{"Plain.ts", "Plain", ts_ast.AdapterShape{Found: true}},
+		{"Plain.ts", "Other", ts_ast.AdapterShape{}},
+		{"Missing.ts", "Missing", ts_ast.AdapterShape{}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.file+"/"+tc.class, func(t *testing.T) {
+			got, err := ts_ast.DescribeAdapter(filepath.Join(root, "adapters", tc.file), tc.class)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tc.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("unexpected shape (-want +got):\n%s", diff)
 			}
 		})
 	}

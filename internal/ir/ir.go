@@ -315,10 +315,34 @@ const (
 	// EntryLambdaS3Event runs one use case as an AWS Lambda handler for Amazon S3 event
 	// notifications: once for each record, with the record's bucket and object as the input.
 	EntryLambdaS3Event = "lambda_s3_event"
+	// EntryBrowser runs one use case in a web page: once for each file the user adds, with the
+	// file's name, type, size and object URL, and the token of the user who signed in, as the input.
+	EntryBrowser = "browser"
 )
 
 // EntryKinds lists the entry kinds.
-var EntryKinds = []string{EntryCLI, EntryLambdaHTTP, EntryLambdaS3Event}
+var EntryKinds = []string{EntryCLI, EntryLambdaHTTP, EntryLambdaS3Event, EntryBrowser}
+
+// BrowserInputs maps the inputs a browser entry can give its use case, by snake_case name, to
+// what they hold. They are all strings, except size, an int.
+var BrowserInputs = map[string]string{
+	"token":        "the token of the user who signed in",
+	"file_name":    "the file's name",
+	"content_type": "the file's type",
+	"size":         "the file's size in bytes",
+	"file_url":     "an object URL of the file, revoked once the use case is done",
+}
+
+// BrowserInputName returns the snake_case name of the browser input (BrowserInputs) whose
+// property name is property, and whether there is one.
+func BrowserInputName(property string) (string, bool) {
+	for name := range BrowserInputs {
+		if TSName(name) == property {
+			return name, true
+		}
+	}
+	return "", false
+}
 
 // EntryIsLambda reports whether an entry of the given kind runs on AWS Lambda, so its bundle gets
 // a handler and the packages it loads at run time.
@@ -334,8 +358,23 @@ func EntrySymbol(kind string) string {
 		return "main"
 	case EntryLambdaHTTP, EntryLambdaS3Event:
 		return "handler"
+	case EntryBrowser:
+		return "mount"
 	}
 	return ""
+}
+
+// EntrySymbols names every top-level symbol an entry of the given kind generates: its function
+// (EntrySymbol) and, for browser, the attributes function, the page's reduce and run functions,
+// and its PageState and PageEvent types. It is empty for an unknown kind.
+func EntrySymbols(kind string) []string {
+	if kind == EntryBrowser {
+		return []string{"mount", "attributes", "reduce", "run", "PageState", "PageEvent"}
+	}
+	if symbol := EntrySymbol(kind); symbol != "" {
+		return []string{symbol}
+	}
+	return nil
 }
 
 // HTTPStatus maps a failure kind to the HTTP status a lambda_http entry responds with. Kinds that
@@ -366,6 +405,17 @@ type Entry struct {
 	// Auth names the adapter that verifies a lambda_http request's bearer token; "" for none. Its
 	// verify(token) resolves to the token's claims, or to undefined when the token isn't valid.
 	Auth string
+	// SignIn names the adapter a browser entry signs the user in with; "" for none. Its
+	// signIn(username, password) resolves to a token, or to undefined when the password is wrong.
+	SignIn string
+	// Inputs are the property names of the use case's input, in the order it declares them; the
+	// code client reads them from the generated code.
+	Inputs []string
+	// Environment names the adapters a browser entry constructs that declare the environment
+	// variables they read, in a static environment property; the code client reads them from the
+	// generated code. The entry passes them the environment; it constructs the others with no
+	// arguments.
+	Environment []string
 }
 
 // UseCaseWiring names a use case and the adapter injected into each of its dependencies.

@@ -5,6 +5,7 @@ adaptersx
 agentic
 aiexclude
 akidexample
+alexrudd
 archtarget
 argjson
 asiacontainer
@@ -27,6 +28,7 @@ catalogtest
 cdef
 celast
 cenv
+cmpopts
 copyloopvar
 copywrite
 criticals

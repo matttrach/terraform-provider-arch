@@ -126,7 +126,7 @@ func TestValidateCompositionRoot(t *testing.T) {
 		{
 			"unknown entry kind",
 			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "grpc", UseCase: "IssueRefund"}},
-			`composition root RefundsAPI has entry kind "grpc", which must be one of cli, lambda_http, lambda_s3_event`,
+			`composition root RefundsAPI has entry kind "grpc", which must be one of cli, lambda_http, lambda_s3_event, browser`,
 		},
 		{
 			"entry for an unwired use case",
@@ -147,6 +147,21 @@ func TestValidateCompositionRoot(t *testing.T) {
 			"auth that is not an identifier",
 			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "lambda_http", UseCase: "IssueRefund", Auth: "staff-auth"}},
 			`composition root RefundsAPI has entry auth "staff-auth", which is not an exported identifier`,
+		},
+		{
+			"browser entry with sign_in",
+			ir.CompositionRoot{Name: "RefundsPage", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "browser", UseCase: "IssueRefund", SignIn: "StaffSignIn"}},
+			"",
+		},
+		{
+			"lambda_http entry with sign_in",
+			ir.CompositionRoot{Name: "RefundsAPI", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "lambda_http", UseCase: "IssueRefund", SignIn: "StaffSignIn"}},
+			`composition root RefundsAPI has entry sign_in, which only a browser entry supports`,
+		},
+		{
+			"sign_in that is not an identifier",
+			ir.CompositionRoot{Name: "RefundsPage", UseCases: []ir.UseCaseWiring{issueRefund}, Entry: &ir.Entry{Kind: "browser", UseCase: "IssueRefund", SignIn: "staff-sign-in"}},
+			`composition root RefundsPage has entry sign_in "staff-sign-in", which is not an exported identifier`,
 		},
 	}
 	for _, tc := range testCases {

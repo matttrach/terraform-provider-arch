@@ -81,6 +81,7 @@ func TestGenerateAdapterHTTPJSON(t *testing.T) {
 		for _, want := range []string{
 			`import { UnimplementedWeatherClient } from "../domain/weather/WeatherClient.ts";`,
 			"export class WeatherAPI extends UnimplementedWeatherClient {",
+			`static readonly environment: readonly string[] = ["WEATHER_API_BASE_URL"];`,
 			"constructor(env: Readonly<Record<string, string | undefined>> = process.env, fetchFn: typeof fetch = fetch) {",
 			"override async get(path: string): Promise<string | undefined> {",
 			"override async post(path: string, body: string): Promise<string> {",
@@ -160,8 +161,16 @@ func TestGenerateAdapterHTTPJSON(t *testing.T) {
 func TestEveryKindHasARenderer(t *testing.T) {
 	for _, name := range kinds.Names() {
 		adapter := ir.Adapter{Name: "Thing", Port: "ThingPort", Domain: "things", Type: "x", Kind: name}
-		if err := ts_ast.GenerateAdapter(writeTS(t, ""), adapter); err != nil {
+		file := writeTS(t, "")
+		if err := ts_ast.GenerateAdapter(file, adapter); err != nil {
 			t.Errorf("kind %s: %v", name, err)
+		}
+		// A kind runs in browsers when its adapter imports no node: module and declares the
+		// environment variables it reads, which a browser entry passes to its constructor.
+		kind, _ := kinds.Get(name)
+		src := readFile(t, file)
+		if browser := !strings.Contains(src, `"node:`) && strings.Contains(src, "static readonly environment: readonly string[]"); browser != kind.Browser {
+			t.Errorf("kind %s: Browser is %t, but its adapter runs in browsers: %t\n%s", name, kind.Browser, browser, src)
 		}
 		if err := ts_ast.GenerateAdapterTest(writeTS(t, ""), adapter); err != nil {
 			t.Errorf("kind %s test: %v", name, err)

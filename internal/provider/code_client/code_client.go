@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
@@ -121,24 +122,32 @@ func PresenterSymbols(presenter ir.Presenter) []string {
 
 // CompositionRootSymbols names every symbol a composition root owns: the `<Name>` struct, its
 // `New<Name>` constructor and `main` in Go; the `<Name>` interface and its `create<Name>`
-// factory in TypeScript, and the entry's function (ir.EntrySymbol) when it has an entry of the
-// given kind ("" for none): `main` with the guard that runs it, or `handler`.
+// factory in TypeScript, and the entry's symbols (ir.EntrySymbols) when it has an entry of the
+// given kind ("" for none): `main` with the guard that runs it, `handler`, or the page of a
+// browser entry.
 func CompositionRootSymbols(language string, name string, entryKind string) []string {
 	if language == "typescript" {
-		if symbol := ir.EntrySymbol(entryKind); symbol != "" {
-			return []string{name, "create" + name, symbol}
-		}
-		return []string{name, "create" + name}
+		return append([]string{name, "create" + name}, ir.EntrySymbols(entryKind)...)
 	}
 	return []string{name, "New" + name, "main"}
 }
 
+// CompositionRootTestPath returns the path of the spec of the TypeScript composition root at path,
+// <Name>.spec.ts beside it, which a browser entry has. Its symbol is the root's name.
+func CompositionRootTestPath(path string) string {
+	return strings.TrimSuffix(path, ".ts") + ".spec.ts"
+}
+
 // compositionRootRemovals names every symbol a TypeScript composition root may own, whatever its
-// entry, so regenerating it drops the function of an entry that was removed or changed kind.
+// entry, so regenerating it drops the symbols of an entry that was removed or changed kind.
 func compositionRootRemovals(name string) []string {
 	symbols := []string{name, "create" + name}
 	for _, kind := range ir.EntryKinds {
-		symbols = append(symbols, ir.EntrySymbol(kind))
+		for _, symbol := range ir.EntrySymbols(kind) {
+			if !slices.Contains(symbols, symbol) {
+				symbols = append(symbols, symbol)
+			}
+		}
 	}
 	return symbols
 }
@@ -172,7 +181,10 @@ type CodeClient interface {
 	// WriteCompositionRoot upserts every one of the root's CompositionRootSymbols in the file
 	// at path, creating it if needed. An entry's use case must have an execute method in the
 	// target (application/<UseCase>.ts beside the root's directory); its shape fills in the entry's
-	// HasInput and HasOutput.
+	// HasInput and HasOutput. A browser entry also gets its spec, named after the root, at
+	// CompositionRootTestPath; any other entry has it removed. Its use case's input must be among
+	// ir.BrowserInputs, with a token exactly when the entry has sign_in, and the adapters it
+	// constructs must import nothing from node:.
 	WriteCompositionRoot(path string, language string, root ir.CompositionRoot) error
 	// Locate returns the 1-based, inclusive line span of symbol in the file at path,
 	// or ErrSymbolNotFound when the file or symbol is missing.

@@ -172,7 +172,8 @@ func GenerateUseCaseTest(filepath string, uc *ir.UseCase, scenarios []ir.Scenari
 // exported create<Name> function that constructs each use case with its bound adapters, importing
 // them from ../application/<UseCase>.ts and ../adapters/<Adapter>.ts. With an entry, it also adds
 // the entry's exported function: for cli, main and the `if (import.meta.main)` guard that runs it;
-// for the Lambda entries, handler. Each is added only if missing.
+// for the Lambda entries, handler; for browser, mount and the functions and types it is made of,
+// with a reference to the DOM's types at the top of the file. Each is added only if missing.
 func GenerateCompositionRoot(filepath string, root ir.CompositionRoot) error {
 	params := map[string]interface{}{
 		"filePath": filepath,
@@ -182,7 +183,10 @@ func GenerateCompositionRoot(filepath string, root ir.CompositionRoot) error {
 		source, imports := renderEntry(root)
 		var adapters []string
 		if root.Entry.Auth != "" {
-			adapters = []string{root.Entry.Auth}
+			adapters = append(adapters, root.Entry.Auth)
+		}
+		if root.Entry.SignIn != "" {
+			adapters = append(adapters, root.Entry.SignIn)
 		}
 		params["entry"] = map[string]interface{}{
 			"source":   source,
@@ -190,6 +194,7 @@ func GenerateCompositionRoot(filepath string, root ir.CompositionRoot) error {
 			"imports":  imports,
 			"adapters": adapters,
 			"symbol":   ir.EntrySymbol(root.Entry.Kind),
+			"dom":      root.Entry.Kind == ir.EntryBrowser,
 		}
 	}
 	return callSidecar("GenerateCompositionRoot", params, nil)

@@ -6,7 +6,8 @@
 //   - the environment variables the generated adapter reads at run time, for values that depend on
 //     the deployment (a URL, a bucket name), so the infrastructure can set them,
 //   - the port methods it implements, with their signatures; the port must declare them the same
-//     way, which staging checks by type checking the target.
+//     way, which staging checks by type checking the target,
+//   - whether the generated adapter runs in browsers, so a browser entry can use it.
 //
 // Kinds are TypeScript only. The code each kind generates lives with the TypeScript generators
 // (internal/ast/ts_ast), which have one renderer per kind here.
@@ -76,6 +77,10 @@ type Kind struct {
 	// Dependencies are the npm packages the generated adapter loads at run time, by name, with
 	// their exact versions. A bundle leaves them out, so they are installed beside it.
 	Dependencies map[string]string
+	// Browser reports whether the generated adapter runs in browsers: it imports no node: module,
+	// and declares the environment variables it reads in a static environment property, so a
+	// browser entry passes them to its constructor instead of letting it read process.env.
+	Browser bool
 }
 
 var (
@@ -104,6 +109,7 @@ var registry = map[string]Kind{
 			{Name: "Get", Params: []ir.Param{{Name: "path", Type: stringType}}, Returns: &stringType, ReturnsOptional: true},
 			{Name: "Post", Params: []ir.Param{{Name: "path", Type: stringType}, {Name: "body", Type: stringType}}, Returns: &stringType},
 		},
+		Browser: true,
 	},
 	AWSS3Presign: {
 		Name: AWSS3Presign,
@@ -310,6 +316,17 @@ func Names() []string {
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	return names
+}
+
+// BrowserNames lists the kinds whose adapters run in browsers (Kind.Browser), sorted.
+func BrowserNames() []string {
+	var names []string
+	for _, name := range Names() {
+		if registry[name].Browser {
+			names = append(names, name)
+		}
+	}
 	return names
 }
 

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/matttrach/terraform-provider-arch/internal/ast/go_ast"
 	"github.com/matttrach/terraform-provider-arch/internal/ast/ts_ast"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
+	"github.com/matttrach/terraform-provider-arch/internal/kinds"
 )
 
 // OsCodeClient edits real files with go_ast (Go) or the ts-morph sidecar (TypeScript).
@@ -326,14 +328,26 @@ func (c *OsCodeClient) WriteCompositionRoot(path string, language string, root i
 					root.Name, entry.UseCase, filepath.ToSlash(filepath.Join("application", entry.UseCase+".ts")))
 			}
 			entry.HasInput, entry.HasOutput = shape.HasInput, shape.HasOutput
+			if entry.Kind == ir.EntryBrowser {
+				if err := describeBrowserEntry(filepath.Dir(filepath.Dir(path)), root, &entry, shape.Inputs); err != nil {
+					return err
+				}
+			}
 			root.Entry = &entry
 		}
 		if err := ensureDir(path); err != nil {
 			return err
 		}
-		// Every entry function is removed, so dropping the entry or changing its kind removes the
-		// old one.
+		// Every entry symbol is removed, so dropping the entry or changing its kind removes the
+		// old ones.
 		if err := upsertTS(path, compositionRootRemovals(root.Name), func() error { return ts_ast.GenerateCompositionRoot(path, root) }); err != nil {
+			return fmt.Errorf("TS AST error: %w", err)
+		}
+		specPath := CompositionRootTestPath(path)
+		if root.Entry == nil || root.Entry.Kind != ir.EntryBrowser {
+			return removeTS(specPath, root.Name)
+		}
+		if err := upsertTS(specPath, []string{root.Name}, func() error { return ts_ast.GenerateCompositionRootTest(specPath, root) }); err != nil {
 			return fmt.Errorf("TS AST error: %w", err)
 		}
 		return nil
@@ -352,6 +366,82 @@ func (c *OsCodeClient) WriteCompositionRoot(path string, language string, root i
 		}
 		e.GenerateCompositionRoot(root, modulePath)
 	})
+}
+
+// describeBrowserEntry fills in a browser entry from the target at targetRoot: the inputs its use
+// case takes, which must be among ir.BrowserInputs, with a token exactly when it has sign_in, and
+// the adapters it constructs that read the environment. Those adapters must import nothing from
+// node:, which browsers lack.
+func describeBrowserEntry(targetRoot string, root ir.CompositionRoot, entry *ir.Entry, inputs []string) error {
+	entry.Inputs = nil
+	if entry.HasInput {
+		entry.Inputs = inputs
+	}
+	allowed := make([]string, 0, len(ir.BrowserInputs))
+	for name := range ir.BrowserInputs {
+		allowed = append(allowed, name)
+	}
+	slices.Sort(allowed)
+	token := false
+	for _, input := range entry.Inputs {
+		name, ok := ir.BrowserInputName(input)
+		if !ok {
+			return fmt.Errorf("composition root %s has a browser entry, but use case %s takes input %s, which a browser entry can't give: its input must be among %s",
+				root.Name, entry.UseCase, snakeName(input), strings.Join(allowed, ", "))
+		}
+		token = token || name == "token"
+	}
+	if token && entry.SignIn == "" {
+		return fmt.Errorf("composition root %s has a browser entry without sign_in, but use case %s takes a token: set sign_in to the adapter the user signs in with",
+			root.Name, entry.UseCase)
+	}
+	if !token && entry.SignIn != "" {
+		return fmt.Errorf("composition root %s has a browser entry with sign_in, but use case %s takes no token: give its input a token, or drop sign_in",
+			root.Name, entry.UseCase)
+	}
+	var adapters []string
+	for _, uc := range root.UseCases {
+		if uc.Name == entry.UseCase {
+			for _, adapter := range uc.Bindings {
+				adapters = append(adapters, adapter)
+			}
+		}
+	}
+	if entry.SignIn != "" {
+		adapters = append(adapters, entry.SignIn)
+	}
+	slices.Sort(adapters)
+	adapters = slices.Compact(adapters)
+	entry.Environment = nil
+	for _, adapter := range adapters {
+		shape, err := ts_ast.DescribeAdapter(filepath.Join(targetRoot, "adapters", adapter+".ts"), adapter)
+		if err != nil {
+			return fmt.Errorf("TS AST error: %w", err)
+		}
+		for _, module := range shape.Imports {
+			if strings.HasPrefix(module, "node:") {
+				return fmt.Errorf("composition root %s has a browser entry, but adapter %s imports %s, which browsers lack: use an adapter of a kind that runs in browsers (%s), or a hand-written one that imports no node: module",
+					root.Name, adapter, module, strings.Join(kinds.BrowserNames(), ", "))
+			}
+		}
+		if shape.Environment {
+			entry.Environment = append(entry.Environment, adapter)
+		}
+	}
+	return nil
+}
+
+// snakeName returns the snake_case form of a camelCase property name.
+func snakeName(property string) string {
+	var b strings.Builder
+	for _, r := range property {
+		if r >= 'A' && r <= 'Z' {
+			b.WriteByte('_')
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // upsertTS removes the symbols before generating them, because the TS generators only add what
