@@ -44,24 +44,24 @@
         };
 
         terraform-version = {
-          "selected" = "1.17.2";
+          "selected" = "1.17.3";
         };
         terraform-prep = {
           "aarch64-darwin" = {
             "url" = "https://releases.hashicorp.com/terraform/${terraform-version.selected}/terraform_${terraform-version.selected}_darwin_arm64.zip";
-            "sha" = "sha256-2gx+8nipETR4YnWOdXOlkHNl5mSFwmN89cIXxeInmS4=";
-            "checksum" = "da0c7ef278a911347862758e7573a5907365e66485c2637cf5c217c5e227992e";
+            "sha" = "sha256-HsgYaU9JBaAW802vEx6m6KBY0cj7Ax7KO2OhnR8i0YQ=";
+            "checksum" = "1ec818694f4905a016f34daf131ea6e8a058d1c8fb031eca3b63a19d1f22d184";
           };
           "x86_64-linux" = {
             "url" = "https://releases.hashicorp.com/terraform/${terraform-version.selected}/terraform_${terraform-version.selected}_linux_amd64.zip";
-            "sha" = "sha256-5vFrLwsTfuVynKqMTnmjuuTuJhrNGYofz6hYSmKWYFs=";
-            "checksum" = "e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b";
+            "sha" = "sha256-wCDaPiuearFIQRkDS/5CM6orFmn8EOJFXt3tAgzNBRA=";
+            "checksum" = "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510";
           };
           # linux container running on darwin or arm linux
           "aarch64-linux" = {
             "url" = "https://releases.hashicorp.com/terraform/${terraform-version.selected}/terraform_${terraform-version.selected}_linux_arm64.zip";
-            "sha" = "sha256-hY4IwYGna2siPox2eo6YOSLuvi0GLblJot5mzgQMNow=";
-            "checksum" = "858e08c181a76b6b223e8c767a8e983922eebe2d062db949a2de66ce040c368c";
+            "sha" = "sha256-93bHm/2KucLd7zaiosJ7i0T5zQq1b35s4eOeWISphds=";
+            "checksum" = "f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db";
           };
         };
         terraform = pkgs.stdenv.mkDerivation {
