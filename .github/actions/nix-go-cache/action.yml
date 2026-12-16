@@ -1,0 +1,33 @@
+name: Go caches in the Nix container
+description: >-
+  Restores and saves the Go module and build caches that nix-run.sh's suse user writes in the
+  Nix CI container, and hands them to suse, since the cache restores them as root.
+inputs:
+  shell:
+    description: The CI flake shell the job runs in. Each job and shell gets its own cache.
+    required: true
+  extra-path:
+    description: Another cache directory to keep, for example golangci-lint's.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    # The key follows every go.sum and the CI flake.lock, which pins Go. On a miss, the newest
+    # cache of the same job and shell is restored, and Go only fetches or builds what changed.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ env.GOMODCACHE }}
+          ${{ env.GOCACHE }}
+          ${{ inputs.extra-path }}
+        key: go-${{ github.job }}-${{ inputs.shell }}-${{ hashFiles('**/go.sum', '.github/workflows/flake.lock') }}
+        restore-keys: |
+          go-${{ github.job }}-${{ inputs.shell }}-
+    - name: Hand the caches to suse
+      shell: sh
+      env:
+        EXTRA_PATH: ${{ inputs.extra-path }}
+      run: |
+        mkdir -p "$GOMODCACHE" "$GOCACHE" ${EXTRA_PATH:+"$EXTRA_PATH"}
+        chown -R suse:suse /home/suse/go /home/suse/.cache
