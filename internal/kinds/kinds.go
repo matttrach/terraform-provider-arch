@@ -33,6 +33,10 @@ const HTTPJSON = "http_json"
 // AWSS3Presign signs S3 presigned POSTs with node:crypto.
 const AWSS3Presign = "aws_s3_presign"
 
+// AWSS3PresignedUpload uploads a file to Amazon S3 with a presigned POST it asks a signer for, with
+// fetch, in browsers too.
+const AWSS3PresignedUpload = "aws_s3_presigned_upload"
+
 // AWSCognitoAuth verifies Amazon Cognito JSON Web Tokens with node:crypto.
 const AWSCognitoAuth = "aws_cognito_auth"
 
@@ -334,6 +338,37 @@ var registry = map[string]Kind{
 		Methods: []ir.Method{
 			{Name: "Start", Returns: &stringMapType},
 		},
+	},
+	AWSS3PresignedUpload: {
+		Name: AWSS3PresignedUpload,
+		Description: "Uploads a file to Amazon S3 with a presigned POST, from a browser. `Send(token, file_name, content_type, " +
+			"file_url)` POSTs `{\"file_name\", \"content_type\"}` with `Authorization: Bearer <token>` to the signer, such as a " +
+			"`lambda_http` composition root whose use case answers an `aws_s3_presign` adapter's `url` and `fields`. It " +
+			"resolves to nothing when the signer answers 401, so the use case can treat the token as expired, and rejects " +
+			"with the signer's message when it answers 400. It then reads the file from `file_url` (such as a `blob:` URL " +
+			"of a file the user picked) and POSTs the form to `url`, with the fields first and the file last, as S3 " +
+			"requires. It resolves to the form's `key`, and rejects with S3's code and message on any status but 201 or " +
+			"204. It uses `fetch` and `FormData`, with no AWS SDK and no npm dependency, so it runs in browsers and needs " +
+			"no AWS credentials. The signer and the bucket must allow the page's origin (CORS).",
+		Settings: []Setting{{
+			Name:        "timeout_ms",
+			Description: "How long a send may take, from asking the signer to S3's answer, in milliseconds, before it is aborted (1 to 900000).",
+			Default:     "120000",
+			Check:       intUpTo(900000),
+		}},
+		Env: []EnvVar{{
+			Key:         "signer_url",
+			Description: "The URL of the signer, which answers a presigned POST's `url` and `fields`.",
+		}},
+		Methods: []ir.Method{
+			{Name: "Send", Params: []ir.Param{
+				{Name: "token", Type: stringType},
+				{Name: "file_name", Type: stringType},
+				{Name: "content_type", Type: stringType},
+				{Name: "file_url", Type: stringType},
+			}, Returns: &stringType, ReturnsOptional: true},
+		},
+		Browser: true,
 	},
 }
 

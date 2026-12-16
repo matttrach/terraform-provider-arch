@@ -420,6 +420,11 @@ flowchart LR
   - A wrong password (`NotAuthorizedException`) or unknown user (`UserNotFoundException`) resolves `undefined`; any other challenge (MFA, a new password) rejects with "unsupported challenge", and other errors reject with the action, status, type and message. A `B` that is zero modulo `N` rejects.
   - The spec's two known-answer vectors were recorded from `aws-amplify` 6.22.3's SRP helper with its random source and clock stubbed: one where `A`, `B`, `S`, `u` and the salt all need a leading zero byte, one where none do, and a timestamp with a one-digit day. The generator's unit test also runs the spec against seven mutations (no leading zero, a zero-padded day, a wrong HKDF info, an unpadded salt, no pool name in `x`, a wrong `k`, a misread wrong-password error) and checks each fails. There is no Go reference implementation; the live e2e (27f, 27g) checks it against Cognito.
   - The example [`adapter_cognito_srp`](../examples/use-cases/adapter_cognito_srp) binds it as a `browser` entry's `sign_in`. `TestAdapterCognitoSRP` checks the adapter, the `environment` output, the page's bundle and its `attributes`, the project suite with `token_use` `id` and then `access`, empty plans, and that destroy leaves the target empty.
+- **As built (27d):**
+  - The `aws_s3_presigned_upload` kind implements `Send(token, file_name, content_type, file_url) -> optional string`, with the `Browser` flag, a `timeout_ms` setting (default 120000, at most 900000) and the environment key `signer_url`. The adapter imports nothing: it posts `{"file_name", "content_type"}` to the signer with the token as a bearer token, reads the file from `file_url` with `fetch` (a `blob:` URL in the page), and posts a `FormData` with the signer's fields first and the file last to the bucket. It resolves to the signer's `key` field. Its constructor takes the environment and `fetch`, so the spec injects them.
+  - One `AbortSignal.timeout` covers the whole send (the signer, the read and the upload), so `timeout_ms` bounds what the uploader waits for one photo.
+  - A 401 from the signer resolves `undefined`, which the use case's `if_missing` turns into `unauthorized`. A 400 rejects with the signer's message; other signer statuses, an answer without a string `url`, string `fields` or a `key`, a file it can't read, an S3 error (with the XML `Code` and `Message`) and the timeout reject with messages naming the file.
+  - The example [`adapter_s3_presigned_upload`](../examples/use-cases/adapter_s3_presigned_upload) binds it, with `aws_cognito_srp` as `sign_in`, to a `browser` entry running `UploadPhoto`. `TestAdapterS3PresignedUpload` checks the adapter, the `environment` output, the page's bundle and its `attributes`, the project suite with the default and a 5000 ms timeout, empty plans, and that destroy leaves the target empty.
 
 ## Phase G: 1.0
 
@@ -453,32 +458,32 @@ flowchart LR
 
 ## Status
 
-| Milestone                                 | Release | Status                                      |
-| ----------------------------------------- | ------- | ------------------------------------------- |
-| M5 Release pipeline and housekeeping      | v0.1.0  | Merged (ships in v0.7.0)                    |
-| M6 Drift detection and integrity          | v0.2.0  | Merged (ships in v0.7.0)                    |
-| M7 Import, schema versioning, determinism | v0.3.0  | Merged (ships in v0.7.0)                    |
-| M8 Project scaffolding                    | v0.4.0  | Merged (ships in v0.7.0)                    |
-| M9 Entity fields                          | v0.5.0  | Merged (ships in v0.7.0)                    |
-| M10 Entity constraints and value objects  | v0.6.0  | Merged (ships in v0.7.0)                    |
-| M11 Typed port methods and fakes          | v0.7.0  | Merged                                      |
-| M12 Use case execution                    | v0.8.0  | Merged                                      |
-| M13 Executable BDD                        | v0.9.0  | Merged                                      |
-| M14 Composition root wiring               | v0.10.0 | Merged                                      |
-| M15 Lambda HTTP entry point               | v0.11.0 | Merged                                      |
-| M16 E2E harness                           | none    | Merged                                      |
-| M17 Adapter-kind framework                | v0.12.0 | Merged                                      |
-| M18 S3 presign kind                       | v0.13.0 | Merged                                      |
-| M19 Cognito auth kind                     | v0.14.0 | Merged                                      |
-| M20 S3 events and DynamoDB                | v0.15.0 | Merged                                      |
-| M21 Image metadata                        | v0.16.0 | Merged                                      |
-| M22 Image transforms                      | v0.17.0 | Merged                                      |
-| M23 Static-site build trigger             | v0.18.0 | Merged                                      |
-| M24 Site data                             | v0.19.0 | Merged                                      |
-| M25 Astro site + CloudFront               | v0.20.0 | Merged                                      |
-| M26 SEO, custom domain, search            | v0.21.0 | Merged                                      |
-| M26c Site presenter                       | v0.22.0 | Merged                                      |
-| M26d Record checks                        | v0.23.0 | Merged                                      |
-| M27 Upload page                           | v0.24.0 | In progress (27c aws_cognito_srp in review) |
-| M28 Hardening                             | v0.25.0 | In progress (container credentials merged)  |
-| M29 Release candidates                    | v1.0.0  | Not started                                 |
+| Milestone                                 | Release | Status                                              |
+| ----------------------------------------- | ------- | --------------------------------------------------- |
+| M5 Release pipeline and housekeeping      | v0.1.0  | Merged (ships in v0.7.0)                            |
+| M6 Drift detection and integrity          | v0.2.0  | Merged (ships in v0.7.0)                            |
+| M7 Import, schema versioning, determinism | v0.3.0  | Merged (ships in v0.7.0)                            |
+| M8 Project scaffolding                    | v0.4.0  | Merged (ships in v0.7.0)                            |
+| M9 Entity fields                          | v0.5.0  | Merged (ships in v0.7.0)                            |
+| M10 Entity constraints and value objects  | v0.6.0  | Merged (ships in v0.7.0)                            |
+| M11 Typed port methods and fakes          | v0.7.0  | Merged                                              |
+| M12 Use case execution                    | v0.8.0  | Merged                                              |
+| M13 Executable BDD                        | v0.9.0  | Merged                                              |
+| M14 Composition root wiring               | v0.10.0 | Merged                                              |
+| M15 Lambda HTTP entry point               | v0.11.0 | Merged                                              |
+| M16 E2E harness                           | none    | Merged                                              |
+| M17 Adapter-kind framework                | v0.12.0 | Merged                                              |
+| M18 S3 presign kind                       | v0.13.0 | Merged                                              |
+| M19 Cognito auth kind                     | v0.14.0 | Merged                                              |
+| M20 S3 events and DynamoDB                | v0.15.0 | Merged                                              |
+| M21 Image metadata                        | v0.16.0 | Merged                                              |
+| M22 Image transforms                      | v0.17.0 | Merged                                              |
+| M23 Static-site build trigger             | v0.18.0 | Merged                                              |
+| M24 Site data                             | v0.19.0 | Merged                                              |
+| M25 Astro site + CloudFront               | v0.20.0 | Merged                                              |
+| M26 SEO, custom domain, search            | v0.21.0 | Merged                                              |
+| M26c Site presenter                       | v0.22.0 | Merged                                              |
+| M26d Record checks                        | v0.23.0 | Merged                                              |
+| M27 Upload page                           | v0.24.0 | In progress (27d aws_s3_presigned_upload in review) |
+| M28 Hardening                             | v0.25.0 | In progress (container credentials merged)          |
+| M29 Release candidates                    | v1.0.0  | Not started                                         |

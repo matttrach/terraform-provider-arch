@@ -53,8 +53,8 @@ func TestBrowserNames(t *testing.T) {
 	if !slices.IsSorted(names) {
 		t.Errorf("BrowserNames() is not sorted: %v", names)
 	}
-	if !slices.Contains(names, HTTPJSON) || !slices.Contains(names, AWSCognitoSRP) || slices.Contains(names, AWSS3Presign) {
-		t.Errorf("BrowserNames() = %v, want %q and %q but not %q", names, HTTPJSON, AWSCognitoSRP, AWSS3Presign)
+	if !slices.Contains(names, HTTPJSON) || !slices.Contains(names, AWSCognitoSRP) || !slices.Contains(names, AWSS3PresignedUpload) || slices.Contains(names, AWSS3Presign) {
+		t.Errorf("BrowserNames() = %v, want %q, %q and %q but not %q", names, HTTPJSON, AWSCognitoSRP, AWSS3PresignedUpload, AWSS3Presign)
 	}
 }
 
