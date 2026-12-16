@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.18.0...v0.19.0) (2026-12-16)
+
+
+### Features
+
+* add the aws_s3_presigned_upload adapter kind (M27d) ([#81](https://github.com/matttrach/terraform-provider-arch/issues/81)) ([067b3b3](https://github.com/matttrach/terraform-provider-arch/commit/067b3b379398e6df3c1d1b6e3809e3094c58db44))
+
 ## [0.18.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.17.0...v0.18.0) (2026-12-16)
 
 
