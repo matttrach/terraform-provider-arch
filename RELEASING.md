@@ -85,12 +85,12 @@ workflow leaves those to you.
 
 The project is pre-1.0, so the version bump is:
 
-| Commit type | Bump | In the changelog |
-| --- | --- | --- |
-| `feat` | minor (0.14.0 to 0.15.0) | Features |
-| `fix` | patch (0.14.0 to 0.14.1) | Bug Fixes |
-| `feat!`, `fix!` or a `BREAKING CHANGE:` footer | minor | Features or Bug Fixes, marked breaking |
-| `docs`, `test`, `chore`, `ci`, `refactor` and others | none | not listed |
+| Commit type                                          | Bump                     | In the changelog                       |
+| ---------------------------------------------------- | ------------------------ | -------------------------------------- |
+| `feat`                                               | minor (0.14.0 to 0.15.0) | Features                               |
+| `fix`                                                | patch (0.14.0 to 0.14.1) | Bug Fixes                              |
+| `feat!`, `fix!` or a `BREAKING CHANGE:` footer       | minor                    | Features or Bug Fixes, marked breaking |
+| `docs`, `test`, `chore`, `ci`, `refactor` and others | none                     | not listed                             |
 
 Only `feat` and `fix` changes start a release. Use them only for changes to the provider
 (`internal/`), and describe the change for users in the pull request title, since it becomes the

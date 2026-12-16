@@ -223,8 +223,8 @@ sweep_cloudfront_untaggable() {
     etag="$(read_aws aws cloudfront describe-function --name "${name}" --query 'ETag' --output text)"
     [[ -z "${etag}" ]] && continue
     try "delete CloudFront function ${name}" aws cloudfront delete-function --name "${name}" --if-match "${etag}" || true
-  done < <(read_aws aws cloudfront list-functions --output json |
-    jq -r --arg p "${NAME_PREFIX}" '(.FunctionList.Items // [])
+  done < <(read_aws aws cloudfront list-functions --output json \
+    | jq -r --arg p "${NAME_PREFIX}" '(.FunctionList.Items // [])
       | map(select(.Name | startswith($p))) | unique_by(.Name)[]
       | [.Name, .FunctionMetadata.CreatedTime] | join("|")')
 
@@ -239,8 +239,8 @@ sweep_cloudfront_untaggable() {
     [[ -z "${etag}" ]] && continue
     try "delete origin access control ${name} (${id})" \
       aws cloudfront delete-origin-access-control --id "${id}" --if-match "${etag}" || true
-  done < <(read_aws aws cloudfront list-origin-access-controls --output json |
-    jq -r --arg p "${NAME_PREFIX}" '(.OriginAccessControlList.Items // [])[]
+  done < <(read_aws aws cloudfront list-origin-access-controls --output json \
+    | jq -r --arg p "${NAME_PREFIX}" '(.OriginAccessControlList.Items // [])[]
       | select(.Name | startswith($p)) | [.Id, .Name] | join("|")')
 }
 
@@ -374,8 +374,8 @@ sweep_logs() {
       [[ -z "${name}" ]] && continue
       name_eligible "${name}" "$((created / 1000))" || continue
       try "delete log group ${name}" aws logs delete-log-group --region "${region}" --log-group-name "${name}" || true
-    done < <(read_aws aws logs describe-log-groups --region "${region}" --log-group-name-prefix "${prefix}" --output json |
-      jq -r '(.logGroups // [])[] | [.logGroupName, (.creationTime | tostring)] | join("|")')
+    done < <(read_aws aws logs describe-log-groups --region "${region}" --log-group-name-prefix "${prefix}" --output json \
+      | jq -r '(.logGroups // [])[] | [.logGroupName, (.creationTime | tostring)] | join("|")')
   done
 }
 
@@ -395,8 +395,8 @@ sweep_route53() {
       return 0
     fi
     local zone="${HOSTED_ZONE_NAME%.}."
-    HOSTED_ZONE_ID="$(read_aws aws route53 list-hosted-zones-by-name --dns-name "${zone}" --output json |
-      jq -r --arg z "${zone,,}" '[.HostedZones[] | select((.Name | ascii_downcase) == $z and (.Config.PrivateZone | not))][0].Id // empty')"
+    HOSTED_ZONE_ID="$(read_aws aws route53 list-hosted-zones-by-name --dns-name "${zone}" --output json \
+      | jq -r --arg z "${zone,,}" '[.HostedZones[] | select((.Name | ascii_downcase) == $z and (.Config.PrivateZone | not))][0].Id // empty')"
     HOSTED_ZONE_ID="${HOSTED_ZONE_ID##*/}"
     if [[ -z "${HOSTED_ZONE_ID}" ]]; then
       warn "public hosted zone ${zone} not found; skipping Route53"
@@ -422,8 +422,8 @@ sweep_route53() {
     jq '{Changes: [{Action: "DELETE", ResourceRecordSet: .}]}' <<<"${record}" >"${file}"
     try "delete $(jq -r '.Type' <<<"${record}") record ${name}" \
       aws route53 change-resource-record-sets --hosted-zone-id "${HOSTED_ZONE_ID}" --change-batch "file://${file}" || true
-  done < <(read_aws aws route53 list-resource-record-sets --hosted-zone-id "${HOSTED_ZONE_ID}" --output json |
-    jq -c --arg d ".${domain}." '.ResourceRecordSets[]
+  done < <(read_aws aws route53 list-resource-record-sets --hosted-zone-id "${HOSTED_ZONE_ID}" --output json \
+    | jq -c --arg d ".${domain}." '.ResourceRecordSets[]
       | select(.Type != "NS" and .Type != "SOA")
       | select(.Name | ascii_downcase | endswith($d))')
   rm -f "${file}"
@@ -488,16 +488,44 @@ parse_args() {
   while (($# > 0)); do
     case "$1" in
       --apply) APPLY=true ;;
-      --run-id) RUN_ID="${2:?--run-id needs a value}"; shift ;;
-      --older-than-hours) OLDER_THAN_HOURS="${2:?--older-than-hours needs a value}"; shift ;;
-      --region) REGION="${2:?--region needs a value}"; shift ;;
-      --domain) DOMAIN="${2:?--domain needs a value}"; shift ;;
-      --hosted-zone-name) HOSTED_ZONE_NAME="${2:?--hosted-zone-name needs a value}"; shift ;;
-      --hosted-zone-id) HOSTED_ZONE_ID="${2:?--hosted-zone-id needs a value}"; shift ;;
+      --run-id)
+        RUN_ID="${2:?--run-id needs a value}"
+        shift
+        ;;
+      --older-than-hours)
+        OLDER_THAN_HOURS="${2:?--older-than-hours needs a value}"
+        shift
+        ;;
+      --region)
+        REGION="${2:?--region needs a value}"
+        shift
+        ;;
+      --domain)
+        DOMAIN="${2:?--domain needs a value}"
+        shift
+        ;;
+      --hosted-zone-name)
+        HOSTED_ZONE_NAME="${2:?--hosted-zone-name needs a value}"
+        shift
+        ;;
+      --hosted-zone-id)
+        HOSTED_ZONE_ID="${2:?--hosted-zone-id needs a value}"
+        shift
+        ;;
       --orphans) ORPHANS=true ;;
-      --cloudfront-wait) CLOUDFRONT_WAIT_SECONDS="${2:?--cloudfront-wait needs a value}"; shift ;;
-      -h | --help) show_help; exit 0 ;;
-      *) echo "Error: unknown option: $1" >&2; show_help >&2; exit 2 ;;
+      --cloudfront-wait)
+        CLOUDFRONT_WAIT_SECONDS="${2:?--cloudfront-wait needs a value}"
+        shift
+        ;;
+      -h | --help)
+        show_help
+        exit 0
+        ;;
+      *)
+        echo "Error: unknown option: $1" >&2
+        show_help >&2
+        exit 2
+        ;;
     esac
     shift
   done

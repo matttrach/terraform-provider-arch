@@ -1,0 +1,49 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "useGitignore": true,
+  "dictionaryDefinitions": [
+    {
+      "name": "project-words",
+      "path": "./.cspell/project-words.txt",
+      "addWords": true
+    }
+  ],
+  "dictionaries": [
+    "project-words",
+    "golang",
+    "typescript",
+    "node",
+    "npm",
+    "bash",
+    "terraform",
+    "aws",
+    "html",
+    "css",
+    "fullstack",
+    "softwareTerms",
+    "companies",
+    "misc"
+  ],
+  "ignorePaths": [
+    ".git/",
+    ".agents/",
+    ".gemini/tmp/",
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/.terraform/**",
+    "**/*.lock",
+    "**/package-lock.json",
+    "**/go.mod",
+    "**/go.sum",
+    "CHANGELOG.md",
+    "docs/index.md",
+    "docs/resources/",
+    "docs/data-sources/",
+    "test/fixtures/",
+    "bin/",
+    "test/data/",
+    "LICENSE",
+    "*.pdf"
+  ]
+}

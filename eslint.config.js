@@ -1,0 +1,123 @@
+/**
+ * Copyright matttrach 2026
+ */
+
+// The lint tools come from the Nix dev shell (.dev/flake.nix), so there is
+// no node_modules for this config to import from. The rules below are the
+// eslint:recommended set (@eslint/js configs.recommended) written out.
+// cspell:ignore nonconstructor nonoctal
+const recommended = Object.fromEntries(
+  [
+    "constructor-super",
+    "for-direction",
+    "getter-return",
+    "no-async-promise-executor",
+    "no-case-declarations",
+    "no-class-assign",
+    "no-compare-neg-zero",
+    "no-cond-assign",
+    "no-const-assign",
+    "no-constant-binary-expression",
+    "no-constant-condition",
+    "no-control-regex",
+    "no-debugger",
+    "no-delete-var",
+    "no-dupe-args",
+    "no-dupe-class-members",
+    "no-dupe-else-if",
+    "no-dupe-keys",
+    "no-duplicate-case",
+    "no-empty",
+    "no-empty-character-class",
+    "no-empty-pattern",
+    "no-empty-static-block",
+    "no-ex-assign",
+    "no-extra-boolean-cast",
+    "no-fallthrough",
+    "no-func-assign",
+    "no-global-assign",
+    "no-import-assign",
+    "no-invalid-regexp",
+    "no-irregular-whitespace",
+    "no-loss-of-precision",
+    "no-misleading-character-class",
+    "no-new-native-nonconstructor",
+    "no-nonoctal-decimal-escape",
+    "no-obj-calls",
+    "no-octal",
+    "no-prototype-builtins",
+    "no-redeclare",
+    "no-regex-spaces",
+    "no-self-assign",
+    "no-setter-return",
+    "no-shadow-restricted-names",
+    "no-sparse-arrays",
+    "no-this-before-super",
+    "no-unassigned-vars",
+    "no-undef",
+    "no-unexpected-multiline",
+    "no-unreachable",
+    "no-unsafe-finally",
+    "no-unsafe-negation",
+    "no-unsafe-optional-chaining",
+    "no-unused-labels",
+    "no-unused-private-class-members",
+    "no-unused-vars",
+    "no-useless-assignment",
+    "no-useless-backreference",
+    "no-useless-catch",
+    "no-useless-escape",
+    "no-with",
+    "preserve-caught-error",
+    "require-yield",
+    "use-isnan",
+    "valid-typeof",
+  ].map((rule) => [rule, "error"]),
+);
+
+export default [
+  {
+    ignores: [
+      "**/node_modules/",
+      "**/dist/",
+      "**/.terraform/",
+      ".agents/",
+      ".gemini/tmp/",
+      "bin/",
+      "test/data/",
+      // Byte-exact inputs for the acceptance tests.
+      "test/fixtures/",
+    ],
+  },
+  {
+    files: ["**/*.js", "**/*.mjs"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      // Node.js globals. eslint has no built-in node environment in flat
+      // config, so list them here instead of importing the globals package.
+      globals: Object.fromEntries(
+        [
+          "AbortController",
+          "Buffer",
+          "TextDecoder",
+          "TextEncoder",
+          "URL",
+          "URLSearchParams",
+          "clearImmediate",
+          "clearInterval",
+          "clearTimeout",
+          "console",
+          "fetch",
+          "process",
+          "queueMicrotask",
+          "setImmediate",
+          "setInterval",
+          "setTimeout",
+          "structuredClone",
+        ].map((name) => [name, "readonly"]),
+      ),
+    },
+    rules: recommended,
+  },
+];

@@ -1,3 +1,5 @@
+<!-- markdownlint-disable-file MD041 -->
+
 The memory implementation, in `internal/provider/code_client/code_memory_client.go`.
 `add` gives the symbol a deterministic line range, and `Locate` and `Remove` already work on any symbol.
 

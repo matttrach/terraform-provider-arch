@@ -1,0 +1,14 @@
+# Default rules, minus dependencies and build output that `make sidecar` and the
+# acceptance tests leave in the working tree.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Dependencies and build output"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)dist/''',
+  '''(^|/)\.terraform/''',
+  '''^bin/''',
+  '''^test/data/''',
+]

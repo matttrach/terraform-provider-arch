@@ -9,7 +9,7 @@ The source is a design conversation about hosting a bird photographer's portfoli
 A professional bird photographer who is not technical, but uses a browser and Photoshop, wants a website where:
 
 1. **He uploads photos from his browser.** He opens `https://<domain>/upload`, logs in and drags JPEGs onto the page.
-2. **He never types metadata twice.** Before exporting from Photoshop he fills in *File > File Info*. The site reads the embedded IPTC/XMP Title, Description and Keywords (species) automatically.
+2. **He never types metadata twice.** Before exporting from Photoshop he fills in _File > File Info_. The site reads the embedded IPTC/XMP Title, Description and Keywords (species) automatically.
 3. **Visitors can search.** A search bar at the top of every page finds e.g. "lark" and shows every lark photo.
 4. **Google finds his photos.** Each species and each photo has its own static, indexable page with alt text and structured data, so the photos can surface in Google Images.
 5. **It is cheap and maintenance-free.** Budget is $100–$150/year. The serverless target runs for about $1–$3/month, with no servers or containers to patch.
@@ -33,19 +33,19 @@ flowchart LR
 
 ### Infrastructure (`modules/infrastructure`, hashicorp/aws)
 
-| Area | Resources and settings |
-|---|---|
-| Providers | `hashicorp/aws`, with a `region` variable plus an `aws.us_east_1` alias for ACM |
-| Originals | Private S3 bucket. Public access block on. CORS allows `PUT`/`POST` from `https://<domain>`, max age 3600. |
-| Public site | Private S3 bucket, readable only by CloudFront via OAC. Its bucket policy allows `cloudfront.amazonaws.com`, conditioned on the distribution's `AWS:SourceArn`. |
-| Metadata | DynamoDB `photos`: `PAY_PER_REQUEST`, hash key `photo_id` (S) |
-| Auth | Cognito user pool: admin-create-only, password min length 12 with lower, upper and numbers. Pool client allows `ALLOW_USER_SRP_AUTH` and `ALLOW_REFRESH_TOKEN_AUTH`. |
-| Upload signer | Lambda + Function URL that vends an S3 presigned POST for the originals bucket |
+| Area            | Resources and settings                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Providers       | `hashicorp/aws`, with a `region` variable plus an `aws.us_east_1` alias for ACM                                                                                                                                                                                                                                                                                                                                          |
+| Originals       | Private S3 bucket. Public access block on. CORS allows `PUT`/`POST` from `https://<domain>`, max age 3600.                                                                                                                                                                                                                                                                                                               |
+| Public site     | Private S3 bucket, readable only by CloudFront via OAC. Its bucket policy allows `cloudfront.amazonaws.com`, conditioned on the distribution's `AWS:SourceArn`.                                                                                                                                                                                                                                                          |
+| Metadata        | DynamoDB `photos`: `PAY_PER_REQUEST`, hash key `photo_id` (S)                                                                                                                                                                                                                                                                                                                                                            |
+| Auth            | Cognito user pool: admin-create-only, password min length 12 with lower, upper and numbers. Pool client allows `ALLOW_USER_SRP_AUTH` and `ALLOW_REFRESH_TOKEN_AUTH`.                                                                                                                                                                                                                                                     |
+| Upload signer   | Lambda + Function URL that vends an S3 presigned POST for the originals bucket                                                                                                                                                                                                                                                                                                                                           |
 | Image processor | Lambda `nodejs24.x`, `arm64`, 1536 MB, 60 s. Env: `PUBLIC_BUCKET`, `TABLE_NAME`, `BUILD_PROJECT`. IAM: `s3:GetObject` on originals, `s3:PutObject` on `public/images/*`, `dynamodb:PutItem`, `codebuild:ListBuildsForProject`/`BatchGetBuilds`/`StartBuild`. Invoked through an `aws_lambda_permission` for S3 and an `aws_s3_bucket_notification` on `.jpg` and `.jpeg` (the notification `depends_on` the permission). |
-| Static builder | CodeBuild: `BUILD_GENERAL1_SMALL`, `aws/codebuild/standard:7.0`, `concurrent_build_limit = 1`, timeout 10 min, `NO_ARTIFACTS`. Env: `TABLE_NAME`, `PUBLIC_BUCKET`, `DISTRIBUTION_ID`. IAM: logs, `dynamodb:Scan`, S3 List/Get/Put/Delete on the public bucket, `cloudfront:CreateInvalidation`. **Source: an S3 zip uploaded by `terraform_data`** (the original design used GitHub). |
-| Edge | CloudFront: OAC (sigv4, always), `PriceClass_100`, IPv6, `redirect-to-https`, compress, managed CachingOptimized policy, default root `index.html`, TLS 1.2_2021 SNI. A viewer-request CloudFront function (`cloudfront-js-2.0`) rewrites `/x/` to `/x/index.html` and `/x` to `/x/index.html` when the path has no dot. |
-| DNS / TLS | ACM certificate in us-east-1 with DNS validation records in the Route53 hosted zone, `aws_acm_certificate_validation`, and an alias A record for the domain pointing at CloudFront |
-| Build scripts | `terraform_data` resources bundle and zip the Lambdas (arm64 native deps via `npm install --os=linux --cpu=arm64`), zip and upload the site source, and create the test user |
+| Static builder  | CodeBuild: `BUILD_GENERAL1_SMALL`, `aws/codebuild/standard:7.0`, `concurrent_build_limit = 1`, timeout 10 min, `NO_ARTIFACTS`. Env: `TABLE_NAME`, `PUBLIC_BUCKET`, `DISTRIBUTION_ID`. IAM: logs, `dynamodb:Scan`, S3 List/Get/Put/Delete on the public bucket, `cloudfront:CreateInvalidation`. **Source: an S3 zip uploaded by `terraform_data`** (the original design used GitHub).                                    |
+| Edge            | CloudFront: OAC (sigv4, always), `PriceClass_100`, IPv6, `redirect-to-https`, compress, managed CachingOptimized policy, default root `index.html`, TLS 1.2_2021 SNI. A viewer-request CloudFront function (`cloudfront-js-2.0`) rewrites `/x/` to `/x/index.html` and `/x` to `/x/index.html` when the path has no dot.                                                                                                 |
+| DNS / TLS       | ACM certificate in us-east-1 with DNS validation records in the Route53 hosted zone, `aws_acm_certificate_validation`, and an alias A record for the domain pointing at CloudFront                                                                                                                                                                                                                                       |
+| Build scripts   | `terraform_data` resources bundle and zip the Lambdas (arm64 native deps via `npm install --os=linux --cpu=arm64`), zip and upload the site source, and create the test user                                                                                                                                                                                                                                             |
 
 ### Application (`modules/application`, arch only)
 
@@ -62,15 +62,15 @@ For each record in the S3 event:
    - `keywords` = IPTC `Keywords` → XMP `subject`, normalized to a list of trimmed, non-empty strings.
 3. `species` = first keyword, or `title` if there are none. `species_slug` = lowercase, runs of non-`[a-z0-9]` become `-`, trim the dashes, fall back to `bird`. `photo_id` = first 12 hex characters of `sha1(key)`.
 4. Make three WebP variants with sharp:
-
-   | Variant | Width | Quality |
-   |---|---|---|
-   | `thumb` | 450 | 80 |
-   | `medium` | 1200 | 84 |
-   | `full` | 2200 | 88 |
-
    - Auto-rotate, never enlarge, keep the ICC profile, strip GPS data.
    - Write each to `images/<species_slug>/<photo_id>-<variant>.webp` with `Content-Type: image/webp` and `Cache-Control: public, max-age=31536000, immutable`.
+
+   | Variant  | Width | Quality |
+   | -------- | ----- | ------- |
+   | `thumb`  | 450   | 80      |
+   | `medium` | 1200  | 84      |
+   | `full`   | 2200  | 88      |
+
 5. PutItem `{photo_id, source_key, title, description, species, species_slug, keywords (deduplicated, species first), camera ("Make Model" or null), lens (LensModel or null), taken_at (DateTimeOriginal ISO, else now), width, height (of full), images {thumb, medium, full}}`.
 6. After the batch: list the project's builds, check up to 5 of them, and start a build only if none is `IN_PROGRESS` or `QUEUED`.
 

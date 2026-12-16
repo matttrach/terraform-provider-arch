@@ -1,3 +1,5 @@
+// Deliberate misspellings of options and words under test.
+// cspell:ignore csae bytse
 import assert from 'node:assert';
 import { Buffer } from 'node:buffer';
 import fs from 'node:fs/promises';

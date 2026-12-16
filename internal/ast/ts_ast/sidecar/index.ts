@@ -2,7 +2,15 @@
  * Copyright matttrach 2026
  */
 
-import { DiagnosticCategory, ExpressionStatement, Node, Project, SourceFile, SyntaxKind, ts } from "ts-morph";
+import {
+  DiagnosticCategory,
+  ExpressionStatement,
+  Node,
+  Project,
+  SourceFile,
+  SyntaxKind,
+  ts,
+} from "ts-morph";
 import * as fs from "fs";
 import * as path from "path";
 import * as readline from "readline";
@@ -63,11 +71,17 @@ function existingFile(filePath: string): SourceFile | undefined {
 // describeTitle returns X for a top-level `describe("X", …)` statement.
 function describeTitle(stmt: ExpressionStatement): string | undefined {
   const expr = stmt.getExpression();
-  if (!Node.isCallExpression(expr) || expr.getExpression().getText() !== "describe") {
+  if (
+    !Node.isCallExpression(expr) ||
+    expr.getExpression().getText() !== "describe"
+  ) {
     return undefined;
   }
   const [title] = expr.getArguments();
-  if (title && (Node.isStringLiteral(title) || Node.isNoSubstitutionTemplateLiteral(title))) {
+  if (
+    title &&
+    (Node.isStringLiteral(title) || Node.isNoSubstitutionTemplateLiteral(title))
+  ) {
     return title.getLiteralValue();
   }
   return undefined;
@@ -101,7 +115,10 @@ function ownedNodes(sourceFile: SourceFile, symbol: string): Node[] {
       }
     } else if (Node.isIfStatement(stmt)) {
       // The `if (import.meta.main) { … }` guard that runs a generated entry belongs to main.
-      if (symbol === "main" && stmt.getExpression().getText() === "import.meta.main") {
+      if (
+        symbol === "main" &&
+        stmt.getExpression().getText() === "import.meta.main"
+      ) {
         owned.push(stmt);
       }
     }
@@ -135,8 +152,11 @@ function pruneImports(sourceFile: SourceFile, before: Set<string>) {
     const defaultImport = decl.getDefaultImport()?.getText();
     const namespaceImport = decl.getNamespaceImport()?.getText();
     const named = decl.getNamedImports();
-    const bindings = [defaultImport, namespaceImport, ...named.map((n) => (n.getAliasNode() ?? n.getNameNode()).getText())]
-      .filter((b): b is string => b !== undefined);
+    const bindings = [
+      defaultImport,
+      namespaceImport,
+      ...named.map((n) => (n.getAliasNode() ?? n.getNameNode()).getText()),
+    ].filter((b): b is string => b !== undefined);
     const staleBindings = bindings.filter(stale);
     if (staleBindings.length === 0) {
       continue;
@@ -159,16 +179,32 @@ function pruneImports(sourceFile: SourceFile, before: Set<string>) {
 // portSpecifier is the module specifier of a port imported from application/ or adapters/: the
 // target's own domain/<domain>/<Port> module, or the same layout inside the npm package `module`
 // when the port lives in another repository.
-function portSpecifier(module: string | undefined, domain: string, port: string): string {
-  return module ? `${module}/domain/${domain}/${port}` : `../domain/${domain}/${port}`;
+function portSpecifier(
+  module: string | undefined,
+  domain: string,
+  port: string,
+): string {
+  return module
+    ? `${module}/domain/${domain}/${port}`
+    : `../domain/${domain}/${port}`;
 }
 
 // ensureTypeImport adds `import type { name } from "moduleSpecifier"`, or adds name to an
 // existing import from that module, unless it is already imported.
-function ensureTypeImport(sourceFile: SourceFile, name: string, moduleSpecifier: string) {
-  const importDecl = sourceFile.getImportDeclaration((d) => d.getModuleSpecifierValue() === moduleSpecifier);
+function ensureTypeImport(
+  sourceFile: SourceFile,
+  name: string,
+  moduleSpecifier: string,
+) {
+  const importDecl = sourceFile.getImportDeclaration(
+    (d) => d.getModuleSpecifierValue() === moduleSpecifier,
+  );
   if (!importDecl) {
-    sourceFile.addImportDeclaration({ isTypeOnly: true, namedImports: [name], moduleSpecifier });
+    sourceFile.addImportDeclaration({
+      isTypeOnly: true,
+      namedImports: [name],
+      moduleSpecifier,
+    });
   } else if (!importDecl.getNamedImports().some((n) => n.getName() === name)) {
     importDecl.addNamedImport(name);
   }
@@ -176,7 +212,11 @@ function ensureTypeImport(sourceFile: SourceFile, name: string, moduleSpecifier:
 
 // ensureValueImport adds `import { name } from "moduleSpecifier"`, or adds name to an existing
 // value import from that module, unless it is already imported.
-function ensureValueImport(sourceFile: SourceFile, name: string, moduleSpecifier: string) {
+function ensureValueImport(
+  sourceFile: SourceFile,
+  name: string,
+  moduleSpecifier: string,
+) {
   const importDecl = sourceFile.getImportDeclaration(
     (d) => d.getModuleSpecifierValue() === moduleSpecifier && !d.isTypeOnly(),
   );
@@ -193,15 +233,24 @@ function lowerFirst(name: string): string {
 }
 
 // formatDiagnostic renders a diagnostic like tsc: "<file>:<line>:<col> - error TS<code>: <message>".
-function formatDiagnostic(dir: string, diagnostic: ReturnType<Project["getPreEmitDiagnostics"]>[number]): string {
-  const message = ts.flattenDiagnosticMessageText(diagnostic.compilerObject.messageText, "\n");
+function formatDiagnostic(
+  dir: string,
+  diagnostic: ReturnType<Project["getPreEmitDiagnostics"]>[number],
+): string {
+  const message = ts.flattenDiagnosticMessageText(
+    diagnostic.compilerObject.messageText,
+    "\n",
+  );
   const code = `error TS${diagnostic.getCode()}: ${message}`;
   const sourceFile = diagnostic.getSourceFile();
   const start = diagnostic.getStart();
   if (!sourceFile || start === undefined) {
     return code;
   }
-  const rel = path.relative(dir, sourceFile.getFilePath()).split(path.sep).join("/");
+  const rel = path
+    .relative(dir, sourceFile.getFilePath())
+    .split(path.sep)
+    .join("/");
   const { line, column } = sourceFile.getLineAndColumnAtPos(start);
   return `${rel}:${line}:${column} - ${code}`;
 }
@@ -235,7 +284,11 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     return { removed: true, empty: isEmpty(sourceFile) };
   },
 
-  GenerateUseCase: (params: { filePath: string; uc: any; execute?: string }) => {
+  GenerateUseCase: (params: {
+    filePath: string;
+    uc: any;
+    execute?: string;
+  }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name, Domain, Module, Dependencies } = params.uc;
 
@@ -264,7 +317,11 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       // Use cases live in application/, beside domain/<domain>/<Port>.ts, unless the ports are owned
       // by another package (Module). The import is type-only, so it is erased at runtime and needs no
       // file extension.
-      ensureTypeImport(sourceFile, portName, portSpecifier(Module, Domain, portName));
+      ensureTypeImport(
+        sourceFile,
+        portName,
+        portSpecifier(Module, Domain, portName),
+      );
     }
 
     // The execute method is rendered by the provider; it is added after the constructor.
@@ -287,11 +344,20 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
   GenerateCompositionRoot: (params: {
     filePath: string;
     root: any;
-    entry?: { source: string; useCase: string; imports: string[] | null; adapters?: string[] | null; symbol: string };
+    entry?: {
+      source: string;
+      useCase: string;
+      imports: string[] | null;
+      adapters?: string[] | null;
+      symbol: string;
+    };
   }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name } = params.root;
-    const useCases: { Name: string; Bindings: Record<string, string> | null }[] = params.root.UseCases || [];
+    const useCases: {
+      Name: string;
+      Bindings: Record<string, string> | null;
+    }[] = params.root.UseCases || [];
 
     const entries: string[] = [];
     for (const uc of useCases) {
@@ -303,14 +369,19 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
         ensureValueImport(sourceFile, adapter, `../adapters/${adapter}.ts`);
       }
       ensureValueImport(sourceFile, uc.Name, `../application/${uc.Name}.ts`);
-      entries.push(`    ${lowerFirst(uc.Name)}: new ${uc.Name}(${args.map((a) => `new ${a}()`).join(", ")}),`);
+      entries.push(
+        `    ${lowerFirst(uc.Name)}: new ${uc.Name}(${args.map((a) => `new ${a}()`).join(", ")}),`,
+      );
     }
 
     if (!sourceFile.getInterface(Name)) {
       sourceFile.addInterface({
         name: Name,
         isExported: true,
-        properties: useCases.map((uc) => ({ name: lowerFirst(uc.Name), type: uc.Name })),
+        properties: useCases.map((uc) => ({
+          name: lowerFirst(uc.Name),
+          type: uc.Name,
+        })),
       });
     }
     const factory = `create${Name}`;
@@ -319,14 +390,21 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
         name: factory,
         isExported: true,
         returnType: Name,
-        statements: entries.length === 0 ? "return {};" : `return {\n${entries.join("\n")}\n};`,
+        statements:
+          entries.length === 0
+            ? "return {};"
+            : `return {\n${entries.join("\n")}\n};`,
       });
     }
 
     const entry = params.entry;
     if (entry && !sourceFile.getFunction(entry.symbol)) {
       for (const name of entry.imports || []) {
-        ensureValueImport(sourceFile, name, `../application/${entry.useCase}.ts`);
+        ensureValueImport(
+          sourceFile,
+          name,
+          `../application/${entry.useCase}.ts`,
+        );
       }
       for (const adapter of entry.adapters || []) {
         ensureValueImport(sourceFile, adapter, `../adapters/${adapter}.ts`);
@@ -354,7 +432,11 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     };
   },
 
-  GenerateUseCaseTest: (params: { filePath: string; uc: any; scenarios: any[] }) => {
+  GenerateUseCaseTest: (params: {
+    filePath: string;
+    uc: any;
+    scenarios: any[];
+  }) => {
     const sourceFile = ensureFile(params.filePath);
     const { Name } = params.uc;
     const scenarios = params.scenarios || [];
@@ -363,18 +445,27 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     const findDescribe = () =>
       sourceFile
         .getStatements()
-        .find((s) => Node.isExpressionStatement(s) && describeTitle(s) === Name) as ExpressionStatement | undefined;
+        .find(
+          (s) => Node.isExpressionStatement(s) && describeTitle(s) === Name,
+        ) as ExpressionStatement | undefined;
 
     if (!findDescribe()) {
-        sourceFile.addStatements(`describe(${JSON.stringify(Name)}, () => {\n});\n`);
+      sourceFile.addStatements(
+        `describe(${JSON.stringify(Name)}, () => {\n});\n`,
+      );
     }
 
-    const describeCall = findDescribe()?.getExpressionIfKind(SyntaxKind.CallExpression);
+    const describeCall = findDescribe()?.getExpressionIfKind(
+      SyntaxKind.CallExpression,
+    );
     const arrowFunc = describeCall?.getArguments()[1];
-    if (arrowFunc && (Node.isArrowFunction(arrowFunc) || Node.isFunctionExpression(arrowFunc))) {
-        for (const scenario of scenarios) {
-            const testName = JSON.stringify(scenario.ID);
-            const testBody = `it(${testName}, () => {
+    if (
+      arrowFunc &&
+      (Node.isArrowFunction(arrowFunc) || Node.isFunctionExpression(arrowFunc))
+    ) {
+      for (const scenario of scenarios) {
+        const testName = JSON.stringify(scenario.ID);
+        const testBody = `it(${testName}, () => {
     const when: Record<string, string> = ${JSON.stringify(scenario.When || {})};
     const then: Record<string, string> = ${JSON.stringify(scenario.Then || {})};
     // Assert logic goes here
@@ -382,13 +473,13 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
         console.log("Asserting", then.expect_success);
     }
 });`;
-            // Very naive insertion for MVP
-            const existingText = arrowFunc.getText();
-            if (!existingText.includes(testName)) {
-                const block = (arrowFunc as any).getBody();
-                block.addStatements(testBody);
-            }
+        // Very naive insertion for MVP
+        const existingText = arrowFunc.getText();
+        if (!existingText.includes(testName)) {
+          const block = (arrowFunc as any).getBody();
+          block.addStatements(testBody);
         }
+      }
     }
 
     sourceFile.saveSync();
@@ -413,7 +504,12 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
     }
     // A blank line separates the statements from what the file already holds.
     const text = sourceFile.getFullText();
-    const separator = text.trim() === "" || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
+    const separator =
+      text.trim() === "" || text.endsWith("\n\n")
+        ? ""
+        : text.endsWith("\n")
+          ? "\n"
+          : "\n\n";
     sourceFile.replaceWithText(text + separator + params.statements);
     sourceFile.saveSync();
     return { success: true };
@@ -433,13 +529,22 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       checker = new Project({ tsConfigFilePath: tsconfig });
     } else {
       checker = new Project({ compilerOptions: defaultCompilerOptions });
-      checker.addSourceFilesAtPaths([path.join(dir, "**/*.ts"), "!" + path.join(dir, "**/node_modules/**")]);
-      checker.createSourceFile(path.join(dir, "__arch_test_globals__.d.ts"), testGlobals, { overwrite: true });
+      checker.addSourceFilesAtPaths([
+        path.join(dir, "**/*.ts"),
+        "!" + path.join(dir, "**/node_modules/**"),
+      ]);
+      checker.createSourceFile(
+        path.join(dir, "__arch_test_globals__.d.ts"),
+        testGlobals,
+        { overwrite: true },
+      );
     }
 
     const inLayers = (filePath: string) => {
       const rel = path.relative(dir, filePath);
-      return params.layers.some((layer) => rel === layer || rel.startsWith(layer + path.sep));
+      return params.layers.some(
+        (layer) => rel === layer || rel.startsWith(layer + path.sep),
+      );
     };
     const diagnostics = checker
       .getPreEmitDiagnostics()
@@ -465,16 +570,20 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       imports[file] = info.importedFiles.map((f) => f.fileName);
     }
     return { imports };
-  }
+  },
 };
 
 function tsMorphScopeToScope(s: string) {
-    switch (s) {
-        case "private": return 2; // ts.SyntaxKind.PrivateKeyword
-        case "protected": return 3;
-        case "public": return 1;
-        default: return undefined;
-    }
+  switch (s) {
+    case "private":
+      return 2; // ts.SyntaxKind.PrivateKeyword
+    case "protected":
+      return 3;
+    case "public":
+      return 1;
+    default:
+      return undefined;
+  }
 }
 
 // JSON-RPC via stdio
@@ -496,9 +605,21 @@ rl.on("line", async (line) => {
       const result = await handler(req.params);
       console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
     } else {
-      console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }));
+      console.log(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: "Method not found" },
+        }),
+      );
     }
   } catch (err: any) {
-    console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: err.message, stack: err.stack } }));
+    console.log(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32603, message: err.message, stack: err.stack },
+      }),
+    );
   }
 });

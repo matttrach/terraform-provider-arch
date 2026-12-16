@@ -1,3 +1,5 @@
+// Deliberate misspelling of an option under test.
+// cspell:ignore committ
 import assert from 'node:assert';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -435,8 +437,42 @@ test('code-validation skill - execution integration', async (t) => {
     assert.strictEqual(res.mode, 'cspell');
     assert.strictEqual(res.success, true);
     assert.strictEqual(res.stdout, 'cspell passed');
-    assert.strictEqual(executed[0].cmd, 'cspell');
-    assert.deepStrictEqual(executed[0].args, ['lint', '--no-progress', '**/*']);
+    assert.strictEqual(executed[0].cmd, 'make');
+    assert.deepStrictEqual(executed[0].args, ['lint-cspell']);
+  });
+
+  await t.test('runLint routes eslint to make lint-scripts', async () => {
+    const executed = [];
+    const mockRunner = async (cmd, args) => {
+      executed.push({ cmd, args });
+      return { success: true, code: 0, stdout: '', stderr: '' };
+    };
+    await runLint({ mode: 'eslint', commandRunner: mockRunner });
+    assert.deepStrictEqual(executed, [{ cmd: 'make', args: ['lint-scripts'] }]);
+  });
+
+  await t.test('runLint with fix runs the mode fmt target before its lint target', async () => {
+    const executed = [];
+    const mockRunner = async (cmd, args) => {
+      executed.push({ cmd, args });
+      return { success: true, code: 0, stdout: '', stderr: '' };
+    };
+    const res = await runLint({ mode: 'prettier', fix: true, commandRunner: mockRunner });
+    assert.strictEqual(res.success, true);
+    assert.deepStrictEqual(executed, [
+      { cmd: 'make', args: ['fmt-prettier'] },
+      { cmd: 'make', args: ['lint-prettier'] },
+    ]);
+  });
+
+  await t.test('runLint with fix on a mode without a fmt target only lints', async () => {
+    const executed = [];
+    const mockRunner = async (cmd, args) => {
+      executed.push({ cmd, args });
+      return { success: true, code: 0, stdout: '', stderr: '' };
+    };
+    await runLint({ mode: 'gitleaks', fix: true, commandRunner: mockRunner });
+    assert.deepStrictEqual(executed, [{ cmd: 'make', args: ['lint-gitleaks'] }]);
   });
 
   await t.test('runLint mode all executes make lint', async () => {

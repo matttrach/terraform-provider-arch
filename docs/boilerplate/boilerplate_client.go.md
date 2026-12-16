@@ -1,3 +1,5 @@
+<!-- markdownlint-disable-file MD041 -->
+
 Add a `Write<Resource>` method to the code client, alongside `WriteEntity` and `WriteUseCase`.
 
 The IR type, in `internal/ir/ir.go`.

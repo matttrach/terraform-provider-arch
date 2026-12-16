@@ -32,7 +32,10 @@ const { values: args } = parseArgs({
     owner: { type: "string", default: "matttrach" },
     repository: { type: "string", default: "terraform-provider-arch" },
     name: { type: "string" },
-    "key-dir": { type: "string", default: join(homedir(), ".config", "terraform-provider-arch") },
+    "key-dir": {
+      type: "string",
+      default: join(homedir(), ".config", "terraform-provider-arch"),
+    },
   },
 });
 const owner = args.owner;
@@ -46,16 +49,26 @@ const installTimeoutMs = 15 * 60 * 1000;
 const ghEnv = { ...process.env };
 delete ghEnv.GITHUB_OWNER;
 const gh = (ghArgs, input) =>
-  execFileSync("gh", ghArgs, { env: ghEnv, input, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"] }).trim();
+  execFileSync("gh", ghArgs, {
+    env: ghEnv,
+    input,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "inherit"],
+  }).trim();
 
-const html = (body) => `<!doctype html><meta charset="utf-8"><title>${name}</title><body>${body}</body>`;
+const html = (body) =>
+  `<!doctype html><meta charset="utf-8"><title>${name}</title><body>${body}</body>`;
 
 function openBrowser(url) {
   const [cmd, cmdArgs] =
-    process.platform === "darwin" ? ["open", [url]] :
-    process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] :
-    ["xdg-open", [url]];
-  spawn(cmd, cmdArgs, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", url]]
+        : ["xdg-open", [url]];
+  spawn(cmd, cmdArgs, { stdio: "ignore", detached: true })
+    .on("error", () => {})
+    .unref();
 }
 
 // A JWT that authenticates as the App, for listing its installations.
@@ -63,16 +76,25 @@ function appJWT(clientId, pem) {
   const b64 = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
   const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iat: now - 60, exp: now + 540, iss: clientId })}`;
-  const signature = createSign("RSA-SHA256").update(unsigned).sign(pem, "base64url");
+  const signature = createSign("RSA-SHA256")
+    .update(unsigned)
+    .sign(pem, "base64url");
   return `${unsigned}.${signature}`;
 }
 
 async function github(path, init = {}) {
   const res = await fetch(`${api}${path}`, {
     ...init,
-    headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...init.headers },
+    headers: {
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...init.headers,
+    },
   });
-  if (!res.ok) throw new Error(`${init.method ?? "GET"} ${path}: ${res.status} ${await res.text()}`);
+  if (!res.ok)
+    throw new Error(
+      `${init.method ?? "GET"} ${path}: ${res.status} ${await res.text()}`,
+    );
   return res.json();
 }
 
@@ -80,33 +102,60 @@ async function github(path, init = {}) {
 // the code that turns into the App's credentials.
 async function createApp() {
   const state = randomBytes(16).toString("hex");
-  const manifest = JSON.parse(readFileSync(new URL("release-app.json", import.meta.url), "utf8"));
+  const manifest = JSON.parse(
+    readFileSync(new URL("release-app.json", import.meta.url), "utf8"),
+  );
   return new Promise((resolve, reject) => {
     const server = createServer(async (req, res) => {
       const url = new URL(req.url, `http://${req.headers.host}`);
       try {
         if (url.pathname === "/") {
-          const full = { ...manifest, name, url: `https://github.com/${repo}`, redirect_url: `${base}/created` };
-          full.hook_attributes = { ...full.hook_attributes, url: `https://github.com/${repo}` };
-          const value = JSON.stringify(full).replaceAll("&", "&amp;").replaceAll('"', "&quot;");
-          res.writeHead(200, { "Content-Type": "text/html" }).end(html(
-            `<form id="f" method="post" action="https://github.com/settings/apps/new?state=${state}">` +
-            `<input type="hidden" name="manifest" value="${value}"><button>Create ${name} on GitHub</button></form>` +
-            `<script>document.getElementById("f").submit()</script>`));
+          const full = {
+            ...manifest,
+            name,
+            url: `https://github.com/${repo}`,
+            redirect_url: `${base}/created`,
+          };
+          full.hook_attributes = {
+            ...full.hook_attributes,
+            url: `https://github.com/${repo}`,
+          };
+          const value = JSON.stringify(full)
+            .replaceAll("&", "&amp;")
+            .replaceAll('"', "&quot;");
+          res
+            .writeHead(200, { "Content-Type": "text/html" })
+            .end(
+              html(
+                `<form id="f" method="post" action="https://github.com/settings/apps/new?state=${state}">` +
+                  `<input type="hidden" name="manifest" value="${value}"><button>Create ${name} on GitHub</button></form>` +
+                  `<script>document.getElementById("f").submit()</script>`,
+              ),
+            );
           return;
         }
         if (url.pathname === "/created") {
-          if (url.searchParams.get("state") !== state) throw new Error("the state GitHub sent back doesn't match");
-          const app = await github(`/app-manifests/${url.searchParams.get("code")}/conversions`, { method: "POST" });
+          if (url.searchParams.get("state") !== state)
+            throw new Error("the state GitHub sent back doesn't match");
+          const app = await github(
+            `/app-manifests/${url.searchParams.get("code")}/conversions`,
+            { method: "POST" },
+          );
           // Straight on to installing it, on this repository only.
-          res.writeHead(302, { Location: `https://github.com/apps/${app.slug}/installations/new` }).end();
+          res
+            .writeHead(302, {
+              Location: `https://github.com/apps/${app.slug}/installations/new`,
+            })
+            .end();
           server.close();
           resolve(app);
           return;
         }
         res.writeHead(404).end();
       } catch (err) {
-        res.writeHead(500, { "Content-Type": "text/html" }).end(html(`Failed: ${String(err.message).replaceAll("<", "&lt;")}`));
+        res
+          .writeHead(500, { "Content-Type": "text/html" })
+          .end(html(`Failed: ${String(err.message).replaceAll("<", "&lt;")}`));
         server.close();
         reject(err);
       }
@@ -114,37 +163,49 @@ async function createApp() {
     let base;
     server.listen(0, "127.0.0.1", () => {
       base = `http://127.0.0.1:${server.address().port}`;
-      console.log(`Opening ${base}/ to create the App "${name}". Confirm it on GitHub.`);
+      console.log(
+        `Opening ${base}/ to create the App "${name}". Confirm it on GitHub.`,
+      );
       openBrowser(`${base}/`);
     });
   });
 }
 
 async function waitForInstallation(app, pem) {
-  console.log(`Install the App on ${repo} only ("Only select repositories"), in the page that opened:`);
+  console.log(
+    `Install the App on ${repo} only ("Only select repositories"), in the page that opened:`,
+  );
   console.log(`  https://github.com/apps/${app.slug}/installations/new`);
   const deadline = Date.now() + installTimeoutMs;
   while (Date.now() < deadline) {
     const installations = await github("/app/installations", {
       headers: { Authorization: `Bearer ${appJWT(app.client_id, pem)}` },
     });
-    const installation = installations.find((i) => i.account?.login?.toLowerCase() === owner.toLowerCase());
+    const installation = installations.find(
+      (i) => i.account?.login?.toLowerCase() === owner.toLowerCase(),
+    );
     if (installation) {
       if (installation.repository_selection === "all") {
-        console.warn(`Warning: the App is installed on all of ${owner}'s repositories. Limit it to ${repo} in its installation settings.`);
+        console.warn(
+          `Warning: the App is installed on all of ${owner}'s repositories. Limit it to ${repo} in its installation settings.`,
+        );
       }
       return installation.id;
     }
     await new Promise((r) => setTimeout(r, 3000));
   }
-  throw new Error(`the App wasn't installed on ${owner} within ${installTimeoutMs / 60000} minutes`);
+  throw new Error(
+    `the App wasn't installed on ${owner} within ${installTimeoutMs / 60000} minutes`,
+  );
 }
 
 const app = await createApp();
 mkdirSync(args["key-dir"], { recursive: true, mode: 0o700 });
 const keyPath = join(args["key-dir"], `${app.slug}.private-key.pem`);
 writeFileSync(keyPath, app.pem, { mode: 0o600 });
-console.log(`Created ${app.html_url} (client id ${app.client_id}). Private key: ${keyPath}`);
+console.log(
+  `Created ${app.html_url} (client id ${app.client_id}). Private key: ${keyPath}`,
+);
 
 const installationId = await waitForInstallation(app, app.pem);
 console.log(`Installed (installation ${installationId}).`);
@@ -152,8 +213,25 @@ console.log(`Installed (installation ${installationId}).`);
 // Encrypted once for the Actions secret and once for the Dependabot secret, which have different
 // public keys (see encrypt-release-app-key.mjs, which does the same for an existing App).
 const encrypt = (kind) => ({
-  encrypted: gh(["secret", "set", "RELEASE_APP_PRIVATE_KEY", "--app", kind, "--no-store", "--repo", repo], app.pem),
-  keyId: gh(["api", `repos/${repo}/${kind}/secrets/public-key`, "--jq", ".key_id"]),
+  encrypted: gh(
+    [
+      "secret",
+      "set",
+      "RELEASE_APP_PRIVATE_KEY",
+      "--app",
+      kind,
+      "--no-store",
+      "--repo",
+      repo,
+    ],
+    app.pem,
+  ),
+  keyId: gh([
+    "api",
+    `repos/${repo}/${kind}/secrets/public-key`,
+    "--jq",
+    ".key_id",
+  ]),
 });
 const actions = encrypt("actions");
 const dependabot = encrypt("dependabot");
@@ -168,4 +246,6 @@ const tfvars = {
   },
 };
 writeFileSync(tfvarsPath, `${JSON.stringify(tfvars, null, 2)}\n`);
-console.log(`Wrote ${tfvarsPath.pathname}. Review it, then run terraform plan and apply in infra/github.`);
+console.log(
+  `Wrote ${tfvarsPath.pathname}. Review it, then run terraform plan and apply in infra/github.`,
+);

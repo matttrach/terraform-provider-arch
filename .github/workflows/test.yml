@@ -33,10 +33,26 @@ jobs:
       - run: go mod download
       # Builds the go:embed'ed TS sidecar bundle and the provider, then compiles the acceptance tests.
       - run: bash .github/workflows/scripts/test.sh compile
-      - name: Run linters
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: latest
+
+  # Every lint suite, through the same make targets as local runs (make lint): Go, formatting,
+  # Markdown, spelling, secrets, shell scripts, Terraform and workflows. -k reports every
+  # failing suite instead of stopping at the first. `make fmt` fixes the formatting ones.
+  # The tools come from the lint shell in .dev/flake.nix, so their versions follow flake.lock.
+  # The container image has Nix; nix-run.sh runs the command in that shell as its suse user.
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/rancher/ci-image/nix:20260603-18
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # lint-golangci-lint builds the go:embed'ed sidecar bundle first (make sidecar).
+      - run: .github/workflows/scripts/nix-run.sh make -k lint
+        env:
+          NIX_DEV_SHELL: lint
 
   generate:
     runs-on: ubuntu-latest
@@ -117,6 +133,7 @@ jobs:
     name: CI
     needs:
       - build
+      - lint
       - generate
       - unit
       - cross-platform

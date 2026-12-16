@@ -14,6 +14,7 @@ The `code-validation` skill provides standardized, asynchronous Node.js utilitie
 ## Universal Options & Script Discovery
 
 - **Help Option (`-h`, `--help`)**: Every script in this skill supports `-h` and `--help`. Run any script with `--help` to inspect arguments and flags without opening the file:
+
   ```bash
   node .gemini/skills/code-validation/scripts/<script_name>.js --help
   ```

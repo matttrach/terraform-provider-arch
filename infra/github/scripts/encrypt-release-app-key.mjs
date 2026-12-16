@@ -30,7 +30,9 @@ const { values: args } = parseArgs({
   },
 });
 if (!args.key) {
-  console.error("Usage: encrypt-release-app-key.mjs --key <private key .pem> [--owner o] [--repository r]");
+  console.error(
+    "Usage: encrypt-release-app-key.mjs --key <private key .pem> [--owner o] [--repository r]",
+  );
   process.exit(2);
 }
 const repo = `${args.owner}/${args.repository}`;
@@ -40,24 +42,50 @@ const tfvarsPath = new URL("../release_app.auto.tfvars.json", import.meta.url);
 const ghEnv = { ...process.env };
 delete ghEnv.GITHUB_OWNER;
 const gh = (ghArgs, input) =>
-  execFileSync("gh", ghArgs, { env: ghEnv, input, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"] }).trim();
+  execFileSync("gh", ghArgs, {
+    env: ghEnv,
+    input,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "inherit"],
+  }).trim();
 
 // encrypt returns the key encrypted with the public key of one kind of secret (actions or
 // dependabot), and that public key's id.
 const encrypt = (kind, pem) => ({
-  encrypted: gh(["secret", "set", "RELEASE_APP_PRIVATE_KEY", "--app", kind, "--no-store", "--repo", repo], pem),
-  keyId: gh(["api", `repos/${repo}/${kind}/secrets/public-key`, "--jq", ".key_id"]),
+  encrypted: gh(
+    [
+      "secret",
+      "set",
+      "RELEASE_APP_PRIVATE_KEY",
+      "--app",
+      kind,
+      "--no-store",
+      "--repo",
+      repo,
+    ],
+    pem,
+  ),
+  keyId: gh([
+    "api",
+    `repos/${repo}/${kind}/secrets/public-key`,
+    "--jq",
+    ".key_id",
+  ]),
 });
 
 let tfvars;
 try {
   tfvars = JSON.parse(readFileSync(tfvarsPath, "utf8"));
 } catch (err) {
-  console.error(`Can't read ${tfvarsPath.pathname} (${err.message}). Create the App with create-release-app.mjs first.`);
+  console.error(
+    `Can't read ${tfvarsPath.pathname} (${err.message}). Create the App with create-release-app.mjs first.`,
+  );
   process.exit(1);
 }
 if (!tfvars.release_app?.client_id) {
-  console.error(`${tfvarsPath.pathname} has no release_app.client_id. Create the App with create-release-app.mjs first.`);
+  console.error(
+    `${tfvarsPath.pathname} has no release_app.client_id. Create the App with create-release-app.mjs first.`,
+  );
   process.exit(1);
 }
 
@@ -72,4 +100,6 @@ tfvars.release_app = {
   dependabot_private_key_key_id: dependabot.keyId,
 };
 writeFileSync(tfvarsPath, `${JSON.stringify(tfvars, null, 2)}\n`);
-console.log(`Wrote ${tfvarsPath.pathname}. Review it, then run terraform plan and apply in infra/github.`);
+console.log(
+  `Wrote ${tfvarsPath.pathname}. Review it, then run terraform plan and apply in infra/github.`,
+);
