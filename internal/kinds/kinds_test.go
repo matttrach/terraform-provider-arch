@@ -48,6 +48,16 @@ func TestNames(t *testing.T) {
 	}
 }
 
+func TestBrowserNames(t *testing.T) {
+	names := BrowserNames()
+	if !slices.IsSorted(names) {
+		t.Errorf("BrowserNames() is not sorted: %v", names)
+	}
+	if !slices.Contains(names, HTTPJSON) || slices.Contains(names, AWSS3Presign) {
+		t.Errorf("BrowserNames() = %v, want %q but not %q", names, HTTPJSON, AWSS3Presign)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name   string

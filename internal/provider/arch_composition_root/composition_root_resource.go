@@ -59,6 +59,7 @@ type entryModel struct {
 	Kind    types.String `tfsdk:"kind"`
 	UseCase types.String `tfsdk:"use_case"`
 	Auth    types.String `tfsdk:"auth"`
+	SignIn  types.String `tfsdk:"sign_in"`
 }
 
 type compositionRootResourceModel struct {
@@ -84,7 +85,7 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 			"constructor that calls each use case's `New<UseCase>` constructor with its adapters, and `main`. " +
 			"In TypeScript it is `app/<Name>.ts`: a `<Name>` interface and a `create<Name>` factory. " +
 			"A missing or mistyped binding fails verification, because the generated code does not compile. " +
-			"With an `entry` (TypeScript only), the file also runs one use case as a program.",
+			"With an `entry` (TypeScript only), the file also runs one use case as a program, or in a web page.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{
@@ -119,7 +120,9 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 					"to `app/<Name>.ts` and an `if (import.meta.main)` guard that calls it, so " +
 					"`node --experimental-transform-types app/<Name>.ts` runs it. A `lambda_http` entry adds an exported " +
 					"`handler` for an AWS Lambda function URL, and a `lambda_s3_event` entry one for Amazon S3 event " +
-					"notifications; `bundle` says how to build any of them. The use case needs a " +
+					"notifications. A `browser` entry adds a web page that runs the use case for each file the user " +
+					"drops on it: `attributes`, `mount`, `reduce`, `run`, `PageState` and `PageEvent`, tested by " +
+					"`app/<Name>.spec.ts`. `bundle` says how to build any of them. The use case needs a " +
 					"generated `execute`: give it `steps` or a `result`.",
 				Optional: true,
 				Attributes: map[string]schema.Attribute{
@@ -137,7 +140,19 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 							"input made of the record's `bucket`, `key` (URL decoded), `size`, `etag` and `event_time`, so the use " +
 							"case's inputs must be among those (all strings, except `size`, an `int`). A failure of the use case's " +
 							"error is logged and the record skipped; after the last record, the handler throws if any other error " +
-							"happened, so Lambda retries the event.",
+							"happened, so Lambda retries the event. `browser` renders, in the element with " +
+							"`data-arch-root=\"<Name>\"` (and the attributes `attributes(env)` returns, which carry the environment " +
+							"variables its adapters read from the page's build to the browser), a sign-in form when the entry " +
+							"has `sign_in`, a drop zone with a file picker, and a list of the files with their status. It runs the " +
+							"use case for each file, one at a time, with an input made of `token` (the token the user signed in " +
+							"with), `file_name`, `content_type`, `size` and `file_url` (an object URL of the file, revoked once " +
+							"the use case is done), so the use case's inputs must be among those (all strings, except `size`, an " +
+							"`int`), with `token` exactly when the entry has `sign_in`. A failure of kind `unauthorized` signs " +
+							"the user out and queues the file again; any other failure fails the file with its kind and " +
+							"message. The adapters it constructs must run in browsers: of a kind that does, such as " +
+							"`http_json`, or hand-written with no `node:` imports. Those that declare the environment " +
+							"variables they read (`static environment`) get them from the page; the others are constructed " +
+							"with no arguments.",
 						Required: true,
 					},
 					"use_case": schema.StringAttribute{
@@ -154,6 +169,16 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 							"adapter from `adapters/<auth>.ts` and constructs it with no arguments.",
 						Optional: true,
 					},
+					"sign_in": schema.StringAttribute{
+						Validators: []schemavalidator.String{names.ExportedIdentifier()},
+						MarkdownDescription: "The adapter the user signs in with (`browser` only): its port declares " +
+							"`SignIn(username string, password string)` returning an optional `string`, the token, or null when " +
+							"the password is wrong. The page shows a sign-in form, keeps the token only in memory and gives it to " +
+							"the use case as its `token` input. The page imports the adapter from `adapters/<sign_in>.ts` and " +
+							"constructs it with the environment when it declares the variables it reads, and with no arguments " +
+							"otherwise.",
+						Optional: true,
+					},
 				},
 			},
 			"fragments": fragment.ListAttribute(),
@@ -164,7 +189,8 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 					"exact versions, usually `merge(arch_adapter.<x>.dependencies, ...)` over the bound adapters. With a " +
 					"`lambda_http` or `lambda_s3_event` entry, `bundle.command` installs them into `dist/<Name>/node_modules` " +
 					"for Lambda on Linux arm64 (`architectures = [\"arm64\"]`), so zip the whole `dist/<Name>` directory. " +
-					"Ignored for a `cli` entry, whose bundle runs where it is built.",
+					"Ignored for a `cli` entry, whose bundle runs where it is built, and for a `browser` entry, whose bundle " +
+					"includes everything.",
 				Optional: true,
 			},
 			"bundle": schema.SingleNestedAttribute{
@@ -173,7 +199,9 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 					"`lambda_http` or `lambda_s3_event` entry, zip `out_file` (or its directory, `dist/<Name>`, with " +
 					"`dependencies`) and set the function's handler to `handler` (runtime `nodejs24.x`). A `cli` bundle " +
 					"runs with `node <out_file>` on Node.js 24 or later, with no other files, such as in a build " +
-					"pipeline. Paths are relative to the target and use forward slashes.",
+					"pipeline. A `browser` bundle is an ES module for browsers: a page loads it and calls `mount()`, " +
+					"after rendering the element with the attributes `attributes(env)` returns. Paths are relative to the " +
+					"target and use forward slashes.",
 				Computed: true,
 				Attributes: map[string]schema.Attribute{
 					"entry_point": schema.StringAttribute{
@@ -181,11 +209,12 @@ func (r *compositionRootResource) Schema(ctx context.Context, req resource.Schem
 						Computed:            true,
 					},
 					"out_file": schema.StringAttribute{
-						MarkdownDescription: "The bundle esbuild writes, `dist/<Name>/index.mjs`, an ES module.",
-						Computed:            true,
+						MarkdownDescription: "The bundle esbuild writes, an ES module: `dist/<Name>/<Name>.mjs` for a `browser` " +
+							"entry, and `dist/<Name>/index.mjs` for the others.",
+						Computed: true,
 					},
 					"handler": schema.StringAttribute{
-						MarkdownDescription: "The Lambda handler setting for the bundle, `index.handler`; null for a `cli` entry.",
+						MarkdownDescription: "The Lambda handler setting for the bundle, `index.handler`; null for a `cli` or `browser` entry.",
 						Computed:            true,
 					},
 					"command": schema.StringAttribute{
@@ -397,7 +426,8 @@ func compositionRootIR(ctx context.Context, data compositionRootResourceModel, d
 	if hasEntry(data) {
 		var entry entryModel
 		diags.Append(data.Entry.As(ctx, &entry, basetypes.ObjectAsOptions{})...)
-		root.Entry = &ir.Entry{Kind: entry.Kind.ValueString(), UseCase: entry.UseCase.ValueString(), Auth: entry.Auth.ValueString()}
+		root.Entry = &ir.Entry{Kind: entry.Kind.ValueString(), UseCase: entry.UseCase.ValueString(), Auth: entry.Auth.ValueString(),
+			SignIn: entry.SignIn.ValueString()}
 	}
 	if data.UseCases.IsNull() || data.UseCases.IsUnknown() {
 		return root
@@ -431,12 +461,16 @@ func entryKind(data compositionRootResourceModel) string {
 	return kind.ValueString()
 }
 
-// refs are the fragments the composition root owns; the first is the primary one named by `id`.
+// refs are the fragments the composition root owns; the first is the primary one named by `id`. A
+// browser entry also owns its spec.
 func (r *compositionRootResource) refs(name string, entryKind string) []fragment.Ref {
 	path := r.rootPath(name)
 	var refs []fragment.Ref
 	for _, symbol := range code_client.CompositionRootSymbols(r.language, name, entryKind) {
 		refs = append(refs, fragment.Ref{Path: path, Symbol: symbol})
+	}
+	if r.language == "typescript" && entryKind == ir.EntryBrowser {
+		refs = append(refs, fragment.Ref{Path: code_client.CompositionRootTestPath(path), Symbol: name})
 	}
 	return refs
 }
@@ -475,7 +509,8 @@ var bundleAttrTypes = map[string]attr.Type{
 
 // bundle says how to bundle the composition root's entry with esbuild. It is unknown until the
 // name, the entry's kind and the dependencies are known, and null without an entry. A cli bundle
-// runs with node wherever it is built, so it has no handler and installs no dependencies.
+// runs with node wherever it is built, so it has no handler and installs no dependencies; nor does
+// a browser bundle, which includes everything for browsers.
 func bundle(data compositionRootResourceModel) types.Object {
 	if data.Name.IsUnknown() || data.Entry.IsUnknown() {
 		return types.ObjectUnknown(bundleAttrTypes)
@@ -487,11 +522,21 @@ func bundle(data compositionRootResourceModel) types.Object {
 		return types.ObjectUnknown(bundleAttrTypes)
 	}
 	kind := entryKind(data)
+	name := data.Name.ValueString()
+	entryPoint := "app/" + name + ".ts"
+	if kind == ir.EntryBrowser {
+		outFile := "dist/" + name + "/" + name + ".mjs"
+		return types.ObjectValueMust(bundleAttrTypes, map[string]attr.Value{
+			"entry_point": types.StringValue(entryPoint),
+			"out_file":    types.StringValue(outFile),
+			"handler":     types.StringNull(),
+			"command": types.StringValue("npx --no esbuild " + entryPoint +
+				" --bundle --platform=browser --format=esm --target=es2022 --outfile=" + outFile),
+		})
+	}
 	if kind != ir.EntryCLI && !ir.EntryIsLambda(kind) {
 		return types.ObjectNull(bundleAttrTypes)
 	}
-	name := data.Name.ValueString()
-	entryPoint := "app/" + name + ".ts"
 	outFile := "dist/" + name + "/index.mjs"
 	command := "npx --no esbuild " + entryPoint + " --bundle --platform=node --target=node24 --format=esm " +
 		"--main-fields=module,main --outfile=" + outFile

@@ -186,15 +186,24 @@ func (c *MemoryCodeClient) WriteCompositionRoot(path string, language string, ro
 	entryKind := ""
 	if root.Entry != nil {
 		entryKind = root.Entry.Kind
-		// As on disk, an entry's function replaces the function of the entry it had before.
-		for _, kind := range ir.EntryKinds {
-			if kind != entryKind {
-				_ = c.Remove(path, ir.EntrySymbol(kind))
+	}
+	symbols := CompositionRootSymbols(language, root.Name, entryKind)
+	// As on disk, an entry's symbols replace those of the entry it had before, and only a browser
+	// entry has a spec.
+	for _, kind := range ir.EntryKinds {
+		for _, symbol := range ir.EntrySymbols(kind) {
+			if !slices.Contains(symbols, symbol) {
+				_ = c.Remove(path, symbol)
 			}
 		}
 	}
-	for _, symbol := range CompositionRootSymbols(language, root.Name, entryKind) {
+	for _, symbol := range symbols {
 		c.add(path, symbol)
+	}
+	if language == "typescript" && entryKind == ir.EntryBrowser {
+		c.add(CompositionRootTestPath(path), root.Name)
+	} else {
+		_ = c.Remove(CompositionRootTestPath(path), root.Name)
 	}
 	return nil
 }

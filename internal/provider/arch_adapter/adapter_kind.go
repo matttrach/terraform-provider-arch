@@ -145,6 +145,9 @@ func kindDescription() string {
 			}
 			fmt.Fprintf(&b, " Dependencies: %s.", strings.Join(deps, ", "))
 		}
+		if k.Browser {
+			b.WriteString(" Runs in browsers, so a `browser` entry of `arch_composition_root` can use it.")
+		}
 		b.WriteString("\n")
 	}
 	return b.String()

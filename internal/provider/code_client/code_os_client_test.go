@@ -512,6 +512,114 @@ func TestOsCodeClient_TypeScriptWriteCompositionRootEntry(t *testing.T) {
 	})
 }
 
+// browserUseCaseTS is shaped like a generated use case whose input has the given properties.
+func browserUseCaseTS(properties ...string) string {
+	var fields, params, assigns []string
+	for _, p := range properties {
+		typ := "string"
+		if p == "size" {
+			typ = "number"
+		}
+		fields = append(fields, "    readonly "+p+": "+typ+";\n")
+		params = append(params, p+": "+typ)
+		assigns = append(assigns, "        this."+p+" = init."+p+";\n")
+	}
+	return "export class UploadPhotoInput {\n" + strings.Join(fields, "") +
+		"\n    constructor(init: { " + strings.Join(params, "; ") + " }) {\n" + strings.Join(assigns, "") + "    }\n}\n\n" +
+		"export class UploadPhotoError extends Error {\n    readonly kind: string;\n\n    constructor(kind: string, message: string) {\n        super(message);\n        this.kind = kind;\n    }\n}\n\n" +
+		"export class UploadPhoto {\n    async execute(_input: UploadPhotoInput): Promise<{ key: string }> {\n        return { key: \"k\" };\n    }\n}\n"
+}
+
+func TestOsCodeClient_TypeScriptWriteCompositionRootBrowserEntry(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, src string) {
+		t.Helper()
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("adapters/OriginalsSender.ts", "export class OriginalsSender {\n    static readonly environment: readonly string[] = [\"SIGNER_URL\"];\n}\n")
+	write("adapters/UploaderSrp.ts", "import type { Buffer } from \"node:buffer\";\n\nexport class UploaderSrp {\n    b?: Buffer;\n}\n")
+	write("adapters/NodeSender.ts", "import { readFile } from \"node:fs/promises\";\n\nexport class NodeSender {\n    read = readFile;\n}\n")
+	path := filepath.Join(root, "app", "UploadPage.ts")
+	specPath := c.CompositionRootTestPath(path)
+	client := &c.OsCodeClient{}
+	page := func(send, signIn string) ir.CompositionRoot {
+		return ir.CompositionRoot{
+			Name:     "UploadPage",
+			UseCases: []ir.UseCaseWiring{{Name: "UploadPhoto", Bindings: map[string]string{"send": send}}},
+			Entry:    &ir.Entry{Kind: ir.EntryBrowser, UseCase: "UploadPhoto", SignIn: signIn},
+		}
+	}
+
+	t.Run("Rejects what a browser entry can't run", func(t *testing.T) {
+		testCases := []struct {
+			name, uc, send, signIn, want string
+		}{
+			{"unknown input", browserUseCaseTS("token", "photoId"), "OriginalsSender", "UploaderSrp",
+				"composition root UploadPage has a browser entry, but use case UploadPhoto takes input photo_id, which a browser entry can't give: its input must be among content_type, file_name, file_url, size, token"},
+			{"token without sign_in", browserUseCaseTS("token"), "OriginalsSender", "",
+				"composition root UploadPage has a browser entry without sign_in, but use case UploadPhoto takes a token"},
+			{"sign_in without token", browserUseCaseTS("fileName"), "OriginalsSender", "UploaderSrp",
+				"composition root UploadPage has a browser entry with sign_in, but use case UploadPhoto takes no token"},
+			{"node import", browserUseCaseTS("fileName"), "NodeSender", "",
+				"composition root UploadPage has a browser entry, but adapter NodeSender imports node:fs/promises, which browsers lack: use an adapter of a kind that runs in browsers (http_json), or a hand-written one that imports no node: module"},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				write("application/UploadPhoto.ts", tc.uc)
+				err := client.WriteCompositionRoot(path, "typescript", page(tc.send, tc.signIn))
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("expected an error containing %q, got %v", tc.want, err)
+				}
+			})
+		}
+	})
+
+	t.Run("Writes the page and its spec", func(t *testing.T) {
+		write("application/UploadPhoto.ts", browserUseCaseTS("token", "fileName", "size"))
+		for i := 0; i < 2; i++ {
+			if err := client.WriteCompositionRoot(path, "typescript", page("OriginalsSender", "UploaderSrp")); err != nil {
+				t.Fatalf("write %d: %v", i, err)
+			}
+		}
+		got := readFile(t, path)
+		for _, want := range []string{
+			"export function mount(", "const signIn = new UploaderSrp();", "const useCase = new UploadPhoto(new OriginalsSender(env));",
+			"fileName: next.file.name,", "export function attributes(",
+		} {
+			if n := strings.Count(got, want); n != 1 {
+				t.Errorf("expected %q exactly once after two writes, got %d:\n%s", want, n, got)
+			}
+		}
+		// attributes and mount both list the environment variables.
+		if n := strings.Count(got, "const names: readonly string[] = [...OriginalsSender.environment];"); n != 2 {
+			t.Errorf("expected the environment variables listed twice, got %d", n)
+		}
+		if spec := readFile(t, specPath); strings.Count(spec, "describe(\"UploadPage\"") != 1 {
+			t.Errorf("expected the spec once:\n%s", spec)
+		}
+	})
+
+	t.Run("Another kind removes the page and its spec", func(t *testing.T) {
+		cli := page("OriginalsSender", "")
+		cli.Entry.Kind = ir.EntryCLI
+		if err := client.WriteCompositionRoot(path, "typescript", cli); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, path); strings.Contains(got, "mount") || strings.Contains(got, "reference lib") || !strings.Contains(got, "if (import.meta.main) {") {
+			t.Errorf("expected main instead of the page:\n%s", got)
+		}
+		if _, err := os.Stat(specPath); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be deleted, got err=%v", specPath, err)
+		}
+	})
+}
+
 func TestOsCodeClient_WriteUseCaseTestUpserts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "application", "RefundPayment_test.go")
 	client := &c.OsCodeClient{}

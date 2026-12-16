@@ -158,6 +158,7 @@ func TestCompositionRootSymbols(t *testing.T) {
 		{"typescript", "", []string{"RefundsAPI", "createRefundsAPI"}},
 		{"typescript", ir.EntryCLI, []string{"RefundsAPI", "createRefundsAPI", "main"}},
 		{"typescript", ir.EntryLambdaHTTP, []string{"RefundsAPI", "createRefundsAPI", "handler"}},
+		{"typescript", ir.EntryBrowser, []string{"RefundsAPI", "createRefundsAPI", "mount", "attributes", "reduce", "run", "PageState", "PageEvent"}},
 	}
 	for _, tc := range testCases {
 		t.Run(fmt.Sprintf("%s entry=%q", tc.language, tc.entry), func(t *testing.T) {
@@ -183,6 +184,33 @@ func TestMemoryCodeClient_WriteCompositionRootRecordsItsSymbols(t *testing.T) {
 	root.UseCases[0].Name = "Other" // later caller mutations must not leak into the record
 	if got := client.CompositionRoots[path].UseCases[0].Name; got != "IssueRefund" {
 		t.Errorf("expected the recorded use case IssueRefund, got %q", got)
+	}
+}
+
+func TestMemoryCodeClient_WriteCompositionRootBrowserEntry(t *testing.T) {
+	client := &c.MemoryCodeClient{}
+	path := "app/UploadPage.ts"
+	specPath := c.CompositionRootTestPath(path)
+	if specPath != "app/UploadPage.spec.ts" {
+		t.Fatalf("unexpected spec path %s", specPath)
+	}
+	root := ir.CompositionRoot{Name: "UploadPage", UseCases: []ir.UseCaseWiring{{Name: "UploadPhoto"}},
+		Entry: &ir.Entry{Kind: ir.EntryBrowser, UseCase: "UploadPhoto"}}
+	if err := client.WriteCompositionRoot(path, "typescript", root); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := client.Locate(specPath, "UploadPage"); err != nil {
+		t.Errorf("expected the spec: %v", err)
+	}
+	root.Entry = &ir.Entry{Kind: ir.EntryCLI, UseCase: "UploadPhoto"}
+	if err := client.WriteCompositionRoot(path, "typescript", root); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"UploadPage", "createUploadPage", "main"}, client.Order[path]); diff != "" {
+		t.Errorf("Order mismatch (-want +got):\n%s", diff)
+	}
+	if _, _, err := client.Locate(specPath, "UploadPage"); !errors.Is(err, c.ErrSymbolNotFound) {
+		t.Errorf("expected the spec to be removed, got %v", err)
 	}
 }
 

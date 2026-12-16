@@ -106,9 +106,13 @@ func httpJSONSpec(adapter ir.Adapter, _ map[string]string, env map[string]string
 const httpJSONClassTS = `/**
  * $NAME is the $TYPE adapter for $PORT, of the http_json kind. It calls the JSON API at the
  * URL in the $BASE_URL environment variable with fetch, and aborts a request after $TIMEOUT ms.
- * Requests that respond with a status that isn't 2xx reject, except a 404 from get.
+ * Requests that respond with a status that isn't 2xx reject, except a 404 from get. It runs in
+ * browsers, given the environment.
  */
 export class $NAME extends $BASE {
+    /** environment names the environment variables $NAME reads. */
+    static readonly environment: readonly string[] = ["$BASE_URL"];
+
     readonly #env: Readonly<Record<string, string | undefined>>;
     readonly #fetch: typeof fetch;
 

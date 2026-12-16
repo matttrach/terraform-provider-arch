@@ -102,6 +102,11 @@ func TestCompositionRootResourceSchema(t *testing.T) {
 			t.Errorf("expected entry.%s to be required", required)
 		}
 	}
+	for _, optional := range []string{"auth", "sign_in"} {
+		if a, ok := entry.Attributes[optional]; !ok || !a.IsOptional() {
+			t.Errorf("expected entry.%s to be optional", optional)
+		}
+	}
 	bundle, ok := r.Schema.Attributes["bundle"].(schema.SingleNestedAttribute)
 	if !ok || !bundle.IsComputed() || bundle.IsOptional() {
 		t.Fatalf("expected bundle to be a computed object, got %#v", r.Schema.Attributes["bundle"])
@@ -177,6 +182,7 @@ func TestCompositionRootResourceModifyPlan(t *testing.T) {
 		{"A lambda_http entry plans the bundle", []string{"lambda_http", "IssueRefund"}, nil, getBundleValue(rootName, []string{"lambda_http", "IssueRefund"})},
 		{"A lambda_s3_event entry plans the bundle", []string{"lambda_s3_event", "IssueRefund"}, nil, getBundleValue(rootName, []string{"lambda_s3_event", "IssueRefund"})},
 		{"A cli entry plans a bundle without a handler", []string{"cli", "IssueRefund"}, nil, getBundleValue(rootName, []string{"cli", "IssueRefund"})},
+		{"A browser entry plans a bundle for browsers", []string{"browser", "IssueRefund"}, nil, getBundleValue(rootName, []string{"browser", "IssueRefund"})},
 		{"No entry plans no bundle", nil, nil, tftypes.NewValue(bundleType, nil)},
 		{"An unknown entry plans an unknown bundle", nil, func(v tftypes.Value) tftypes.Value {
 			return withAttribute(t, v, "entry", tftypes.NewValue(getEntryType(), tftypes.UnknownValue))
@@ -370,6 +376,44 @@ func TestCompositionRootResourceCreate(t *testing.T) {
 				want := &ir.Entry{Kind: "lambda_http", UseCase: "IssueRefund", Auth: "StaffAuth"}
 				if diff := cmp.Diff(want, code.CompositionRoots[defaultTarget+"/"+rootTSPath].Entry); diff != "" {
 					t.Errorf("written entry mismatch (-want +got):\n%s", diff)
+				}
+			},
+		},
+		{
+			"A browser entry with sign_in writes the page and its spec",
+			newFit("typescript", nil),
+			getEntryCreateRequest(t, []string{"browser", "IssueRefund", "", "StaffSignIn"}),
+			resource.CreateResponse{State: tfsdk.State{
+				Raw: getEntryObjectValue(t, rootTSID, rootName, defaultWirings, []string{"browser", "IssueRefund", "", "StaffSignIn"}, getFragmentsValue(t, []map[string]string{
+					{"path": rootTSPath, "symbol": "RefundsAPI", "start_line": "3", "end_line": "12"},
+					{"path": rootTSPath, "symbol": "createRefundsAPI", "start_line": "14", "end_line": "23"},
+					{"path": rootTSPath, "symbol": "mount", "start_line": "25", "end_line": "34"},
+					{"path": rootTSPath, "symbol": "attributes", "start_line": "36", "end_line": "45"},
+					{"path": rootTSPath, "symbol": "reduce", "start_line": "47", "end_line": "56"},
+					{"path": rootTSPath, "symbol": "run", "start_line": "58", "end_line": "67"},
+					{"path": rootTSPath, "symbol": "PageState", "start_line": "69", "end_line": "78"},
+					{"path": rootTSPath, "symbol": "PageEvent", "start_line": "80", "end_line": "89"},
+					{"path": "app/RefundsAPI.spec.ts", "symbol": "RefundsAPI", "start_line": "3", "end_line": "12"},
+				}), false),
+				Schema: getResourceSchema().Schema,
+			}},
+			func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				assertWorkflow(t, ws, true)
+				want := &ir.Entry{Kind: "browser", UseCase: "IssueRefund", SignIn: "StaffSignIn"}
+				if diff := cmp.Diff(want, code.CompositionRoots[defaultTarget+"/"+rootTSPath].Entry); diff != "" {
+					t.Errorf("written entry mismatch (-want +got):\n%s", diff)
+				}
+			},
+		},
+		{
+			"sign_in on a lambda_http entry fails validation",
+			newFit("typescript", nil),
+			getEntryCreateRequest(t, []string{"lambda_http", "IssueRefund", "", "StaffSignIn"}),
+			withCreateError(getCreateResponseContainer(), "SOLID Validation Error",
+				`composition root RefundsAPI has entry sign_in, which only a browser entry supports`),
+			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
+				if len(ws.Opened) != 0 {
+					t.Errorf("expected no staging workspace, got %v", ws.Opened)
 				}
 			},
 		},
@@ -790,21 +834,26 @@ func getEntryType() tftypes.Object {
 		"kind":     tftypes.String,
 		"use_case": tftypes.String,
 		"auth":     tftypes.String,
+		"sign_in":  tftypes.String,
 	}}
 }
 
-// getEntryValue builds an entry from {kind, use_case} or {kind, use_case, auth}; nil is null.
+// getEntryValue builds an entry from {kind, use_case}, {kind, use_case, auth} or
+// {kind, use_case, auth, sign_in}, where "" is null; nil is null.
 func getEntryValue(entry []string) tftypes.Value {
 	if entry == nil {
 		return tftypes.NewValue(getEntryType(), nil)
 	}
-	auth := tftypes.NewValue(tftypes.String, nil)
-	if len(entry) > 2 {
-		auth = tftypes.NewValue(tftypes.String, entry[2])
+	optional := func(i int) tftypes.Value {
+		if len(entry) > i && entry[i] != "" {
+			return tftypes.NewValue(tftypes.String, entry[i])
+		}
+		return tftypes.NewValue(tftypes.String, nil)
 	}
 	return tftypes.NewValue(getEntryType(), map[string]tftypes.Value{
 		"kind":     tftypes.NewValue(tftypes.String, entry[0]),
 		"use_case": tftypes.NewValue(tftypes.String, entry[1]),
-		"auth":     auth,
+		"auth":     optional(2),
+		"sign_in":  optional(3),
 	})
 }

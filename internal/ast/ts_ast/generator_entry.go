@@ -9,15 +9,18 @@ import (
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 )
 
-// ExecuteShape describes a use case's generated execute method.
+// ExecuteShape describes a use case's generated execute method. Inputs are the instance
+// properties of the use case's <Name>Input class, in order.
 type ExecuteShape struct {
-	Found     bool `json:"found"`
-	HasInput  bool `json:"hasInput"`
-	HasOutput bool `json:"hasOutput"`
+	Found     bool     `json:"found"`
+	HasInput  bool     `json:"hasInput"`
+	HasOutput bool     `json:"hasOutput"`
+	Inputs    []string `json:"inputs"`
 }
 
-// DescribeExecute reads the execute method of the class named className in the file at path.
-// Found is false when the file, the class or the method is missing.
+// DescribeExecute reads the execute method of the class named className in the file at path, and
+// the properties of the <className>Input class beside it. Found is false when the file, the class
+// or the method is missing.
 func DescribeExecute(filepath string, className string) (ExecuteShape, error) {
 	var shape ExecuteShape
 	err := callSidecar("DescribeExecute", map[string]interface{}{
@@ -27,10 +30,30 @@ func DescribeExecute(filepath string, className string) (ExecuteShape, error) {
 	return shape, err
 }
 
-// renderEntry renders the entry of a composition root, an exported function that runs a use case:
+// AdapterShape describes an adapter's module: whether it declares the adapter's class, the
+// modules it imports at run time, and whether the class has a static environment property naming
+// the environment variables it reads.
+type AdapterShape struct {
+	Found       bool     `json:"found"`
+	Imports     []string `json:"imports"`
+	Environment bool     `json:"environment"`
+}
+
+// DescribeAdapter reads the class named className in the file at path. Found is false when the
+// file or the class is missing.
+func DescribeAdapter(filepath string, className string) (AdapterShape, error) {
+	var shape AdapterShape
+	err := callSidecar("DescribeAdapter", map[string]interface{}{
+		"filePath":  filepath,
+		"className": className,
+	}, &shape)
+	return shape, err
+}
+
+// renderEntry renders the entry of a composition root, the exported functions that run a use case:
 // for cli, main and the `if (import.meta.main)` guard that runs it when the file is the program
-// Node started; for the Lambda entries, handler. It returns the source and the names the entry imports
-// from the use case's module.
+// Node started; for the Lambda entries, handler; for browser, mount and what it is made of (see
+// renderBrowser). It returns the source and the names the entry imports from the use case's module.
 func renderEntry(root ir.CompositionRoot) (string, []string) {
 	entry := root.Entry
 	imports := []string{ir.ErrorName(entry.UseCase)}
@@ -42,6 +65,9 @@ func renderEntry(root ir.CompositionRoot) (string, []string) {
 	}
 	if entry.Kind == ir.EntryLambdaS3Event {
 		return renderLambdaS3Event(root.Name, entry), imports
+	}
+	if entry.Kind == ir.EntryBrowser {
+		return renderBrowser(root), imports
 	}
 	return renderCLI(root.Name, entry), imports
 }

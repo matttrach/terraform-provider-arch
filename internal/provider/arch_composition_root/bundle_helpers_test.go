@@ -23,10 +23,19 @@ func getBundleValue(name string, entry []string) tftypes.Value {
 
 // getInstallBundleValue is getBundleValue with the packages the command installs next to the
 // bundle, such as "a@1.0.0 b@2.0.0", or "" for none. A cli bundle installs none and has no
-// handler.
+// handler, and a browser bundle is for browsers.
 func getInstallBundleValue(name string, entry []string, packages string) tftypes.Value {
 	if entry == nil {
 		return tftypes.NewValue(getBundleType(), nil)
+	}
+	if entry[0] == "browser" {
+		return tftypes.NewValue(getBundleType(), map[string]tftypes.Value{
+			"entry_point": tftypes.NewValue(tftypes.String, "app/"+name+".ts"),
+			"out_file":    tftypes.NewValue(tftypes.String, "dist/"+name+"/"+name+".mjs"),
+			"handler":     tftypes.NewValue(tftypes.String, nil),
+			"command": tftypes.NewValue(tftypes.String, "npx --no esbuild app/"+name+".ts --bundle --platform=browser "+
+				"--format=esm --target=es2022 --outfile=dist/"+name+"/"+name+".mjs"),
+		})
 	}
 	command := "npx --no esbuild app/" + name + ".ts --bundle --platform=node " +
 		"--target=node24 --format=esm --main-fields=module,main --outfile=dist/" + name + "/index.mjs"

@@ -227,6 +227,21 @@ function ensureValueImport(
   }
 }
 
+// domReference is the directive that gives a file the DOM's types, whatever the target's tsconfig.json.
+const domReference = '/// <reference lib="dom" />';
+
+// setDomReference puts domReference at the top of the file, or removes it.
+function setDomReference(sourceFile: SourceFile, dom: boolean) {
+  const text = sourceFile.getFullText();
+  const lines = text.split("\n");
+  const kept = lines.filter((line) => line.trim() !== domReference);
+  const rest = kept.join("\n");
+  const want = dom ? domReference + "\n" + rest : rest;
+  if (want !== text) {
+    sourceFile.replaceWithText(want);
+  }
+}
+
 // lowerFirst turns a type name into the matching property name: IssueRefund -> issueRefund.
 function lowerFirst(name: string): string {
   return name.charAt(0).toLowerCase() + name.slice(1);
@@ -339,8 +354,9 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
   // constructor parameters. The composition root lives in app/, beside application/ and adapters/.
   // These are value imports, which Node's type stripping only resolves with a .ts extension.
   // An entry, rendered by the provider, adds its exported function (main, with the guard that runs
-  // it, or handler) unless the function named symbol exists; it imports the named types of the use
-  // case it runs, and the adapters it constructs itself (such as one that verifies tokens).
+  // it, handler, or mount) unless the function named symbol exists; it imports the named types of
+  // the use case it runs, and the adapters it constructs itself (such as one that verifies tokens).
+  // A browser entry (dom) starts the file with a reference to the DOM's types; other files lose it.
   GenerateCompositionRoot: (params: {
     filePath: string;
     root: any;
@@ -350,6 +366,7 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       imports: string[] | null;
       adapters?: string[] | null;
       symbol: string;
+      dom?: boolean;
     };
   }) => {
     const sourceFile = ensureFile(params.filePath);
@@ -411,24 +428,50 @@ const handlers: Record<string, (params: any) => Promise<any> | any> = {
       }
       sourceFile.addStatements(entry.source);
     }
+    setDomReference(sourceFile, entry?.dom === true);
 
     sourceFile.saveSync();
     return { success: true };
   },
 
-  // DescribeExecute reports whether the class has an execute method, and whether that method takes
-  // an input and returns an output (anything but Promise<void>).
+  // DescribeExecute reports whether the class has an execute method, whether that method takes an
+  // input and returns an output (anything but Promise<void>), and the instance properties of the
+  // <className>Input class in the same file, in order.
   DescribeExecute: (params: { filePath: string; className: string }) => {
     const sourceFile = existingFile(params.filePath);
     const method = sourceFile?.getClass(params.className)?.getMethod("execute");
-    if (!method) {
-      return { found: false, hasInput: false, hasOutput: false };
+    if (!sourceFile || !method) {
+      return { found: false, hasInput: false, hasOutput: false, inputs: [] };
     }
     const returns = method.getReturnTypeNode()?.getText() ?? "";
+    const input = sourceFile.getClass(params.className + "Input");
     return {
       found: true,
       hasInput: method.getParameters().length > 0,
       hasOutput: returns !== "Promise<void>" && returns !== "void",
+      inputs: (input?.getProperties() ?? [])
+        .filter((p) => !p.isStatic())
+        .map((p) => p.getName()),
+    };
+  },
+
+  // DescribeAdapter reports whether the file declares the class, the modules the file imports at
+  // run time (not type-only), and whether the class has a static environment property, naming the
+  // environment variables it reads.
+  DescribeAdapter: (params: { filePath: string; className: string }) => {
+    const sourceFile = existingFile(params.filePath);
+    const classDecl = sourceFile?.getClass(params.className);
+    if (!sourceFile || !classDecl) {
+      return { found: false, imports: [], environment: false };
+    }
+    const imports = sourceFile
+      .getImportDeclarations()
+      .filter((d) => !d.isTypeOnly())
+      .map((d) => d.getModuleSpecifierValue());
+    return {
+      found: true,
+      imports,
+      environment: classDecl.getStaticProperty("environment") !== undefined,
     };
   },
 

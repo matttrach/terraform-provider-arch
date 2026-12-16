@@ -101,6 +101,12 @@ func ValidateCompositionRoot(root *ir.CompositionRoot) error {
 		if root.Entry.Auth != "" && !isExportedIdentifier(root.Entry.Auth) {
 			return fmt.Errorf("composition root %s has entry auth %q, which is not an exported identifier", root.Name, root.Entry.Auth)
 		}
+		if root.Entry.SignIn != "" && root.Entry.Kind != ir.EntryBrowser {
+			return fmt.Errorf("composition root %s has entry sign_in, which only a %s entry supports", root.Name, ir.EntryBrowser)
+		}
+		if root.Entry.SignIn != "" && !isExportedIdentifier(root.Entry.SignIn) {
+			return fmt.Errorf("composition root %s has entry sign_in %q, which is not an exported identifier", root.Name, root.Entry.SignIn)
+		}
 	}
 	return nil
 }
