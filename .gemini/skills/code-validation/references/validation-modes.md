@@ -6,20 +6,22 @@ This document describes all static analysis modes, test suites, formatting tools
 
 Each mode runs its `make lint-<mode>` target from `GNUmakefile` (`eslint` runs `lint-scripts`), and `all` runs `make lint`, which CI runs too. With `--fix`, `make fmt` (or the mode's `fmt-<target>`) runs first. The tools read their configuration from the repository root: `.golangci.yml`, `eslint.config.js`, `.prettierrc.json`, `.markdownlint.jsonc`, `cspell.json`, `.gitleaks.toml`, `.shellcheckrc` and `.editorconfig` (shfmt). The tools themselves come from the Nix dev shell (`.dev/flake.nix`; `nix develop ./.dev#lint` has just the lint tools), so their versions follow `.dev/flake.lock`.
 
-| Mode            | Make target          | Description                                                    | Fix Supported            |
-| :-------------- | :------------------- | :------------------------------------------------------------- | :----------------------- |
-| `all`           | `lint`               | Executes all static analysis suites                            | Yes (`make fmt`)         |
-| `terraform`     | `lint-terraform`     | `terraform fmt -check -recursive` over the repository          | Yes (`fmt-terraform`)    |
-| `actionlint`    | `lint-actionlint`    | Validates GitHub Actions workflow YAML files                   | No                       |
-| `eslint`        | `lint-scripts`       | Lints JavaScript and MJS files                                 | No                       |
-| `shellcheck`    | `lint-shellcheck`    | Lints the shell scripts git tracks, and `.envrc`               | No                       |
-| `shfmt`         | `lint-shfmt`         | Validates shell script layout (options in `.editorconfig`)     | Yes (`fmt-shfmt`)        |
-| `prettier`      | `lint-prettier`      | Checks the formatting of JS, TS, JSON, YAML and Markdown files | Yes (`fmt-prettier`)     |
-| `markdownlint`  | `lint-markdownlint`  | Enforces Markdown structure rules                              | Yes (`fmt-markdownlint`) |
-| `golangci-lint` | `lint-golangci-lint` | Go static analysis of the root module                          | Yes (`fmt-go`)           |
-| `tests`         | `lint-tests`         | Go static analysis of the `test/` module (with the `e2e` tag)  | No                       |
-| `gitleaks`      | `lint-gitleaks`      | Scans the working tree for hardcoded credentials               | No                       |
-| `cspell`        | `lint-cspell`        | Verifies spelling against `.cspell/project-words.txt`          | No                       |
+| Mode            | Make target          | Description                                                      | Fix Supported            |
+| :-------------- | :------------------- | :--------------------------------------------------------------- | :----------------------- |
+| `all`           | `lint`               | Executes all static analysis suites                              | Yes (`make fmt`)         |
+| `terraform`     | `lint-terraform`     | `terraform fmt -check` over the Terraform files git would commit | Yes (`fmt-terraform`)    |
+| `actionlint`    | `lint-actionlint`    | Validates GitHub Actions workflow YAML files                     | No                       |
+| `eslint`        | `lint-scripts`       | Lints JavaScript and MJS files                                   | No                       |
+| `shellcheck`    | `lint-shellcheck`    | Lints the shell scripts git tracks, and `.envrc`                 | No                       |
+| `shfmt`         | `lint-shfmt`         | Validates shell script layout (options in `.editorconfig`)       | Yes (`fmt-shfmt`)        |
+| `prettier`      | `lint-prettier`      | Checks the formatting of JS, TS, JSON, YAML and Markdown files   | Yes (`fmt-prettier`)     |
+| `markdownlint`  | `lint-markdownlint`  | Enforces Markdown structure rules                                | Yes (`fmt-markdownlint`) |
+| `golangci-lint` | `lint-golangci-lint` | Go static analysis of the root module                            | Yes (`fmt-go`)           |
+| `tests`         | `lint-tests`         | Go static analysis of the `test/` module (with the `e2e` tag)    | No                       |
+| `gitleaks`      | `lint-gitleaks`      | Scans the files git would commit for hardcoded credentials       | No                       |
+| `cspell`        | `lint-cspell`        | Verifies spelling against `.cspell/project-words.txt`            | No                       |
+
+The suites check only the files git would commit: tracked or new, but not gitignored. That is what CI's checkout has, so a local run reports what CI reports, and gitignored notes or secrets (like `plans/current.md` or `infra/github/release_app.auto.tfvars.json`) never fail it. Prettier and cspell read `.gitignore` themselves. The markdownlint, terraform, shellcheck and shfmt targets get the file list from git, and gitleaks scans a copy of those files. ESLint keeps its own `ignores` in `eslint.config.js`, which cover the gitignored JavaScript (`node_modules`, `dist`).
 
 ## Test Suites (`test.js`)
 

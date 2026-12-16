@@ -159,6 +159,7 @@ textwithc
 tfplugindocs
 tfprotov
 tfsdk
+tftest
 tftypes
 trachier
 triaging
