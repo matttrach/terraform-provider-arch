@@ -76,6 +76,7 @@ test/
 | `TestAdapterS3ImageMetadata` (`adapter/s3_image_metadata`) | `adapter_s3_image_metadata` | typescript | none: `arch_project` scaffolds the target |
 | `TestAdapterS3ImageTransform` (`adapter/s3_image_transform`) | `adapter_s3_image_transform` | typescript | none: `arch_project` scaffolds the target |
 | `TestAdapterCodeBuildTrigger` (`adapter/codebuild_trigger`) | `adapter_codebuild_trigger` | typescript | none: `arch_project` scaffolds the target |
+| `TestPresenterSite` (`presenter/site`) | `presenter_site` | typescript | none: `arch_project` scaffolds the target |
 | `TestCompositionRootBasic` (`composition_root/basic`) | `composition_root_basic` | go | `go_target` |
 | `TestCompositionRootTypescript` (`composition_root/typescript`) | `composition_root_basic` | typescript | `ts_target` |
 | `TestCompositionRootCLI` (`composition_root/cli`) | `composition_root_cli` | typescript | none: `arch_project` scaffolds the target |
@@ -96,6 +97,7 @@ test/
 | `TestMultiRepoAliases` (`multi_repo/aliases`) | `multi_repo` | go, typescript | `go_target`, `ts_target` |
 | `TestMultiRepoMonorepo` (`multi_repo/monorepo`) | `multi_repo` | go | `go_target` |
 | `TestMultiRepoCrossRepo` (`multi_repo/cross_repo`) | `cross_repo` | go | `go_target` (twice) |
+| `TestBirdSiteSourceHasNoLogic` (`e2e/site_source_test.go`, no build tag) | none: reads `bird_photography`'s site source | n/a | none |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
 The adapter tests also check that the adapter builds on `Unimplemented<Port>` and declares it implements its port.
@@ -111,6 +113,8 @@ The s3_image_transform adapter test checks the adapter signs S3 requests with `n
 
 The codebuild_trigger adapter test checks the adapter signs CodeBuild requests with `node:crypto`, checks the configured number of recent builds before it starts one, has a generated spec and that the `environment` output names its project variable, and runs the project suite, whose spec covers a running build, a started build, the account's build limit and a known-answer test of the signature. It removes the kind and checks the adapter is a stub again, the spec is removed, the environment is null, the suite still passes and the plan is empty.
 
+The presenter site test checks the presenter has a method per view, `fromSource` and the `galleryPresenter` object, that it owns the class, the object and its generated spec, and runs the project suite. It then imports the presenter with plain node from a directory holding a `photos.json`, as a site's build would, and checks the photo pages (sorted by title, with route params, numbers, joined keywords and `ImageObject` JSON-LD), the grouped species page, the sitemap and robots.txt. It runs it again over a `photos.json` with a record missing a required value and one that isn't a number, and checks node fails with the presenter's error naming the record and both values. It removes the source and checks `fromSource` and the object are removed, the suite still passes and the plan is empty, and that destroy leaves the target empty.
+
 The lambda_s3_event composition root test drives the generated handler, and then its esbuild bundle with plain node, with S3 event notifications against a fake DynamoDB endpoint (`AWS_ENDPOINT_URL_DYNAMODB`). It checks that the `aws_dynamodb_repository` adapter sends a signed `PutItem` of the map literal item, with the record's key URL decoded, that a record failing an invariant is skipped, and that a failed write makes the handler throw after the other records. It also checks the `environment` output, runs the project suite, and checks that a second plan is empty and destroy leaves the target empty.
 The project test starts from a target directory that doesn't exist and checks that destroy leaves it empty.
 The entity fields test checks the generated fields, runs the project suite (which type checks the entities), then adds a field and checks the entity is regenerated in place with an empty plan after.
@@ -122,6 +126,7 @@ The dependency rule test adds a hand-written domain file that imports `adapters/
 The invariants test checks that the use case file declares the `<Name>Input` type with its predicates and validate method, and that the test file holds the input test. The target suite runs that test, so a generated predicate that disagrees with CEL on any scenario fails the test.
 The edge test checks that the use case test holds a case for each core scenario and each edge scenario, bound to the spec by `edge_lock_id`. The target suite runs them all.
 The behavior spec rules test checks that passing CEL rules give a stable `spec_lock_id`, and that a false or invalid rule fails the plan.
+The bird site source test guards the thin templates: every script under the bird example's `application/site/src` may only hold comments, imports and `export const X = y.z;` re-exports, and no Astro frontmatter may declare a function (`function` or `=>`). The generated `SitePresenter` computes what the pages print. `TestSiteSourceGuard` checks the guard catches what the site used to have.
 The cross repo test copies `go_target` twice: once as the billing repository, which gets the port, and once as the payments repository, whose `go.mod` replaces the billing module with the relative path `../billing`. It checks that the adapter and use case generated into payments import the port from the billing module, that staging verification resolves the relative replacement, and that the payments `go.mod` is left as it was.
 
 ### Adding a test

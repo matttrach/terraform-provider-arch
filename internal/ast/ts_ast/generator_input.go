@@ -250,6 +250,9 @@ var tsStringMethods = map[ir.Op]string{
 type tsRenderer struct {
 	// recv holds the inputs: "this" when empty.
 	recv string
+	// inputs, when set, maps each input to its TypeScript source instead, as presenters render
+	// their entity's fields; an input it doesn't hold is an error.
+	inputs map[string]string
 	// vars maps each step bound so far to the variable holding its result.
 	vars map[string]string
 	// err is set when an expression holds an operation the renderer doesn't know, or a step
@@ -291,6 +294,14 @@ func (r *tsRenderer) expr(e ir.Expr) (string, int) {
 		return s, tsPrecPrimary
 	case ir.OpInput:
 		name, _ := e.Value.(string)
+		if r.inputs != nil {
+			src, ok := r.inputs[name]
+			if !ok {
+				r.err = fmt.Errorf("input %q is not declared", name)
+				return "undefined", tsPrecPrimary
+			}
+			return src, tsPrecPrimary
+		}
 		recv := r.recv
 		if recv == "" {
 			recv = "this"
@@ -326,9 +337,22 @@ func (r *tsRenderer) expr(e ir.Expr) (string, int) {
 		}
 		return parts[0] + " ? " + parts[1] + " : " + parts[2], tsPrecCond
 	case ir.OpSize:
+		s, prec := r.expr(e.Args[0])
+		if e.Args[0].Type == ir.TypeStringList {
+			if prec < tsPrecPrimary {
+				s = "(" + s + ")"
+			}
+			return s + ".length", tsPrecPrimary
+		}
 		// Spreading a string iterates its code points, which is what CEL's size counts.
-		s, _ := r.expr(e.Args[0])
 		return "[..." + s + "].length", tsPrecPrimary
+	case ir.OpJoin:
+		list, prec := r.expr(e.Args[0])
+		if prec < tsPrecPrimary {
+			list = "(" + list + ")"
+		}
+		sep, _ := r.expr(e.Args[1])
+		return list + ".join(" + sep + ")", tsPrecPrimary
 	case ir.OpIn:
 		elem, _ := r.expr(e.Args[0])
 		items := make([]string, 0, len(e.Args)-1)

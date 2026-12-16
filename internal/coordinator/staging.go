@@ -107,7 +107,7 @@ func newStagingWorkspace(originalPath string, buildRoot func(target string) (str
 
 // typeScriptLayers are the target directories generated TypeScript lives in. Only type errors
 // there fail verification; the rest of the target is left to its own tooling.
-var typeScriptLayers = []string{"domain", "application", "adapters", "app"}
+var typeScriptLayers = []string{"domain", "application", "adapters", "presenters", "app"}
 
 // Verify runs tests inside the staging workspace to ensure changes are valid.
 // The dependency rule is checked first, so a layer that imports outward fails even when it

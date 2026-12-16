@@ -1,12 +1,13 @@
 ---
 // The page shell every page shares, with the search bar at the top. Pagefind indexes the main
 // content of each page after the build and publishes its index and search UI under /pagefind/.
+// Each page passes its canonical address, which SitePresenter gives.
 interface Props {
   title: string;
   description?: string;
+  canonical: string;
 }
-const { title, description } = Astro.props;
-const canonical = new URL(Astro.url.pathname, Astro.site);
+const { title, description, canonical } = Astro.props;
 ---
 
 <!doctype html>

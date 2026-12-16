@@ -1,0 +1,36 @@
+---
+// A photo page, /birds/<species_slug>/<photo_id>/: the photo at full size, with its description
+// and keywords, and ImageObject structured data so search engines can index the image.
+// SitePresenter gives a page per photo, as getStaticPaths returns them, with the structured data
+// as JSON that can't close the script element.
+import Layout from "../../../Layout.astro";
+import { sitePresenter } from "../../../presenter.mjs";
+
+export const getStaticPaths = sitePresenter.photoPages;
+
+const {
+  title,
+  description,
+  canonical,
+  imageSrc,
+  imageWidth,
+  imageHeight,
+  imageAlt,
+  speciesHref,
+  speciesName,
+  keywords,
+  jsonLd,
+} = Astro.props;
+---
+
+<Layout title={title} description={description} canonical={canonical}>
+  <script slot="head" type="application/ld+json" is:inline set:html={jsonLd} />
+  <figure>
+    <img src={imageSrc} width={imageWidth} height={imageHeight} alt={imageAlt} />
+    <figcaption>
+      {description && <p>{description}</p>}
+      <a href={speciesHref}>{speciesName}</a>
+      {keywords && <p data-pagefind-weight="2">{keywords}</p>}
+    </figcaption>
+  </figure>
+</Layout>

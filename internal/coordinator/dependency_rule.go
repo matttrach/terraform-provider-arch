@@ -19,7 +19,7 @@ import (
 
 // ruledLayers are the target directories whose imports the dependency rule restricts. The
 // composition root (cmd/ or app/) may import every layer, so it is not scanned.
-var ruledLayers = []string{"domain", "application", "adapters"}
+var ruledLayers = []string{"domain", "application", "adapters", "presenters"}
 
 // checkDependencyRule fails when a production source file in the layers imports an outer layer.
 // Test files are skipped: they may reach outward to set up fakes and fixtures.

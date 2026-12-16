@@ -13,11 +13,13 @@ import (
 )
 
 // layerDepth orders the Clean Architecture layers from the inside out. A layer may depend only on
-// layers at its own depth or deeper. cmd (Go) and app (TypeScript) are the composition root.
+// layers at its own depth or deeper. adapters and presenters (TypeScript) are both interface
+// adapters; cmd (Go) and app (TypeScript) are the composition root.
 var layerDepth = map[string]int{
 	"domain":      0,
 	"application": 1,
 	"adapters":    2,
+	"presenters":  2,
 	"cmd":         3,
 	"app":         3,
 }

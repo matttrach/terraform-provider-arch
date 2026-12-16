@@ -287,6 +287,9 @@ var unaryOps = map[string]ir.Op{
 	overloads.NegateDouble:   ir.OpNeg,
 	overloads.SizeString:     ir.OpSize,
 	overloads.SizeStringInst: ir.OpSize,
+	overloads.SizeList:       ir.OpSize,
+	overloads.SizeListInst:   ir.OpSize,
+	overloadJoin:             ir.OpJoin,
 }
 
 var binaryOps = map[string]ir.Op{
@@ -312,6 +315,7 @@ var binaryOps = map[string]ir.Op{
 	overloads.StartsWithString:    ir.OpStartsWith,
 	overloads.EndsWithString:      ir.OpEndsWith,
 	overloads.ContainsString:      ir.OpContains,
+	overloadJoinString:            ir.OpJoin,
 }
 
 // unsupportedOperators are rejected before their operands, because their CEL semantics
@@ -340,6 +344,13 @@ func (t *translator) expr(e celast.Expr) (ir.Expr, error) {
 	case celast.StructKind:
 		return ir.Expr{}, fmt.Errorf("messages are not supported in invariants")
 	case celast.SelectKind:
+		// A presenter declares its entity's fields as qualified variables, such as photo.title,
+		// which the checker resolves to the variable. Invariants declare none.
+		if ref, ok := t.ast.ReferenceMap()[e.ID()]; ok && ref.Name != "" {
+			if typ, ok := t.inputs[ref.Name]; ok {
+				return ir.Expr{Op: ir.OpInput, Type: typ, Value: ref.Name}, nil
+			}
+		}
 		return ir.Expr{}, fmt.Errorf("field selection and has() are not supported in invariants")
 	case celast.ComprehensionKind:
 		return ir.Expr{}, fmt.Errorf("macros such as all, exists, exists_one, map and filter are not supported in invariants")
@@ -447,6 +458,15 @@ func (t *translator) call(e celast.Expr) (ir.Expr, error) {
 			return ir.Expr{}, fmt.Errorf("the %s operator is not supported on these values in invariants", symbol)
 		}
 		return ir.Expr{}, fmt.Errorf("function %s is not supported in invariants", fn)
+	}
+	for _, arg := range args {
+		// Only presenters declare lists, and only join and size take them.
+		if arg.Type == ir.TypeStringList && op != ir.OpJoin && op != ir.OpSize {
+			return ir.Expr{}, fmt.Errorf("lists are only supported as the receiver of join or the argument of size")
+		}
+	}
+	if op == ir.OpJoin && len(args) == 1 {
+		args = append(args, ir.Expr{Op: ir.OpLiteral, Type: ir.TypeString, Value: ""})
 	}
 	if (op == ir.OpEq || op == ir.OpNe) && args[0].Type != args[1].Type {
 		// Unreachable without dyn values: the checker only allows equality between the same types.

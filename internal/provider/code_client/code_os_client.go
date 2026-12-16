@@ -232,6 +232,34 @@ func (c *OsCodeClient) WriteUseCaseTest(path string, language string, uc *ir.Use
 	return nil
 }
 
+func (c *OsCodeClient) WritePresenter(path string, language string, presenter ir.Presenter) error {
+	if language != "typescript" {
+		return fmt.Errorf("presenters are TypeScript only; presenter %s is %s", presenter.Name, language)
+	}
+	if err := ensureDir(path); err != nil {
+		return err
+	}
+	// The const object is removed even without a source, so dropping the source drops it too.
+	symbols := []string{presenter.Name, ir.PresenterConstName(presenter.Name)}
+	if err := upsertTS(path, symbols, func() error { return ts_ast.GeneratePresenter(path, presenter) }); err != nil {
+		return fmt.Errorf("TS AST error: %w", err)
+	}
+	return nil
+}
+
+func (c *OsCodeClient) WritePresenterTest(path string, language string, presenter ir.Presenter) error {
+	if language != "typescript" {
+		return fmt.Errorf("presenters are TypeScript only; presenter %s is %s", presenter.Name, language)
+	}
+	if err := ensureDir(path); err != nil {
+		return err
+	}
+	if err := upsertTS(path, []string{presenter.Name}, func() error { return ts_ast.GeneratePresenterTest(path, presenter) }); err != nil {
+		return fmt.Errorf("TS AST test error: %w", err)
+	}
+	return nil
+}
+
 func (c *OsCodeClient) WriteAdapterTest(path string, language string, adapter ir.Adapter) error {
 	if language != "typescript" {
 		return fmt.Errorf("adapter kinds are TypeScript only; adapter %s is %s", adapter.Name, language)

@@ -1,0 +1,30 @@
+---
+// The home page: one tile per species, with its first photo. SitePresenter, which the
+// application module generates and bundles into ../presenter.mjs, gives what it prints.
+import Layout from "../Layout.astro";
+import { sitePresenter } from "../presenter.mjs";
+
+const { title, description, canonical } = sitePresenter.home();
+const tiles = sitePresenter.speciesTiles();
+---
+
+<Layout title={title} description={description} canonical={canonical}>
+  <ul class="grid">
+    {
+      tiles.map((tile) => (
+        <li>
+          <a href={tile.href}>
+            <img
+              src={tile.imageSrc}
+              width={tile.imageWidth}
+              height={tile.imageHeight}
+              alt={tile.imageAlt}
+              loading="lazy"
+            />
+            <span>{tile.name}</span>
+          </a>
+        </li>
+      ))
+    }
+  </ul>
+</Layout>

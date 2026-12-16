@@ -101,6 +101,7 @@ func TestStagingWorkspace_VerifyChecksTypeScriptDependencyRule(t *testing.T) {
 	writeFiles(t, sw.StagingPath, map[string]string{
 		"domain/refunds/Leak.ts": "import type { Row } from \"../../adapters/RefundSQL.js\";\nexport type Leak = Row;\n",
 		"adapters/Bootstrap.ts":  "export async function boot() {\n  return import(\"../app/RefundsAPI.js\");\n}\n",
+		"presenters/Site.ts":     "import type { Api } from \"../app/RefundsAPI.js\";\nexport type Site = Api;\n",
 	})
 	err := sw.Verify("typescript")
 	if err == nil {
@@ -110,6 +111,7 @@ func TestStagingWorkspace_VerifyChecksTypeScriptDependencyRule(t *testing.T) {
 		"shadow staging dependency rule failed",
 		"domain/refunds/Leak.ts imports adapters/RefundSQL.js: domain must not depend on adapters",
 		"adapters/Bootstrap.ts imports app/RefundsAPI.js: adapters must not depend on app",
+		"presenters/Site.ts imports app/RefundsAPI.js: presenters must not depend on app",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("expected the error to contain %q, got: %v", want, err)
