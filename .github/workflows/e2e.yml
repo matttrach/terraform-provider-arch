@@ -44,6 +44,11 @@ jobs:
   e2e:
     name: "E2E: bird_photography"
     runs-on: ubuntu-latest
+    # Like the jobs of test.yml: nix-run.sh runs each command as the image's suse user in the e2e
+    # shell of .github/workflows/flake.nix, which has Go, Node.js, Terraform, the AWS CLI, jq and
+    # Chromium for Playwright, so tool versions follow its flake.lock.
+    container:
+      image: ghcr.io/rancher/ci-image/nix:20260603-18
     # The test step has 75 minutes, CloudFront deletes can take 20 more, and the rest is setup.
     timeout-minutes: 150
     environment:
@@ -60,6 +65,12 @@ jobs:
       E2E_HOSTED_ZONE_NAME: ${{ vars.E2E_HOSTED_ZONE_NAME }}
       E2E_PERMISSIONS_BOUNDARY_ARN: ${{ vars.AWS_E2E_PERMISSIONS_BOUNDARY_ARN }}
       E2E_IAM_PATH: /arch-e2e/
+      NIX_FLAKE_DIR: .github/workflows
+      NIX_DEV_SHELL: e2e
+      # The Go caches, set explicitly so they don't depend on the HOME that nix-run.sh's sudo -E
+      # passes on. The nix-go-cache action keeps them between runs.
+      GOMODCACHE: /home/suse/go/pkg/mod
+      GOCACHE: /home/suse/.cache/go-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,41 +84,36 @@ jobs:
         if: inputs.merge != ''
         env:
           MERGE: ${{ inputs.merge }}
+          # Runs as the container's root, before nix-run.sh hands the checkout to suse, but the
+          # checkout's directory belongs to the runner's user, which git refuses without this.
+          # Only for this step: checkout's own safe.directory setting doesn't outlast it.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: "*"
         run: |
           git fetch --no-tags origin "$MERGE"
           git -c user.name="github-actions[bot]" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             merge --no-ff --no-edit "$MERGE"
           git log --oneline -3
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/nix-go-cache
         with:
-          go-version-file: "go.mod"
-          cache: true
-      # The TS sidecar and the generated TypeScript application are built with npm, and the
-      # upload page test drives Chromium with the Playwright of test/e2e/testdata.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: |
-            internal/ast/ts_ast/sidecar/package-lock.json
-            test/e2e/testdata/package-lock.json
-      - run: npm ci --prefix test/e2e/testdata
-      # The browser is keyed by the lockfile, which pins Playwright and so its Chromium build.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('test/e2e/testdata/package-lock.json') }}
-      # Skips the download when the cache has the browser, but always installs its system
-      # libraries, which the cache doesn't hold.
-      - run: npx --prefix test/e2e/testdata playwright install --with-deps --only-shell --no-progress chromium
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: "1.17.*"
-          terraform_wrapper: false
-      - run: go mod download
-      # Build before getting credentials, so a broken build fails without touching AWS.
-      - run: make build
+          shell: e2e
+      # The upload page test saves its screenshot and trace under $RUNNER_TEMP/playwright on
+      # failure, as suse. The upload step reads the container's path from PLAYWRIGHT_DIR: the
+      # runner.temp expression can give the host's path in a container job.
+      - name: Prepare the Playwright artifact directory
+        run: |
+          mkdir -p "$RUNNER_TEMP/playwright"
+          chown suse:suse "$RUNNER_TEMP/playwright"
+          chmod a+x "$RUNNER_TEMP"
+          echo "PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright" >> "$GITHUB_ENV"
+      # The upload page test drives Chromium with the Playwright of test/e2e/testdata, whose
+      # version matches the e2e shell's browser, so it never downloads one.
+      - run: .github/workflows/scripts/nix-run.sh npm ci --prefix test/e2e/testdata
+      # Build before getting credentials, so a broken build fails without touching AWS. It builds
+      # the TS sidecar with npm too.
+      - run: .github/workflows/scripts/nix-run.sh make build
 
       - name: Configure AWS credentials
         id: aws
@@ -120,9 +126,10 @@ jobs:
           role-duration-seconds: 10800
 
       # The test destroys what it created when it ends, and keeps its state under
-      # test/data/<run id> when the destroy fails, for the next step.
+      # test/data/<run id> when the destroy fails, for the next step. The credentials reach the
+      # test as the AWS_* variables configure-aws-credentials sets, which sudo -E passes to suse.
       - name: Run the e2e tests
-        run: make teste2e
+        run: .github/workflows/scripts/nix-run.sh make teste2e
         timeout-minutes: 75
 
       # The upload page test leaves a screenshot and a trace here when it fails. Open the trace
@@ -132,36 +139,21 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-${{ env.E2E_RUN_ID }}
-          path: ${{ runner.temp }}/playwright
+          path: ${{ env.PLAYWRIGHT_DIR }}
           if-no-files-found: ignore
           retention-days: 7
 
       # Retries the destroy for any state the test left behind, e.g. because it timed out.
       - name: Destroy leftover state
         if: always() && steps.aws.outcome == 'success'
-        env:
-          TF_IN_AUTOMATION: "1"
-          TF_CLI_CONFIG_FILE: ${{ github.workspace }}/test/.terraformrc
-        run: |
-          shopt -s nullglob
-          # test/.terraformrc points at ../../../bin, relative to the example directory.
-          cd examples/use-cases/bird_photography
-          rc=0
-          for d in "$GITHUB_WORKSPACE"/test/data/*/; do
-            d="${d%/}"
-            [[ -f "$d/tfstate" && -f "$d/terraform.tfvars.json" ]] || continue
-            echo "==> Destroying $d"
-            export TF_DATA_DIR="$d"
-            terraform init -input=false -no-color -backend-config="path=$d/tfstate" || { rc=1; continue; }
-            terraform destroy -auto-approve -input=false -no-color -var-file="$d/terraform.tfvars.json" || rc=1
-          done
-          exit "$rc"
+        run: .github/workflows/scripts/nix-run.sh bash .github/workflows/scripts/e2e-destroy.sh
 
       # The safety net: deletes anything of this run that is still there, and anything of an
       # older run that died before destroying. It fails the job if it can't delete something.
       - name: Sweep leftover resources
         if: always() && steps.aws.outcome == 'success'
         run: >-
+          .github/workflows/scripts/nix-run.sh
           bash .github/workflows/scripts/e2e-sweep.sh
           --apply
           --run-id "$E2E_RUN_ID"

@@ -108,6 +108,22 @@
         accTf116Packages = basePackages ++ testTools ++ [ terraform-1-16 ];
         accTf117Packages = basePackages ++ testTools ++ [ terraform-1-17 ];
 
+        # make teste2e and the E2E workflow's cleanup: the bird example's site_build runs
+        # `aws codebuild start-build`, and the sweeper (scripts/e2e-sweep.sh) needs the AWS CLI
+        # and jq. The upload page test drives Chromium with the Playwright of test/e2e/testdata,
+        # whose npm pin must match playwright-driver's version here, so it finds this browser.
+        # Only the headless shell, which Playwright launches for headless Chromium.
+        playwrightBrowsers = pkgs.playwright-driver.browsers.override {
+          withChromium = false;
+          withFirefox = false;
+          withWebkit = false;
+          withFfmpeg = false;
+        };
+        e2ePackages = basePackages ++ [ terraform-1-17 ] ++ (with pkgs; [
+          awscli2
+          jq
+        ]);
+
         mkShellPackage = name: paths: pkgs.symlinkJoin {
           name = "${name}-shell-package";
           paths = [
@@ -128,17 +144,29 @@
         testShellPackage = mkShellPackage "test" testPackages;
         accTf116ShellPackage = mkShellPackage "acc-tf-1-16" accTf116Packages;
         accTf117ShellPackage = mkShellPackage "acc-tf-1-17" accTf117Packages;
+        e2eShellPackage = mkShellPackage "e2e" e2ePackages;
         in
         {
           packages.lint = lintShellPackage;
           packages.test = testShellPackage;
           packages.acc-tf-1-16 = accTf116ShellPackage;
           packages.acc-tf-1-17 = accTf117ShellPackage;
+          packages.e2e = e2eShellPackage;
 
           devShells.lint = mkCiShell lintShellPackage;
           devShells.test = mkCiShell testShellPackage;
           devShells.acc-tf-1-16 = mkCiShell accTf116ShellPackage;
           devShells.acc-tf-1-17 = mkCiShell accTf117ShellPackage;
+          # Playwright takes its browsers from the Nix store instead of downloading them, and
+          # skips its host library check, which doesn't apply to Nix-built browsers. Unlike
+          # nixpkgs' full Chromium, the headless shell isn't wrapped with a fontconfig file, and
+          # it aborts on Linux when it renders text without one, so the shell sets it.
+          devShells.e2e = (mkCiShell e2eShellPackage).overrideAttrs {
+            PLAYWRIGHT_BROWSERS_PATH = "${playwrightBrowsers}";
+            PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
+            PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+            FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+          };
         }
       );
 }
