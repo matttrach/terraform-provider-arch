@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.17.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.16.0...v0.17.0) (2026-12-16)
+
+
+### Features
+
+* add the arch_presenter resource (M26c) ([#66](https://github.com/matttrach/terraform-provider-arch/issues/66)) ([e24b4cb](https://github.com/matttrach/terraform-provider-arch/commit/e24b4cbb43895af939c202a1c90d277e7b2a08c2))
+* record checks (M26d) ([#69](https://github.com/matttrach/terraform-provider-arch/issues/69)) ([9631ce3](https://github.com/matttrach/terraform-provider-arch/commit/9631ce35e5bdd0850fe22b8dba29003922a43ec2))
+
 ## [0.16.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.15.0...v0.16.0) (2026-12-05)
 
 
