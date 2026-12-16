@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.17.0...v0.18.0) (2026-12-16)
+
+
+### Features
+
+* add a browser entry to composition roots (M27b) ([#77](https://github.com/matttrach/terraform-provider-arch/issues/77)) ([1a09f35](https://github.com/matttrach/terraform-provider-arch/commit/1a09f353495e171db8c5fd59b91f82ba44ee2873))
+* add the aws_cognito_srp adapter kind (M27c) ([#80](https://github.com/matttrach/terraform-provider-arch/issues/80)) ([727489c](https://github.com/matttrach/terraform-provider-arch/commit/727489c017e3d6c1aaa74b94aa60a8ca4f9fed86))
+
 ## [0.17.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.16.0...v0.17.0) (2026-12-16)
 
 
