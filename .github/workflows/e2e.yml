@@ -83,12 +83,24 @@ jobs:
         with:
           go-version-file: "go.mod"
           cache: true
-      # The TS sidecar and the generated TypeScript application are built with npm.
+      # The TS sidecar and the generated TypeScript application are built with npm, and the
+      # upload page test drives Chromium with the Playwright of test/e2e/testdata.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: internal/ast/ts_ast/sidecar/package-lock.json
+          cache-dependency-path: |
+            internal/ast/ts_ast/sidecar/package-lock.json
+            test/e2e/testdata/package-lock.json
+      - run: npm ci --prefix test/e2e/testdata
+      # The browser is keyed by the lockfile, which pins Playwright and so its Chromium build.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('test/e2e/testdata/package-lock.json') }}
+      # Skips the download when the cache has the browser, but always installs its system
+      # libraries, which the cache doesn't hold.
+      - run: npx --prefix test/e2e/testdata playwright install --with-deps --only-shell --no-progress chromium
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "1.17.*"
@@ -112,6 +124,17 @@ jobs:
       - name: Run the e2e tests
         run: make teste2e
         timeout-minutes: 75
+
+      # The upload page test leaves a screenshot and a trace here when it fails. Open the trace
+      # with `npx playwright show-trace`.
+      - name: Upload the Playwright screenshot and trace
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-${{ env.E2E_RUN_ID }}
+          path: ${{ runner.temp }}/playwright
+          if-no-files-found: ignore
+          retention-days: 7
 
       # Retries the destroy for any state the test left behind, e.g. because it timed out.
       - name: Destroy leftover state

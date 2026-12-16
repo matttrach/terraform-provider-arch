@@ -40,6 +40,7 @@ report.json
 *.winfile eol=crlf
 */node_modules
 /node_modules
+test/e2e/testdata/node_modules
 plans/testing-strategy.md
 .agents/tmp/**
 .agents/tmp

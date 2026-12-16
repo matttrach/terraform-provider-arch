@@ -1,0 +1,8 @@
+{
+  "name": "arch-e2e-testdata",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.66.0"
+  }
+}
