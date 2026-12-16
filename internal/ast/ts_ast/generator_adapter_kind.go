@@ -121,7 +121,8 @@ export class $NAME extends $BASE {
     constructor(env: Readonly<Record<string, string | undefined>> = process.env, fetchFn: typeof fetch = fetch) {
         super();
         this.#env = env;
-        this.#fetch = fetchFn;
+        // A browser's fetch throws "Illegal invocation" when called as a method, as this.#fetch(...) is.
+        this.#fetch = (...args: Parameters<typeof fetch>) => fetchFn(...args);
     }
 
     /** get resolves to the body of GET path, or to undefined on a 404. */
@@ -172,7 +173,10 @@ const httpJSONSpecTS = `describe("$NAME", () => {
     // fake answers each request with the next response and records the requests.
     function fake(...responses: Response[]) {
         const requests: { url: string; init: RequestInit | undefined }[] = [];
-        const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        const fetchFn = async function (this: unknown, input: string | URL | Request, init?: RequestInit): Promise<Response> {
+            if (this !== undefined) {
+                throw new Error("fetch was called as a method, which a browser's fetch refuses");
+            }
             requests.push({ url: String(input), init });
             const response = responses.shift();
             if (response === undefined) {
