@@ -4,7 +4,7 @@ This document describes all static analysis modes, test suites, formatting tools
 
 ## Static Analysis Modes (`lint.js`)
 
-Each mode runs its `make lint-<mode>` target from `GNUmakefile` (`eslint` runs `lint-scripts`), and `all` runs `make lint`, which CI runs too. With `--fix`, `make fmt` (or the mode's `fmt-<target>`) runs first. The tools read their configuration from the repository root: `.golangci.yml`, `eslint.config.js`, `.prettierrc.json`, `.markdownlint.jsonc`, `cspell.json`, `.gitleaks.toml`, `.shellcheckrc` and `.editorconfig` (shfmt). The Node tools are pinned in `package.json`.
+Each mode runs its `make lint-<mode>` target from `GNUmakefile` (`eslint` runs `lint-scripts`), and `all` runs `make lint`, which CI runs too. With `--fix`, `make fmt` (or the mode's `fmt-<target>`) runs first. The tools read their configuration from the repository root: `.golangci.yml`, `eslint.config.js`, `.prettierrc.json`, `.markdownlint.jsonc`, `cspell.json`, `.gitleaks.toml`, `.shellcheckrc` and `.editorconfig` (shfmt). The tools themselves come from the Nix dev shell (`.dev/flake.nix`; `nix develop ./.dev#lint` has just the lint tools), so their versions follow `.dev/flake.lock`.
 
 | Mode            | Make target          | Description                                                    | Fix Supported            |
 | :-------------- | :------------------- | :------------------------------------------------------------- | :----------------------- |

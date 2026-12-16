@@ -37,25 +37,31 @@ jobs:
   # Every lint suite, through the same make targets as local runs (make lint): Go, formatting,
   # Markdown, spelling, secrets, shell scripts, Terraform and workflows. -k reports every
   # failing suite instead of stopping at the first. `make fmt` fixes the formatting ones.
+  # The tools come from the lint shell in .dev/flake.nix, so their versions follow flake.lock.
   lint:
     name: Lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
-          go-version-file: "go.mod"
-          cache: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          github_access_token: ${{ github.token }}
+      # The Nix store, so the lint shell isn't downloaded again until the flake changes.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          node-version: 24
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+          primary-key: nix-lint-${{ runner.os }}-${{ hashFiles('.dev/flake.nix', '.dev/flake.lock') }}
+          restore-prefixes-first-match: nix-lint-${{ runner.os }}-
+      # Go's build and module caches and golangci-lint's analysis cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          terraform_version: 1.17.2
-          terraform_wrapper: false
-      - run: bash .github/workflows/scripts/install-lint-tools.sh
-      - run: make -k lint
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/go/pkg/mod
+          key: go-lint-${{ runner.os }}-${{ hashFiles('**/go.sum', '.dev/flake.lock') }}
+          restore-keys: go-lint-${{ runner.os }}-
+      - run: nix develop ./.dev#lint --command make -k lint
 
   generate:
     runs-on: ubuntu-latest
