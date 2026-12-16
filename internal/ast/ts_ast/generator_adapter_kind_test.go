@@ -475,6 +475,112 @@ func TestGenerateAdapterCognitoSRP(t *testing.T) {
 	})
 }
 
+func TestGenerateAdapterS3PresignedUpload(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	port := ir.Port{Name: "PhotoSender", Domain: "uploads", Methods: []ir.Method{
+		method(t, "Send", "string", true, [2]string{"token", "string"}, [2]string{"file_name", "string"},
+			[2]string{"content_type", "string"}, [2]string{"file_url", "string"}),
+	}}
+	adapter := ir.Adapter{Name: "OriginalsSender", Port: port.Name, Domain: port.Domain, Type: "s3", Kind: kinds.AWSS3PresignedUpload}
+	root := kindTarget(t, port, adapter)
+	src := readFile(t, filepath.Join(root, "adapters", "OriginalsSender.ts"))
+	spec := func(t *testing.T, dir string) string {
+		t.Helper()
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/OriginalsSender.spec.ts")
+		cmd.Dir = dir
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	t.Run("Generates a working adapter", func(t *testing.T) {
+		for _, want := range []string{
+			"export class OriginalsSender extends UnimplementedPhotoSender {",
+			`static readonly environment: readonly string[] = ["ORIGINALS_SENDER_SIGNER_URL"];`,
+			"override async send(token: string, fileName: string, contentType: string, fileUrl: string): Promise<string | undefined> {",
+			"AbortSignal.timeout(120000)",
+			`form.append("file", file, fileName);`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+		if strings.Contains(src, `"node:`) || strings.Contains(src, "Buffer.") || strings.Contains(src, "process.env[") {
+			t.Errorf("expected an adapter that runs in browsers:\n%s", src)
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		if diagnostics := typeCheckDiagnostics(t, root); diagnostics != "" {
+			t.Errorf("expected no diagnostics, got:\n%s\n%s", diagnostics, src)
+		}
+	})
+
+	t.Run("The generated spec passes", func(t *testing.T) {
+		if out := spec(t, root); !strings.Contains(out, "# pass 10") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 10 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "OriginalsSender.spec.ts")))
+		}
+	})
+
+	// Each mutation is a mistake an upload makes; the spec catches it.
+	for name, mutation := range map[string][2]string{
+		"The spec catches the file before the fields": {
+			"        for (const [name, value] of Object.entries(fields)) {\n            form.append(name, value);\n        }\n        form.append(\"file\", file, fileName);",
+			"        form.append(\"file\", file, fileName);\n        for (const [name, value] of Object.entries(fields)) {\n            form.append(name, value);\n        }",
+		},
+		"The spec catches a rejected 401":         {"if (response.status === 401) {\n            return undefined;", "if (response.status === 401) {\n            throw new Error(\"401\");"},
+		"The spec catches a missing bearer token": {`authorization: "Bearer " + token`, `authorization: token`},
+		"The spec catches an ignored S3 error":    {"if (response.status === 204 || response.status === 201) {", "if (response.status !== 0) {"},
+		"The spec catches an unmapped timeout":    {`error.name === "TimeoutError") {` + "\n                throw new Error", `error.name === "Timeout") {` + "\n                throw new Error"},
+		"The spec catches a missing signal":       {"{ method: \"POST\", body: form, signal }", "{ method: \"POST\", body: form }"},
+		"The spec catches the wrong key":          {`return signed.fields["key"];`, `return fileName;`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broken := strings.Replace(src, mutation[0], mutation[1], 1)
+			if broken == src {
+				t.Fatalf("%q was not found", mutation[0])
+			}
+			writeTarget(t, root, map[string]string{"adapters/OriginalsSender.ts": broken})
+			defer writeTarget(t, root, map[string]string{"adapters/OriginalsSender.ts": src})
+			if out := spec(t, root); strings.Contains(out, "# fail 0") {
+				t.Errorf("expected a failing test, got:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("Uses the configured timeout", func(t *testing.T) {
+		quick := adapter
+		quick.Config = map[string]string{"timeout_ms": "5000"}
+		quickRoot := kindTarget(t, port, quick)
+		got := readFile(t, filepath.Join(quickRoot, "adapters", "OriginalsSender.ts"))
+		if !strings.Contains(got, "AbortSignal.timeout(5000)") || !strings.Contains(got, "timed out after 5000 ms") {
+			t.Errorf("expected a 5000 ms timeout in:\n%s", got)
+		}
+		if out := spec(t, quickRoot); !strings.Contains(out, "# pass 10") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected the spec to pass, got:\n%s", out)
+		}
+	})
+
+	t.Run("Rejects an invalid config", func(t *testing.T) {
+		bad := adapter
+		bad.Config = map[string]string{"timeout_ms": "0"}
+		if err := ts_ast.GenerateAdapter(writeTS(t, ""), bad); err == nil || !strings.Contains(err.Error(), "timeout_ms") {
+			t.Errorf("expected a timeout_ms error, got %v", err)
+		}
+	})
+
+	t.Run("A port that declares a method differently fails the type check", func(t *testing.T) {
+		wrong := port
+		wrong.Methods = []ir.Method{method(t, "Send", "string", false, [2]string{"token", "string"}, [2]string{"file_name", "string"},
+			[2]string{"content_type", "string"}, [2]string{"file_url", "string"})}
+		if diagnostics := typeCheckDiagnostics(t, kindTarget(t, wrong, adapter)); !strings.Contains(diagnostics, "TS2416") {
+			t.Errorf("expected TS2416, got:\n%s", diagnostics)
+		}
+	})
+}
+
 func TestGenerateAdapterDynamoDBRepository(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not installed")
