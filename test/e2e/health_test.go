@@ -180,7 +180,6 @@ func TestBirdPhotography(t *testing.T) {
 		t.Fatal("The build started at apply didn't finish, so an upload's build can't be told apart")
 	}
 
-	uploaded := ""
 	t.Run("upload", func(t *testing.T) {
 		t.Run("rejects a request without a token", func(t *testing.T) {
 			status, body := postJSON(t, uploadsURL, "", `{"file_name":"horned-lark.jpg","content_type":"image/jpeg"}`)
@@ -197,7 +196,14 @@ func TestBirdPhotography(t *testing.T) {
 				t.Errorf("Expected 401, got %d: %s", status, body)
 			}
 		})
-		uploaded = testUpload(t, uploadsURL, signIn(t, region, clientID, signer))
+		testSigner(t, uploadsURL, signIn(t, region, clientID, signer))
+	})
+
+	// The uploader signs in on the upload page and uploads the JPEG from a browser, straight to
+	// the originals bucket.
+	uploaded := ""
+	t.Run("upload page", func(t *testing.T) {
+		uploaded = testUploadPage(t, uploadPageURL, signer)
 	})
 
 	// The originals bucket notifies the processor of the upload, which describes it from its
@@ -236,7 +242,7 @@ func TestBirdPhotography(t *testing.T) {
 		testSite(t, siteURL, images)
 	})
 
-	// Later milestones add their checks here (M27f: uploading through the upload page).
+	// Later milestones add their checks here.
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)
