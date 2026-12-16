@@ -202,3 +202,84 @@ func TestEditor_GenerateUseCaseScenarios_Runs(t *testing.T) {
 		}
 	})
 }
+
+// TestEditor_GenerateUseCaseScenariosWithChecks gives a check step's records as maps, and expects
+// the message of the failures.
+func TestEditor_GenerateUseCaseScenariosWithChecks(t *testing.T) {
+	uc, photo, upload := checksUseCase(t)
+	port := ir.Port{Name: "Records", Domain: "catalog", Methods: []ir.Method{uc.Steps[0].Method}}
+	good := map[string]string{"photo_id": "p1", "title": "Robin", "width": "10"}
+	values := map[string]any{"key": "uploads/a"}
+	uc.ScenarioCases = []ir.ScenarioCase{
+		{Scenario: "valid", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: good}}},
+		{Scenario: "untitled", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: map[string]string{"photo_id": "p1", "width": "10"}}},
+			ExpectKind: ir.FailInvalidInput, ExpectMessage: ir.CheckMessage("metadata", "Photo", "missing title")},
+		{Scenario: "present", Values: values,
+			ExpectKind: ir.FailInvalidInput, ExpectMessage: ir.CheckMessage("metadata", "Photo", "missing photo_id, title, width")},
+		{Scenario: "elsewhere", Values: map[string]any{"key": "elsewhere/a"}, Stubs: map[string]ir.Stub{"metadata": {Value: good}},
+			ExpectKind: ir.FailInvalidInput},
+	}
+	got := normalize(generateScenarios(t, uc))
+	for _, want := range []string{
+		`fakeRecords.DescribeFunc = func(_ context.Context, _ string) (map[string]string, error) { return map[string]string{"photo_id": "p1", "title": "Robin", "width": "10"}, nil }`,
+		`if !errors.As(err, &ucErr) || ucErr.Kind != "invalid_input" || ucErr.Message != "metadata is not a valid Photo: missing title" {`,
+		`if !errors.As(err, &ucErr) || ucErr.Kind != "invalid_input" {`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected %q, got:\n%s", want, got)
+		}
+	}
+	if testing.Short() {
+		return
+	}
+	dir := t.TempDir()
+	write := func(rel string, content []byte) {
+		t.Helper()
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	generate := func(pkg string, gen func(e *go_ast.Editor) error) []byte {
+		t.Helper()
+		editor, err := go_ast.ParseSource([]byte("package " + pkg + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := gen(editor); err != nil {
+			t.Fatal(err)
+		}
+		out, err := editor.Bytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	gotest := func() (string, error) {
+		cmd := exec.Command("go", "test", "./...")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	write("go.mod", []byte("module example.com/app\n\ngo 1.22\n"))
+	write("domain/catalog/catalog.go", generateDomain(t, photo, upload))
+	write("domain/catalog/records.go", generate("catalog", func(e *go_ast.Editor) error { return e.GeneratePort(port) }))
+	write("domain/catalog/catalogtest/fake_records.go", generate("catalogtest", func(e *go_ast.Editor) error {
+		return e.GeneratePortFake(port, "example.com/app")
+	}))
+	write("application/check.go", generateApplication(t, uc))
+	write("application/check_test.go", generateScenarios(t, uc))
+	if out, err := gotest(); err != nil {
+		t.Fatalf("go test failed: %v\n%s", err, out)
+	}
+
+	uc.ScenarioCases[1].ExpectMessage = ir.CheckMessage("metadata", "Photo", "missing width")
+	write("application/check_test.go", generateScenarios(t, uc))
+	if out, err := gotest(); err == nil || !strings.Contains(out, "got invalid_input: metadata is not a valid Photo: missing title") {
+		t.Errorf("expected the untitled scenario to fail on its message, got %v:\n%s", err, out)
+	}
+}

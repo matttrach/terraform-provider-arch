@@ -136,12 +136,13 @@ resource "arch_use_case" "issue_refund" {
 - `dependencies` (Attributes Map) Port dependencies for this use case. (see [below for nested schema](#nestedatt--dependencies))
 - `edge_lock_id` (String) The `edge_lock_id` of the `arch_edge_scenarios` data source that holds `edge_scenarios`. It must be the lock ID of `spec_lock_id` and `edge_scenarios`, so edge scenarios that were changed, or that extend a different behavior spec, are rejected. Requires `edge_scenarios`.
 - `edge_scenarios` (Attributes List) Defensive given/when/then scenarios passed from the `arch_edge_scenarios` data source. They are tested after the core `scenarios`, in the same test, and invariants are evaluated on them too. No two scenarios, core or edge, may share an id or have the same `given` and `when`. With `steps`, they run `Execute` like the core `scenarios`, with the same `given`, `when` and `then` keys. Requires `edge_lock_id`. (see [below for nested schema](#nestedatt--edge_scenarios))
+- `entities` (Attributes Map) The entities the check steps decode records into, by entity name, so the provider can check each record in the scenarios: pass the attributes of each `arch_entity` in the use case's domain, e.g. `{ Photo = { fields = arch_entity.photo.fields, constraints = arch_entity.photo.constraints } }`. (see [below for nested schema](#nestedatt--entities))
 - `invariants` (Map of String) The domain invariants passed from the behavior spec: a map from a snake_case name to a CEL expression over the contract inputs that returns a bool. Each one becomes a predicate method of `<Name>Input`, and `Validate()` (Go) or `validate()` (TypeScript) fails when any of them is false. The provider evaluates each invariant on each scenario's `when` values and generates a test that checks the generated code gets the same results.
 - `module` (String) The module that owns the domain's ports, when they live in another repository: a Go import path (ports are imported from `<module>/domain/<domain>`) or an npm package name (imported from `<module>/domain/<domain>/<port>`). Defaults to the target itself. The target must resolve the module on its own, e.g. with a `replace` directive or `go.work` (Go) or a workspace or `file:` dependency (TypeScript); the provider never edits `go.mod` or `package.json`.
 - `ports` (Map of List of Object) The methods of the ports the steps call, by port name, so the provider can check each call: pass each port's methods as they are, e.g. `{ PhotoStore = arch_port.photo_store.methods }`.
 - `result` (Map of String) The value of each contract output, by output name: an expression over the inputs and the step results, of the output's type. It must cover every output. Setting `steps` or `result` generates `Execute` (Go) or `execute` (TypeScript), a `<Name>Error` with a kind and a message, and, when the contract has outputs, a `<Name>Output` holding them.
-- `scenarios` (Attributes List) Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. With `steps`, each scenario is a test that runs the generated `Execute` against the generated fakes of the dependencies, so the apply fails when a scenario isn't met. `when` holds the input and its keys must be contract inputs. `given` says what each call step's dependency returns, by step name: `present`, `absent` (for an optional result), `error`, or a literal of the result's type. `then` holds `expect_success = "true"`; or `expect_error`, which is a failure kind, an invariant the input breaks (failing with `invalid_input`) or a step given `error`; or the value of each string, int, double or bool output on success. A scenario whose input breaks an invariant must expect it. (see [below for nested schema](#nestedatt--scenarios))
-- `steps` (Attributes List) The steps of the generated `Execute` (Go) or `execute` (TypeScript), run in order. A call step calls the method of a dependency and binds its result, if any, to the step name; a fail step fails when its condition holds. Expressions are CEL over the contract inputs and the results of earlier steps: any value can be passed whole by naming it alone, and string, int, double and bool values can be used in CEL. A whole expression can also be a map literal with string literal keys and string values, such as `{'photo_id': key, 'source': 'upload'}`, for a `map(string)` parameter. Fields of entities can't be selected, and calls can't be conditional. (see [below for nested schema](#nestedatt--steps))
+- `scenarios` (Attributes List) Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. With `steps`, each scenario is a test that runs the generated `Execute` against the generated fakes of the dependencies, so the apply fails when a scenario isn't met. `when` holds the input and its keys must be contract inputs. `given` says what each call step's dependency returns, by step name: `present`, `absent` (for an optional result), `error`, a literal of the result's type, or a JSON object of strings for a `map(string)` result (a present one is empty). `then` holds `expect_success = "true"`; or `expect_error`, which is a failure kind, an invariant the input breaks (failing with `invalid_input`), a check step whose record does not decode (failing with `invalid_input` and the decoder's message) or a step given `error`; or the value of each string, int, double or bool output on success. A scenario whose input breaks an invariant, or whose record fails a check step, must expect it. A check step after a fail step, or on a record built from anything but string literals, inputs and a call step's result, isn't run at plan time. (see [below for nested schema](#nestedatt--scenarios))
+- `steps` (Attributes List) The steps of the generated `Execute` (Go) or `execute` (TypeScript), run in order. A call step calls the method of a dependency and binds its result, if any, to the step name; a fail step fails when its condition holds; a check step decodes a `map(string)` record into an entity and fails with `invalid_input` and the decoder's message when a field is missing or invalid or a constraint does not hold. Expressions are CEL over the contract inputs and the results of earlier steps: any value can be passed whole by naming it alone, and string, int, double and bool values can be used in CEL. A whole expression can also be a map literal with string literal keys and string values, such as `{'photo_id': key, 'source': 'upload'}`, for a `map(string)` parameter. Fields of entities can't be selected, and calls can't be conditional. (see [below for nested schema](#nestedatt--steps))
 
 ### Read-Only
 
@@ -207,6 +208,43 @@ Optional:
 - `given` (Map of String)
 
 
+<a id="nestedatt--entities"></a>
+### Nested Schema for `entities`
+
+Optional:
+
+- `constraints` (Attributes List) The entity's constraints, as in `arch_entity`. (see [below for nested schema](#nestedatt--entities--constraints))
+- `fields` (Attributes List) The entity's fields, as in `arch_entity`. (see [below for nested schema](#nestedatt--entities--fields))
+- `id_key` (String) The record key holding an entity's id. Defaults to `id`; not allowed for a value object.
+- `kind` (String) The entity's kind, `entity` or `value_object`. Defaults to `entity`.
+
+<a id="nestedatt--entities--constraints"></a>
+### Nested Schema for `entities.constraints`
+
+Required:
+
+- `name` (String) The constraint name.
+- `rule` (String) The CEL rule.
+
+Optional:
+
+- `message` (String) The error message.
+
+
+<a id="nestedatt--entities--fields"></a>
+### Nested Schema for `entities.fields`
+
+Required:
+
+- `name` (String) The field name.
+- `type` (String) The field type.
+
+Optional:
+
+- `optional` (Boolean) Whether the field may be unset.
+
+
+
 <a id="nestedatt--scenarios"></a>
 ### Nested Schema for `scenarios`
 
@@ -231,7 +269,9 @@ Required:
 Optional:
 
 - `args` (Map of String) The arguments of the call, by parameter name: one expression per parameter of the method, of the parameter's type.
-- `call` (String) The dependency whose method the step calls. Its port must be in `ports`. Exactly one of `call` and `fail` is set.
+- `call` (String) The dependency whose method the step calls. Its port must be in `ports`. Exactly one of `call`, `fail` and `check` is set.
+- `check` (String) The record a check step decodes, an expression returning a `map(string)`, such as the name of an earlier step's result. Requires `entity`; `when`, `args` and `if_missing` are not allowed.
+- `entity` (String) The entity a check step decodes the record into, by name. It must be in `entities`.
 - `fail` (Attributes) How the step fails when `when` holds. (see [below for nested schema](#nestedatt--steps--fail))
 - `if_missing` (Attributes) How the step fails when the method returns no result. Required when the method's result is optional (`returns_optional`), and not allowed otherwise. (see [below for nested schema](#nestedatt--steps--if_missing))
 - `when` (String) The condition of a fail step, a CEL expression returning a bool. Required with `fail` and not allowed with `call`.

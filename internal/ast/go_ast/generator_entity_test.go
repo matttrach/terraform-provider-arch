@@ -60,6 +60,7 @@ func generateEntity(t *testing.T, entity ir.Entity) []byte {
 func TestGenerateEntityWithoutFields(t *testing.T) {
 	got := string(generateEntity(t, ir.Entity{Name: "Album", Domain: "catalog"}))
 	want := "package catalog\n\n" +
+		"import \"strings\"\n\n" +
 		"// Album is an entity of the catalog domain.\n" +
 		"type Album struct {\n" +
 		"\tID string `json:\"id\"`\n" +
@@ -69,8 +70,10 @@ func TestGenerateEntityWithoutFields(t *testing.T) {
 		"\treturn &Album{\n" +
 		"\t\tID: id,\n" +
 		"\t}\n" +
-		"}\n"
-	if got != want {
+		"}\n\n" +
+		"// AlbumFromRecord decodes"
+	if !strings.HasPrefix(got, want) || !strings.Contains(got, "func AlbumFromRecord(record map[string]string, idKey string) (*Album, error) {") ||
+		!strings.Contains(got, "type AlbumRecordError struct {") {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
@@ -93,7 +96,7 @@ func TestGenerateEntityWithFields(t *testing.T) {
 	got := string(generateEntity(t, photo))
 
 	for _, want := range []string{
-		"import \"time\"",
+		"\t\"time\"\n",
 		"\tID       string            `json:\"id\"`",
 		"\tTitle    string            `json:\"title\"`",
 		"\tTakenAt  time.Time         `json:\"taken_at\"`",
@@ -129,6 +132,8 @@ func TestGenerateEntityRegenerates(t *testing.T) {
 	}
 	e.RemoveSymbol("Photo")
 	e.RemoveSymbol("NewPhoto")
+	e.RemoveSymbol("PhotoFromRecord")
+	e.RemoveSymbol("PhotoRecordError")
 	if err := e.GenerateEntity(ir.Entity{Name: "Photo", Domain: "catalog"}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +141,7 @@ func TestGenerateEntityRegenerates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(out), "time") {
+	if strings.Contains(string(out), "\"time\"") {
 		t.Errorf("the unused time import should be pruned:\n%s", out)
 	}
 	if strings.Count(string(out), "type Photo struct") != 1 || strings.Count(string(out), "func NewPhoto(") != 1 {

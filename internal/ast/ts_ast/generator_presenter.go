@@ -17,7 +17,8 @@ const sitemapXMLHeader = `<?xml version="1.0" encoding="UTF-8"?>\n` +
 
 // GeneratePresenter adds the exported class of a presenter, presenters/<Name>.ts: its constructor
 // takes the use case output and the site's URL, decodes each record of the output into the
-// entity, throwing for a record that isn't a valid one, and sorts the entities; each view is a method returning the view model of a template, or
+// entity with its fromRecord, throwing for a record that isn't a valid one, and sorts the
+// entities; each view is a method returning the view model of a template, or
 // the Response of an endpoint. With a source, a static fromSource reads the output from its JSON
 // file once, and an exported object, named like the class with a lower case first letter, holds
 // one function per view that calls it on fromSource(), so templates can export a view as is.
@@ -423,7 +424,8 @@ func presenterHelpers(p ir.Presenter) string {
 	return b.String()
 }
 
-// decodeKind is the kind of value decode parses a field's string as.
+// decodeKind is the kind of value a field's string is parsed as, which picks the value
+// presenterDecodeTests gives it that does not parse.
 func decodeKind(t ir.FieldType) string {
 	switch {
 	case t.Kind == ir.KindInt:
@@ -444,161 +446,31 @@ func decodeKind(t ir.FieldType) string {
 	return "string"
 }
 
-// decodeKinds lists the kinds decode can parse, in the order the parser handles them.
-var decodeKinds = []string{"string", "int", "double", "bool", "time", "strings", "list", "map"}
-
-// renderDecode renders the static decode, which checks each record and turns it into an entity
-// with the entity's fromJSON, and the parsers it calls. Only the kinds the entity's fields have
-// are parsed.
+// renderDecode renders the static decode, which turns each record into an entity with the
+// entity's fromRecord, and names the record that does not decode.
 func renderDecode(p ir.Presenter) string {
-	name := p.Name
 	entity := p.Entity.Name
-	used := map[string]bool{"string": true}
-	entries := []string{fmt.Sprintf("id: %s.value(record, %s, \"string\", true, problems)", name, tsString(p.IDKey))}
-	for _, f := range p.Entity.Fields {
-		kind := decodeKind(f.Type)
-		used[kind] = true
-		entries = append(entries, fmt.Sprintf("%s: %s.value(record, %s, %s, %t, problems)", f.Name, name, tsString(f.Name), tsString(kind), !f.Optional))
-	}
-	var kinds []string
-	for _, k := range decodeKinds {
-		if used[k] {
-			kinds = append(kinds, tsString(k))
-		}
-	}
-	kindType := strings.Join(kinds, " | ")
-
-	var b strings.Builder
-	fmt.Fprintf(&b, `
+	return fmt.Sprintf(`
     /**
-     * decode decodes each record into a %s: decimal numbers, bools from "true" or "false", times
-     * from ISO strings, and lists and maps from their JSON. It throws for a record that is not a
-     * valid %s, naming the record and every required value that is missing or empty and every
-     * value that doesn't parse, or why the %s's validate, if it has one, fails.
+     * decode decodes each record into a %s with %s.fromRecord: decimal numbers, bools from
+     * "true" or "false", RFC 3339 times, and lists, maps and value objects from their JSON, then
+     * the %s's constraints. It throws for a record that is not a valid %s, naming the record and
+     * every required value that is missing or empty and every value that doesn't parse, or the
+     * constraint that fails.
      */
     static decode(records: readonly Readonly<Record<string, string>>[]): %s[] {
         return records.map((record, index) => {
-            const problems = { missing: [] as string[], invalid: [] as string[] };
-            const json = {
-`, entity, entity, entity, entity)
-	for _, e := range entries {
-		fmt.Fprintf(&b, "                %s,\n", e)
-	}
-	fmt.Fprintf(&b, `            };
-            const errors: string[] = [];
-            if (problems.missing.length > 0) {
-                errors.push("missing " + problems.missing.join(", "));
+            try {
+                return %s.fromRecord(record, %s);
+            } catch (error) {
+                const id = record[%s];
+                const label = typeof id === "string" && id !== "" ? JSON.stringify(id) : "#" + (index + 1);
+                throw new Error(%s + label + %s + (error instanceof Error ? error.message : String(error)));
             }
-            if (problems.invalid.length > 0) {
-                errors.push("invalid " + problems.invalid.join(", "));
-            }
-            if (errors.length === 0) {
-                try {
-                    const entity = %s.fromJSON(json);
-                    if ("validate" in entity && typeof entity.validate === "function") {
-                        entity.validate();
-                    }
-                    return entity;
-                } catch (error) {
-                    errors.push(error instanceof Error ? error.message : String(error));
-                }
-            }
-            const id = record[%s];
-            const label = typeof id === "string" && id !== "" ? JSON.stringify(id) : "#" + (index + 1);
-            throw new Error(%s + label + %s + errors.join("; "));
         });
     }
-
-    /**
-     * value reads a record's value for a field of a kind. An unset or empty value is undefined,
-     * and adds the key to problems.missing when the field is required; a value that doesn't parse
-     * is undefined, and adds the key to problems.invalid.
-     */
-    static value(
-        record: Readonly<Record<string, string>>,
-        key: string,
-        kind: %s,
-        required: boolean,
-        problems: { missing: string[]; invalid: string[] },
-    ): unknown {
-        const raw: unknown = record[key];
-        if (raw === undefined || raw === null || raw === "") {
-            if (required) {
-                problems.missing.push(key);
-            }
-            return undefined;
-        }
-        const value = typeof raw === "string" ? %s.parse(raw, kind) : undefined;
-        if (value === undefined) {
-            problems.invalid.push(key);
-        }
-        return value;
-    }
-
-    /** parse parses a string as a kind of value, or returns undefined when it doesn't parse. */
-    static parse(raw: string, kind: %s): unknown {
-        switch (kind) {
-`, entity, tsString(p.IDKey), tsString(name+": record "), tsString(" is not a valid "+entity+": "), kindType, name, kindType)
-	b.WriteString(`            case "string":
-                return raw;
-`)
-	if used["int"] {
-		b.WriteString(`            case "int":
-                return /^[+-]?\d+$/.test(raw) ? Number(raw) : undefined;
-`)
-	}
-	if used["double"] {
-		b.WriteString(`            case "double": {
-                const n = Number(raw);
-                return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(raw) && Number.isFinite(n) ? n : undefined;
-            }
-`)
-	}
-	if used["bool"] {
-		b.WriteString(`            case "bool":
-                return raw === "true" ? true : raw === "false" ? false : undefined;
-`)
-	}
-	if used["time"] {
-		b.WriteString(`            case "time":
-                return Number.isNaN(Date.parse(raw)) ? undefined : raw;
-`)
-	}
-	if used["strings"] {
-		fmt.Fprintf(&b, `            case "strings": {
-                const json = %s.json(raw);
-                return Array.isArray(json) && json.every((item) => typeof item === "string") ? json : undefined;
-            }
-`, name)
-	}
-	if used["list"] {
-		fmt.Fprintf(&b, `            case "list": {
-                const json = %s.json(raw);
-                return Array.isArray(json) ? json : undefined;
-            }
-`, name)
-	}
-	if used["map"] {
-		fmt.Fprintf(&b, `            case "map": {
-                const json = %s.json(raw);
-                return json !== null && typeof json === "object" && !Array.isArray(json) ? json : undefined;
-            }
-`, name)
-	}
-	b.WriteString("        }\n    }\n")
-	if used["strings"] || used["list"] || used["map"] {
-		b.WriteString(`
-    /** json parses JSON, or returns undefined when it isn't JSON. */
-    static json(raw: string): unknown {
-        try {
-            return JSON.parse(raw) as unknown;
-        } catch {
-            return undefined;
-        }
-    }
-`)
-	}
-	return b.String()
+`, entity, entity, entity, entity, entity, entity, tsString(p.IDKey), tsString(p.IDKey),
+		tsString(p.Name+": record "), tsString(" is not a valid "+entity+": "))
 }
 
 // badValue is a value of a field's kind that decode rejects.

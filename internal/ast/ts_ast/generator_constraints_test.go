@@ -115,7 +115,7 @@ func TestGenerateEntityConstraints(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, vo)
 		}
 	}
-	if strings.Contains(vo, "this.id") || strings.Contains(vo, "id: string") {
+	if strings.Contains(vo, "this.id") || strings.Contains(vo, "    id: string;") {
 		t.Errorf("a value object has no id:\n%s", vo)
 	}
 	if marker := readFile(t, filepath.Join(domain, "Marker.ts")); strings.Contains(marker, "validate") {

@@ -34,7 +34,7 @@ func (e *Editor) GenerateAdapter(adapter ir.Adapter, modulePath string) error {
 // New<Name> constructor (a separate symbol) so code outside the application package
 // can inject the unexported dependency fields.
 // Ports are referenced from the <modulePath>/domain/<uc.Domain> package, which
-// is imported only when the use case has dependencies; modulePath is the import
+// is imported only when the use case has dependencies or its Execute uses entities; modulePath is the import
 // path of the module owning the ports (the target's own or another repository's). Fields and constructor
 // parameters are ordered by dependency name so regeneration is deterministic. With uc.Execute, the
 // struct's Execute method follows it (see renderExecute).
@@ -45,7 +45,7 @@ func (e *Editor) GenerateUseCase(uc *ir.UseCase, modulePath string) error {
 	}
 	sort.Strings(depNames)
 
-	if len(depNames) > 0 || (uc.Execute && outputsUseRefs(uc)) {
+	if len(depNames) > 0 || (uc.Execute && (outputsUseRefs(uc) || len(ir.CheckedEntities(uc)) > 0)) {
 		e.EnsureImport(modulePath+"/domain/"+uc.Domain, uc.Domain)
 	}
 

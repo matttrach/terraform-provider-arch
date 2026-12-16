@@ -72,7 +72,7 @@ func TestEntityResourceCreateWithConstraints(t *testing.T) {
 			t.Fatal(resp.Diagnostics)
 		}
 		code, _ := memoryClients(t, fit)
-		if diff := cmp.Diff([]string{"Photo", "NewPhoto", "PhotoValidationError"}, code.Order[photoPath]); diff != "" {
+		if diff := cmp.Diff([]string{"Photo", "NewPhoto", "PhotoFromRecord", "PhotoRecordError", "PhotoValidationError"}, code.Order[photoPath]); diff != "" {
 			t.Errorf("written symbols mismatch (-want +got):\n%s", diff)
 		}
 		got := code.Entities[photoPath]
@@ -95,8 +95,8 @@ func TestEntityResourceCreateWithConstraints(t *testing.T) {
 			}
 			fragments = append(fragments, m)
 		}
-		if len(fragments) != 3 {
-			t.Errorf("expected 3 fragments, got %d", len(fragments))
+		if len(fragments) != 5 {
+			t.Errorf("expected 5 fragments, got %d", len(fragments))
 		}
 	})
 
@@ -104,7 +104,9 @@ func TestEntityResourceCreateWithConstraints(t *testing.T) {
 		fit := newFit("go", nil,
 			seed{"domain/catalog/Photo.go", "Photo", 3, 12},
 			seed{"domain/catalog/Photo.go", "NewPhoto", 14, 23},
-			seed{"domain/catalog/Photo.go", "PhotoValidationError", 25, 34},
+			seed{"domain/catalog/Photo.go", "PhotoFromRecord", 25, 34},
+			seed{"domain/catalog/Photo.go", "PhotoRecordError", 36, 45},
+			seed{"domain/catalog/Photo.go", "PhotoValidationError", 47, 56},
 		)
 		plan := withFields(getObjectValue(t, data, getFragmentsValue(t, nil), true), photoFields)
 		resp := getUpdateResponseContainer()

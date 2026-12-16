@@ -57,6 +57,8 @@ type stepModel struct {
 	Args      types.Map    `tfsdk:"args"`
 	IfMissing types.Object `tfsdk:"if_missing"`
 	Fail      types.Object `tfsdk:"fail"`
+	Check     types.String `tfsdk:"check"`
+	Entity    types.String `tfsdk:"entity"`
 }
 
 type failureModel struct {
@@ -102,7 +104,8 @@ func stepsAttribute() schema.ListNestedAttribute {
 	return schema.ListNestedAttribute{
 		MarkdownDescription: "The steps of the generated `Execute` (Go) or `execute` (TypeScript), run in order. A call step " +
 			"calls the method of a dependency and binds its result, if any, to the step name; a fail step fails when its " +
-			"condition holds. Expressions are CEL over the contract inputs and the results of earlier steps: any value can " +
+			"condition holds; a check step decodes a `map(string)` record into an entity and fails with `invalid_input` " +
+			"and the decoder's message when a field is missing or invalid or a constraint does not hold. Expressions are CEL over the contract inputs and the results of earlier steps: any value can " +
 			"be passed whole by naming it alone, and string, int, double and bool values can be used in CEL. A whole " +
 			"expression can also be a map literal with string literal keys and string values, such as " +
 			"`{'photo_id': key, 'source': 'upload'}`, for a `map(string)` parameter. Fields of " +
@@ -122,7 +125,7 @@ func stepsAttribute() schema.ListNestedAttribute {
 				},
 				"call": schema.StringAttribute{
 					MarkdownDescription: "The dependency whose method the step calls. Its port must be in `ports`. " +
-						"Exactly one of `call` and `fail` is set.",
+						"Exactly one of `call`, `fail` and `check` is set.",
 					Optional: true,
 				},
 				"args": schema.MapAttribute{
@@ -134,6 +137,15 @@ func stepsAttribute() schema.ListNestedAttribute {
 				"if_missing": failureAttribute("How the step fails when the method returns no result. Required when " +
 					"the method's result is optional (`returns_optional`), and not allowed otherwise."),
 				"fail": failureAttribute("How the step fails when `when` holds."),
+				"check": schema.StringAttribute{
+					MarkdownDescription: "The record a check step decodes, an expression returning a `map(string)`, such as " +
+						"the name of an earlier step's result. Requires `entity`; `when`, `args` and `if_missing` are not allowed.",
+					Optional: true,
+				},
+				"entity": schema.StringAttribute{
+					MarkdownDescription: "The entity a check step decodes the record into, by name. It must be in `entities`.",
+					Optional:            true,
+				},
 			},
 		},
 	}
@@ -155,6 +167,7 @@ type executeConfig struct {
 	contract     types.Object
 	dependencies types.Map
 	ports        types.Map
+	entities     types.Map
 	steps        types.List
 	result       types.Map
 }
@@ -166,7 +179,7 @@ func (c executeConfig) set() bool {
 
 // known reports whether every attribute is fully known, so the steps can be compiled.
 func (c executeConfig) known(ctx context.Context) bool {
-	for _, v := range []attr.Value{c.contract, c.dependencies, c.ports, c.steps, c.result} {
+	for _, v := range []attr.Value{c.contract, c.dependencies, c.ports, c.entities, c.steps, c.result} {
 		if !fullyKnown(ctx, v) {
 			return false
 		}
@@ -188,7 +201,7 @@ func executeConfigFromModel(ctx context.Context, data *useCaseResourceModel, dia
 		diags.Append(d...)
 		depMap = m
 	}
-	return executeConfig{contract: data.Contract, dependencies: depMap, ports: data.Ports, steps: data.Steps, result: data.Result}
+	return executeConfig{contract: data.Contract, dependencies: depMap, ports: data.Ports, entities: data.Entities, steps: data.Steps, result: data.Result}
 }
 
 var dependencyObjectType = types.ObjectType{AttrTypes: map[string]attr.Type{
@@ -283,6 +296,9 @@ func compileExecute(ctx context.Context, cfg executeConfig, diags *diag.Diagnost
 		if !cfg.ports.IsNull() && !cfg.ports.IsUnknown() && len(cfg.ports.Elements()) > 0 {
 			diags.AddAttributeWarning(portsPath, "Unused Ports", "ports is only used by steps; set steps or remove ports.")
 		}
+		if !cfg.entities.IsNull() && !cfg.entities.IsUnknown() && len(cfg.entities.Elements()) > 0 {
+			diags.AddAttributeWarning(entitiesPath, "Unused Entities", "entities is only used by check steps; set steps or remove entities.")
+		}
 		return compiledExecute{}
 	}
 	inputTypes := contractInputTypes(ctx, cfg.contract, diags)
@@ -311,6 +327,7 @@ func compileExecute(ctx context.Context, cfg executeConfig, diags *diag.Diagnost
 	for name, list := range portLists {
 		ports[name] = parsePortMethods(ctx, list, portsPath.AtMapKey(name), diags)
 	}
+	entities := parseEntities(ctx, cfg.entities, diags)
 	outputs := make([]ir.Output, 0, len(outputTypes))
 	for _, name := range slices.Sorted(maps.Keys(outputTypes)) {
 		ft, err := validator.OutputType(outputTypes[name])
@@ -352,7 +369,7 @@ func compileExecute(ctx context.Context, cfg executeConfig, diags *diag.Diagnost
 	steps := make([]ir.Step, 0, len(stepModels))
 	for i, sm := range stepModels {
 		at := stepsPath.AtListIndex(i)
-		step, ok := compileStep(ctx, at, sm, inputTypes, seen, deps, ports, compile, diags)
+		step, ok := compileStep(ctx, at, sm, inputTypes, seen, deps, ports, entities, compile, diags)
 		if !ok {
 			continue
 		}
@@ -391,7 +408,8 @@ type compileFunc func(at path.Path, expr string, want ir.ValueType) (ir.Expr, bo
 
 // compileStep validates and compiles one step; seen holds the names of the earlier steps.
 func compileStep(ctx context.Context, at path.Path, sm stepModel, inputs map[string]string, seen map[string]bool,
-	deps map[string]dependencyModel, ports map[string][]ir.Method, compile compileFunc, diags *diag.Diagnostics) (ir.Step, bool) {
+	deps map[string]dependencyModel, ports map[string][]ir.Method, entities map[string]checkedEntity, compile compileFunc,
+	diags *diag.Diagnostics) (ir.Step, bool) {
 	name := sm.Name.ValueString()
 	switch {
 	case !ir.IsSnakeCase(name):
@@ -407,10 +425,22 @@ func compileStep(ctx context.Context, at path.Path, sm stepModel, inputs map[str
 	}
 	seen[name] = true
 	step := ir.Step{Name: name}
-	isCall, isFail := !sm.Call.IsNull(), !sm.Fail.IsNull()
-	if isCall == isFail {
-		diags.AddAttributeError(at, "Invalid Step", fmt.Sprintf("step %q must set exactly one of call and fail", name))
+	isCall, isFail, isCheck := !sm.Call.IsNull(), !sm.Fail.IsNull(), !sm.Check.IsNull()
+	if n := len(slices.DeleteFunc([]bool{isCall, isFail, isCheck}, func(b bool) bool { return !b })); n != 1 {
+		diags.AddAttributeError(at, "Invalid Step", fmt.Sprintf("step %q must set exactly one of call, fail and check", name))
 		return ir.Step{}, false
+	}
+	if !isCheck && !sm.Entity.IsNull() {
+		diags.AddAttributeError(at.AtName("entity"), "Invalid Step", fmt.Sprintf("step %q can't set entity: it is only for check steps", name))
+		return ir.Step{}, false
+	}
+	if isCheck {
+		check, ok := compileCheck(at, name, sm, entities, compile, diags)
+		if !ok {
+			return ir.Step{}, false
+		}
+		step.Check = check
+		return step, true
 	}
 
 	if isFail {

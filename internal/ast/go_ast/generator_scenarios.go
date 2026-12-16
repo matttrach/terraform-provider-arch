@@ -16,7 +16,7 @@ import (
 // subtest named after the scenario. Each dependency a step calls is a Fake<Port> from the
 // <domain>test package beside the ports, whose method returns what the scenario gives each step
 // that calls it; the other dependencies are nil. The subtest checks the failure kind, the error
-// of a dependency, or success and the expected outputs. The test lives outside the application
+// of a dependency, or success and the expected outputs; the message of a failed check step too. The test lives outside the application
 // package, which is imported from <appModule>/application; the ports and their fakes are imported
 // from <portModule>/domain/<domain>.
 func (e *Editor) GenerateUseCaseScenarios(uc *ir.UseCase, appModule, portModule string) error {
@@ -102,8 +102,12 @@ func (e *Editor) GenerateUseCaseScenarios(uc *ir.UseCase, appModule, portModule 
 		case c.ExpectKind != "":
 			imports["errors"] = true
 			fmt.Fprintf(&b, "\t\tvar ucErr *application.%s\n", ir.ErrorName(uc.Name))
-			fmt.Fprintf(&b, "\t\tif !errors.As(err, &ucErr) || ucErr.Kind != %s {\n\t\t\tt.Fatalf(%s, err)\n\t\t}\n",
-				strconv.Quote(c.ExpectKind), strconv.Quote("expected a "+c.ExpectKind+" failure, got %v"))
+			message := ""
+			if c.ExpectMessage != "" {
+				message = " || ucErr.Message != " + strconv.Quote(c.ExpectMessage)
+			}
+			fmt.Fprintf(&b, "\t\tif !errors.As(err, &ucErr) || ucErr.Kind != %s%s {\n\t\t\tt.Fatalf(%s, err)\n\t\t}\n",
+				strconv.Quote(c.ExpectKind), message, strconv.Quote("expected a "+c.ExpectKind+" failure, got %v"))
 		case c.ExpectStep != "":
 			imports["errors"] = true
 			fmt.Fprintf(&b, "\t\tif !errors.Is(err, %s) {\n\t\t\tt.Fatalf(%s, err)\n\t\t}\n",

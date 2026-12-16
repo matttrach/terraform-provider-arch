@@ -3,6 +3,7 @@
 package ts_ast_test
 
 import (
+	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -281,4 +282,165 @@ func TestGenerateExecuteWithMapLiteral(t *testing.T) {
 		t.Errorf("missing %q in:\n%s", want, src)
 	}
 	assertTypeChecks(t, root)
+}
+
+// checksRun runs Check with each record of records.json and prints the kind and message of
+// each failure, "" for a record that passes, as JSON.
+const checksRun = `import { readFileSync } from "node:fs";
+import { Check, CheckInput, CheckError } from "./application/Check.ts";
+import { FakeRecords } from "./domain/catalog/catalogtest/FakeRecords.ts";
+
+const records = JSON.parse(readFileSync("records.json", "utf8")) as Record<string, string>[];
+const out: string[] = [];
+for (const record of records) {
+    const store = new FakeRecords();
+    store.describeFunc = async () => record;
+    try {
+        const result = await new Check(store).execute(new CheckInput({ key: record["key"] ?? "uploads/a" }));
+        out.push(result.record === record ? "" : "wrong record");
+    } catch (err) {
+        out.push(err instanceof CheckError ? err.kind + ": " + err.message : "unexpected: " + String(err));
+    }
+}
+console.log(JSON.stringify(out));
+`
+
+// checksUseCase reads a record, checks it decodes into Photo, then checks a record literal built
+// from the input decodes into the value object Upload.
+func checksUseCase(t *testing.T) (*ir.UseCase, ir.Port, ir.Entity, ir.Entity) {
+	t.Helper()
+	port := ir.Port{Name: "Records", Domain: "catalog", Methods: []ir.Method{
+		method(t, "Describe", "map(string)", false, [2]string{"key", "string"}),
+	}}
+	photo := constrained(t, ir.Entity{Name: "Photo", Domain: "catalog", Fields: []ir.Field{
+		entityField(t, "title", "string", false),
+		entityField(t, "width", "int", false),
+	}}, [3]string{"width_positive", "width > 0", "the width must be positive"})
+	upload := constrained(t, ir.Entity{Name: "Upload", Domain: "catalog", ValueObject: true, Fields: []ir.Field{
+		entityField(t, "source", "string", false),
+	}}, [3]string{"uploaded", `source.startsWith("uploads/")`, ""})
+	inputs := map[string]string{"key": "string"}
+	vars := map[string]ir.ValueType{"metadata": ir.TypeStringMap}
+	env, err := validator.NewStepEnv(inputs, vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compile := func(expr string) ir.Expr {
+		t.Helper()
+		out, err := env.Compile(expr)
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		return out
+	}
+	uc := &ir.UseCase{
+		Name: "Check", Domain: "catalog", Execute: true,
+		Dependencies: map[string]ir.Dependency{"records": {Port: "Records", Method: "Describe"}},
+		Inputs:       []ir.Input{{Name: "key", Type: ir.TypeString}},
+		Steps: []ir.Step{
+			{Name: "metadata", Call: "records", Method: port.Methods[0], Args: []ir.Expr{compile("key")}},
+			{Name: "valid_metadata", Check: &ir.Check{Value: compile("metadata"), Entity: photo, IDKey: "photo_id", Label: "metadata"}},
+			{Name: "valid_upload", Check: &ir.Check{Value: compile(`{'source': key}`), Entity: upload, Label: "valid_upload"}},
+		},
+		Outputs: []ir.Output{{Name: "record", Type: entityField(t, "record", "map(string)", false).Type}},
+		Results: []ir.Expr{compile("metadata")},
+	}
+	return uc, port, photo, upload
+}
+
+func TestGenerateExecuteWithChecks(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	uc, port, photo, upload := checksUseCase(t)
+	root := t.TempDir()
+	writeTarget(t, root, map[string]string{
+		"package.json":                     `{"type": "module"}`,
+		"tsconfig.json":                    executeTSConfig,
+		"domain/catalog/catalogtest/.keep": "",
+		"application/.keep":                "",
+	})
+	domain := filepath.Join(root, "domain", "catalog")
+	ucPath := filepath.Join(root, "application", "Check.ts")
+	for name, generate := range map[string]func() error{
+		"photo":  func() error { return ts_ast.GenerateEntity(filepath.Join(domain, "Photo.ts"), photo) },
+		"upload": func() error { return ts_ast.GenerateEntity(filepath.Join(domain, "Upload.ts"), upload) },
+		"port":   func() error { return ts_ast.GeneratePort(filepath.Join(domain, "Records.ts"), port) },
+		"fake": func() error {
+			return ts_ast.GeneratePortFake(filepath.Join(domain, "catalogtest", "FakeRecords.ts"), port)
+		},
+		"use case": func() error {
+			if err := ts_ast.GenerateUseCase(ucPath, uc); err != nil {
+				return err
+			}
+			if err := ts_ast.GenerateUseCaseInput(ucPath, uc); err != nil {
+				return err
+			}
+			return ts_ast.GenerateUseCaseResults(ucPath, uc)
+		},
+	} {
+		if err := generate(); err != nil {
+			t.Fatalf("generate %s: %v", name, err)
+		}
+	}
+
+	src := readFile(t, ucPath)
+	for _, want := range []string{
+		`import { Photo } from "../domain/catalog/Photo.ts";`,
+		`import { Upload } from "../domain/catalog/Upload.ts";`,
+		"        try {\n" +
+			"            Photo.fromRecord(metadata, \"photo_id\");\n" +
+			"        } catch (err) {\n" +
+			"            throw new CheckError(\"invalid_input\", \"metadata is not a valid Photo: \" + (err as Error).message);\n" +
+			"        }\n" +
+			"        try {\n" +
+			"            Upload.fromRecord({ \"source\": input.key });\n" +
+			"        } catch (err) {\n" +
+			"            throw new CheckError(\"invalid_input\", \"valid_upload is not a valid Upload: \" + (err as Error).message);\n" +
+			"        }\n",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("missing %q in:\n%s", want, src)
+		}
+	}
+	if strings.Contains(src, "import type { Photo }") || strings.Count(src, "import { Photo }") != 1 {
+		t.Errorf("expected a single value import of Photo, got:\n%s", src)
+	}
+	assertTypeChecks(t, root)
+
+	records := []map[string]string{
+		{"photo_id": "p1", "title": "Robin", "width": "10"},
+		{"photo_id": "p1", "width": "ten"},
+		{"photo_id": "p1", "title": "Robin", "width": "0"},
+		{"photo_id": "p1", "title": "Robin", "width": "10", "key": "elsewhere/a"},
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTarget(t, root, map[string]string{"records.json": string(data), "run.ts": checksRun})
+	cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "run.ts")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run: %v\n%s\n%s", err, out, src)
+	}
+	var got []string
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("unexpected output %v:\n%s", err, out)
+	}
+	uploadErr := validator.CheckRecord(upload, "", map[string]string{"source": "elsewhere/a"})
+	photoErr := validator.CheckRecord(photo, "photo_id", records[2])
+	if uploadErr == nil || photoErr == nil {
+		t.Fatal("expected the records to fail CheckRecord")
+	}
+	want := []string{
+		"",
+		"invalid_input: " + ir.CheckMessage("metadata", "Photo", "missing title; invalid width"),
+		"invalid_input: " + ir.CheckMessage("metadata", "Photo", photoErr.Error()),
+		"invalid_input: " + ir.CheckMessage("valid_upload", "Upload", uploadErr.Error()),
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
 }

@@ -85,6 +85,9 @@ type ScenarioCase struct {
 	ExpectKind string
 	// ExpectStep names the call step whose dependency error Execute is expected to return as is.
 	ExpectStep string
+	// ExpectMessage is the message of the failure Execute is expected to return; it is "" when the
+	// message is not checked. It is set when a check step is expected to fail.
+	ExpectMessage string
 	// Outputs holds the expected value of some scalar outputs, by output name, when Execute is
 	// expected to succeed: a string, int64, float64 or bool matching its type.
 	Outputs map[string]any
@@ -95,7 +98,8 @@ type ScenarioCase struct {
 type Stub struct {
 	Absent bool // the optional result is missing
 	Error  bool // the call fails
-	// Value is a scalar result: a string, int64, float64 or bool matching the result type.
+	// Value is a scalar result: a string, int64, float64 or bool matching the result type, or a
+	// map[string]string for a map(string) result.
 	Value any
 }
 
@@ -106,10 +110,12 @@ type Output struct {
 }
 
 // Step is one step of a use case's Execute. A call step calls a method of a dependency and binds
-// its result, if any, to the step name; a fail step returns a Failure when its condition holds.
+// its result, if any, to the step name; a fail step returns a Failure when its condition holds; a
+// check step decodes a record into an entity and fails with FailInvalidInput when it does not
+// decode.
 type Step struct {
 	Name string // snake_case
-	// Call names the dependency a call step calls; it is "" for a fail step.
+	// Call names the dependency a call step calls; it is "" for a fail or check step.
 	Call string
 	// Method is the signature of the dependency's method a call step calls.
 	Method Method
@@ -121,6 +127,21 @@ type Step struct {
 	When *Expr
 	// Fail is the failure a fail step returns.
 	Fail *Failure
+	// Check is what a check step decodes.
+	Check *Check
+}
+
+// Check is the record a check step decodes and the entity it decodes it into.
+type Check struct {
+	// Value is the record; its Type is TypeStringMap.
+	Value Expr
+	// Entity is the entity the record must decode into; it lives in the use case's domain.
+	Entity Entity
+	// IDKey is the record key holding the entity's id; it is "" for a value object.
+	IDKey string
+	// Label names the record in the failure message: the check expression when it is a bare
+	// name, else the step name.
+	Label string
 }
 
 // Failure is an error a use case returns on purpose: a kind the caller can act on, such as

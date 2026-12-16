@@ -150,6 +150,13 @@ func goLiteral(v any) string {
 		return s
 	case string:
 		return strconv.Quote(v)
+	case map[string]string:
+		// A scenario's record.
+		entries := make([]string, 0, len(v))
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			entries = append(entries, strconv.Quote(k)+": "+strconv.Quote(v[k]))
+		}
+		return "map[string]string{" + strings.Join(entries, ", ") + "}"
 	}
 	// Unreachable: invariant values and literals only have the types above.
 	return fmt.Sprintf("%#v", v)

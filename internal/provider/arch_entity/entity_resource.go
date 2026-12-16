@@ -59,8 +59,9 @@ func (r *entityResource) Metadata(ctx context.Context, req resource.MetadataRequ
 
 func (r *entityResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Version:             fragment.SchemaVersion,
-		MarkdownDescription: "Generates zero-dependency domain aggregates and validated Value Objects.",
+		Version: fragment.SchemaVersion,
+		MarkdownDescription: "Generates zero-dependency domain aggregates and validated Value Objects, each with a " +
+			"decoder that turns a `map(string)` record into a checked value.",
 		Attributes: map[string]schema.Attribute{
 			"id": fragment.IDAttribute(),
 			"name": schema.StringAttribute{

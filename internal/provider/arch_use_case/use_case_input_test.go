@@ -445,6 +445,7 @@ func getConfigValue(t *testing.T, in useCaseInput, scenarios []scenario, overrid
 		"fragments":      tftypes.NewValue(tftypes.List{ElementType: getFragmentType()}, nil),
 		"drift":          tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
 		"ports":          tftypes.NewValue(schemaAttrType("ports"), nil),
+		"entities":       tftypes.NewValue(schemaAttrType("entities"), nil),
 		"steps":          tftypes.NewValue(schemaAttrType("steps"), nil),
 		"result":         tftypes.NewValue(schemaAttrType("result"), nil),
 	}

@@ -25,6 +25,36 @@ func ValidationErrorName(entity string) string {
 	return entity + "ValidationError"
 }
 
+// RecordErrorName names the error type raised when a record does not decode into the entity.
+func RecordErrorName(entity string) string {
+	return entity + "RecordError"
+}
+
+// FromRecordName names the Go function that decodes a record into the entity.
+func FromRecordName(entity string) string {
+	return entity + "FromRecord"
+}
+
+// CheckMessage is the message of the failure a check step returns when its record, named label,
+// does not decode into entity; reason is the decoder's message.
+func CheckMessage(label, entity, reason string) string {
+	return label + " is not a valid " + entity + ": " + reason
+}
+
+// CheckedEntities returns the names of the entities the check steps of a use case decode records
+// into, in step order and without duplicates.
+func CheckedEntities(uc *UseCase) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, s := range uc.Steps {
+		if s.Check != nil && !seen[s.Check.Entity.Name] {
+			seen[s.Check.Entity.Name] = true
+			names = append(names, s.Check.Entity.Name)
+		}
+	}
+	return names
+}
+
 // ValidateConstraintNames checks that each constraint name is snake_case and unique.
 func ValidateConstraintNames(names []string) error {
 	seen := make(map[string]bool, len(names))
