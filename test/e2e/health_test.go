@@ -156,6 +156,30 @@ func TestBirdPhotography(t *testing.T) {
 		}
 	})
 
+	userPoolID, err := terraform.OutputE(t, options, "user_pool_id")
+	if err != nil {
+		t.Fatalf("Error reading the user_pool_id output: %s", err)
+	}
+	uploadPageURL, err := terraform.OutputE(t, options, "upload_page_url")
+	if err != nil {
+		t.Fatalf("Error reading the upload_page_url output: %s", err)
+	}
+
+	// The apply started a build of the site, with no photos yet. Uploading waits for it: the
+	// project runs one build at a time, so the processor couldn't start the upload's build while
+	// it runs. Its builds are then left out of the upload's.
+	var before map[string]bool
+	t.Run("site build", func(t *testing.T) {
+		before = testSiteBuild(t, region, buildProject)
+		if t.Failed() {
+			return
+		}
+		testEmptySite(t, siteURL, uploadPageURL, userPoolID, clientID, uploadsURL)
+	})
+	if before == nil {
+		t.Fatal("The build started at apply didn't finish, so an upload's build can't be told apart")
+	}
+
 	uploaded := ""
 	t.Run("upload", func(t *testing.T) {
 		t.Run("rejects a request without a token", func(t *testing.T) {
@@ -200,7 +224,7 @@ func TestBirdPhotography(t *testing.T) {
 		if images == nil {
 			t.Skip("Nothing was processed")
 		}
-		testBuild(t, region, buildProject)
+		testBuild(t, region, buildProject, before)
 		built = !t.Failed()
 	})
 
@@ -212,7 +236,7 @@ func TestBirdPhotography(t *testing.T) {
 		testSite(t, siteURL, images)
 	})
 
-	// M27+ add their checks here (upload page, ...).
+	// Later milestones add their checks here (M27f: uploading through the upload page).
 
 	t.Run("idempotent", func(t *testing.T) {
 		util.AssertEmptyPlan(t, options)

@@ -426,7 +426,7 @@ origin access controls and DNS records that don't belong to its own run id.
 ## Cost
 
 A run creates a Lambda function, a function URL and log groups. Later milestones add an S3
-bucket, a DynamoDB table, a Cognito user pool, a CodeBuild build, a CloudFront distribution and
+bucket, a DynamoDB table, a Cognito user pool, two CodeBuild builds, a CloudFront distribution and
 an ACM certificate. Everything is on-demand and lives for under an hour, so a nightly run costs
 cents. Expect a few dollars a month, mostly CodeBuild minutes and the hosted zone's
 $0.50/month. The default budget of $25 leaves room for a leak to show up in the alerts before it

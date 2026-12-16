@@ -1,0 +1,19 @@
+---
+// The upload page. UploadPage, which the application module generates and bundles into
+// ../../upload.mjs, signs the photographer in and uploads each dropped JPEG. attributes prints
+// the public settings it needs (user pool, client and signer address) from the build's
+// environment, and mount reads them back in the browser.
+import Layout from "../../Layout.astro";
+import { attributes } from "../../upload.mjs";
+
+const root = attributes(process.env);
+---
+
+<Layout title="Upload photos" canonical={Astro.url.href} searchable={false}>
+  <meta slot="head" name="robots" content="noindex" />
+  <div {...root}></div>
+  <script>
+    import { mount } from "../../upload.mjs";
+    mount();
+  </script>
+</Layout>
