@@ -16,6 +16,12 @@ on:
         description: Commit to test. Defaults to the commit of the calling run.
         type: string
         default: ""
+      merge:
+        description: >-
+          Commit to merge into ref before testing, e.g. a pull request's head, so the run tests
+          what merging it would give. Empty tests ref as it is.
+        type: string
+        default: ""
       environment:
         description: Deployment environment of the job, 'e2e' or 'e2e-nightly'.
         type: string
@@ -58,6 +64,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
+          # A merge needs the history back to the merge base.
+          fetch-depth: ${{ inputs.merge != '' && 0 || 1 }}
+      # Merges like GitHub's test merge would, without waiting for GitHub to compute it. A
+      # conflict fails the run before it touches AWS.
+      - name: Merge the commit under test
+        if: inputs.merge != ''
+        env:
+          MERGE: ${{ inputs.merge }}
+        run: |
+          git fetch --no-tags origin "$MERGE"
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            merge --no-ff --no-edit "$MERGE"
+          git log --oneline -3
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"

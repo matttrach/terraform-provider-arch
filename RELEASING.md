@@ -9,7 +9,7 @@ pushes tags or edits `CHANGELOG.md` by hand.
 flowchart LR
   pr["Pull request with a Conventional Commit title"] -- "CI passed, auto-merged by squash" --> main
   main -- "release workflow" --> rpr["Release pull request: chore: release X.Y.Z"]
-  rpr --> e2e["E2E run of its merge commit into main"]
+  rpr --> e2e["E2E run of its head merged into main"]
   e2e -- "passed, checks green" --> merge["Merged by the release App"]
   merge --> rel["Tag vX.Y.Z and GitHub release"]
   rel --> gor["GoReleaser attaches the builds"]
@@ -30,12 +30,13 @@ flowchart LR
    release-please. It opens, or updates, a pull request titled `chore: release X.Y.Z`. That pull
    request bumps the version in `.release-please-manifest.json` and `version.txt`, and adds the
    changes since the last release to `CHANGELOG.md`.
-3. In the same run, the workflow calls the e2e workflow on the release pull request's merge
-   commit (GitHub's test merge of its head into `main`), in the `e2e-nightly` environment, which
-   has no reviewers. The merge commit is what the squash merge releases: after a commit
-   release-please doesn't list, the pull request's head stays behind `main`. Its result shows on
-   the pull request as the `E2E: bird_photography` status. E2E runs wait for each other; if
-   several merges update the release pull request while one runs, only the newest update gets
+3. In the same run, the workflow calls the e2e workflow on the release pull request's head
+   merged into `main`'s current head, in the `e2e-nightly` environment, which has no reviewers.
+   The e2e job makes that merge itself rather than waiting for GitHub's test merge commit, which
+   can lag behind `main` for a long time. The merge is what the squash merge releases: after a
+   commit release-please doesn't list, the pull request's head stays behind `main`. Its result
+   shows on the pull request as the `E2E: bird_photography` status. E2E runs wait for each other;
+   if several merges update the release pull request while one runs, only the newest update gets
    the next run. When release-please leaves the pull request the same (after a commit it doesn't
    list, such as `ci` or `docs`, or when the run is re-run), the workflow tests the open release
    pull request anyway, unless its e2e run passed already with `main` at the same commit; then it
