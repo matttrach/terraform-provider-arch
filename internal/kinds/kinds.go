@@ -36,6 +36,10 @@ const AWSS3Presign = "aws_s3_presign"
 // AWSCognitoAuth verifies Amazon Cognito JSON Web Tokens with node:crypto.
 const AWSCognitoAuth = "aws_cognito_auth"
 
+// AWSCognitoSRP signs users in to an Amazon Cognito user pool with SRP, with fetch and WebCrypto,
+// in browsers too.
+const AWSCognitoSRP = "aws_cognito_srp"
+
 // AWSDynamoDBRepository stores string maps in an Amazon DynamoDB table with fetch and node:crypto.
 const AWSDynamoDBRepository = "aws_dynamodb_repository"
 
@@ -177,6 +181,30 @@ var registry = map[string]Kind{
 		Methods: []ir.Method{
 			{Name: "Verify", Params: []ir.Param{{Name: "token", Type: stringType}}, Returns: &stringMapType, ReturnsOptional: true},
 		},
+	},
+	AWSCognitoSRP: {
+		Name: AWSCognitoSRP,
+		Description: "Signs users in to an Amazon Cognito user pool with the Secure Remote Password protocol " +
+			"(`USER_SRP_AUTH`), so the password never leaves the device. `SignIn(username, password)` resolves to the " +
+			"user's `token_use` token, or to nothing when the username or password is wrong. It rejects when the user " +
+			"pool asks for another step, such as a new password or MFA (\"unsupported challenge\"), and on any other " +
+			"error. It calls the user pool's API with `fetch` and computes with `BigInt` and WebCrypto " +
+			"(`crypto.subtle`), with no AWS SDK and no npm dependency, so it runs in browsers and needs no AWS " +
+			"credentials. The app client needs `ALLOW_USER_SRP_AUTH` and no client secret.",
+		Settings: []Setting{{
+			Name:        "token_use",
+			Description: "The token to resolve to: `id` or `access`.",
+			Default:     "id",
+			Check:       oneOf("id", "access"),
+		}},
+		Env: []EnvVar{
+			{Key: "user_pool_id", Description: "The ID of the user pool, such as `us-west-2_aBc123`."},
+			{Key: "client_id", Description: "The ID of the user pool's app client to sign in with."},
+		},
+		Methods: []ir.Method{
+			{Name: "SignIn", Params: []ir.Param{{Name: "username", Type: stringType}, {Name: "password", Type: stringType}}, Returns: &stringType, ReturnsOptional: true},
+		},
+		Browser: true,
 	},
 	AWSDynamoDBRepository: {
 		Name: AWSDynamoDBRepository,
