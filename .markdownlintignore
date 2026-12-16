@@ -4,6 +4,7 @@ docs/resources/
 docs/data-sources/
 CHANGELOG.md
 
+.git/
 node_modules/
 test/fixtures/
 .terraform/

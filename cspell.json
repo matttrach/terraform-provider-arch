@@ -26,6 +26,7 @@
     "misc"
   ],
   "ignorePaths": [
+    ".git/",
     ".agents/",
     ".gemini/tmp/",
     "**/node_modules/**",

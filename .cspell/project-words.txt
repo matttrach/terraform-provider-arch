@@ -21,7 +21,6 @@ booldefault
 boolplanmodifier
 bsync
 buildrace
-cachix
 cainfo
 cand
 catalogtest

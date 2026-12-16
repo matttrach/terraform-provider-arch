@@ -38,30 +38,21 @@ jobs:
   # Markdown, spelling, secrets, shell scripts, Terraform and workflows. -k reports every
   # failing suite instead of stopping at the first. `make fmt` fixes the formatting ones.
   # The tools come from the lint shell in .dev/flake.nix, so their versions follow flake.lock.
+  # The container image has Nix; nix-run.sh runs the command in that shell as its suse user.
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/rancher/ci-image/nix:20260603-18
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ github.token }}
-      # The Nix store, so the lint shell isn't downloaded again until the flake changes.
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
-        with:
-          primary-key: nix-lint-${{ runner.os }}-${{ hashFiles('.dev/flake.nix', '.dev/flake.lock') }}
-          restore-prefixes-first-match: nix-lint-${{ runner.os }}-
-      # Go's build and module caches and golangci-lint's analysis cache.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/.cache/golangci-lint
-            ~/go/pkg/mod
-          key: go-lint-${{ runner.os }}-${{ hashFiles('**/go.sum', '.dev/flake.lock') }}
-          restore-keys: go-lint-${{ runner.os }}-
-      - run: nix develop ./.dev#lint --command make -k lint
+      # lint-golangci-lint builds the go:embed'ed sidecar bundle first (make sidecar).
+      - run: .github/workflows/scripts/nix-run.sh make -k lint
+        env:
+          NIX_DEV_SHELL: lint
 
   generate:
     runs-on: ubuntu-latest
