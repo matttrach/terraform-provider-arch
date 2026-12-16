@@ -2,11 +2,11 @@
 
 terraform-provider-arch has three test tiers. None uses `terraform-plugin-testing`, and no test builds HCL with string interpolation.
 
-| Tier | Location | What runs | Command |
-|---|---|---|---|
-| **Unit** | `internal/provider/<resource>/<resource>_test.go` | The framework methods, called in-process with memory clients injected | `make test`, or `make dt t=TestName` |
-| **Acceptance** | `test/<resource>/<case>/<case>_test.go` (this module) | A real `terraform` binary applies `examples/use-cases/<name>` to a copy of a fixture | `make testacc`, or `make et t=TestName` |
-| **E2E** | `test/e2e/` (`//go:build e2e`) | A real `terraform` binary generates `examples/use-cases/bird_photography` and deploys it to the AWS test account | `make teste2e`, or the E2E workflow |
+| Tier           | Location                                              | What runs                                                                                                        | Command                                 |
+| -------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| **Unit**       | `internal/provider/<resource>/<resource>_test.go`     | The framework methods, called in-process with memory clients injected                                            | `make test`, or `make dt t=TestName`    |
+| **Acceptance** | `test/<resource>/<case>/<case>_test.go` (this module) | A real `terraform` binary applies `examples/use-cases/<name>` to a copy of a fixture                             | `make testacc`, or `make et t=TestName` |
+| **E2E**        | `test/e2e/` (`//go:build e2e`)                        | A real `terraform` binary generates `examples/use-cases/bird_photography` and deploys it to the AWS test account | `make teste2e`, or the E2E workflow     |
 
 ## Requirements
 
@@ -60,45 +60,45 @@ test/
 
 ### Catalogue
 
-| Test | Use-case | Language | Fixture |
-|---|---|---|---|
-| `TestEntityBasic` (`entity/basic`) | `entity_basic` | go | `go_target` |
-| `TestEntityTypescript` (`entity/typescript`) | `entity_basic` | typescript | `ts_target` |
-| `TestPortBasic` (`port/basic`) | `port_basic` | go | `go_target` |
-| `TestPortTypescript` (`port/typescript`) | `port_basic` | typescript | `ts_target` |
-| `TestUseCaseBasic` (`use_case/basic`) | `use_case_basic` | go | `go_target` |
-| `TestUseCaseTypescript` (`use_case/typescript`) | `use_case_basic` | typescript | `ts_target` |
-| `TestAdapterBasic` (`adapter/basic`) | `adapter_basic` | go | `go_target` |
-| `TestAdapterTypescript` (`adapter/typescript`) | `adapter_basic` | typescript | `ts_target` |
-| `TestAdapterHTTPJSON` (`adapter/http_json`) | `adapter_http_json` | typescript | none: `arch_project` scaffolds the target |
-| `TestAdapterS3Presign` (`adapter/s3_presign`) | `adapter_s3_presign` | typescript | none: `arch_project` scaffolds the target |
-| `TestAdapterCognitoAuth` (`adapter/cognito_auth`) | `adapter_cognito_auth` | typescript | none: `arch_project` scaffolds the target |
-| `TestAdapterS3ImageMetadata` (`adapter/s3_image_metadata`) | `adapter_s3_image_metadata` | typescript | none: `arch_project` scaffolds the target |
-| `TestAdapterS3ImageTransform` (`adapter/s3_image_transform`) | `adapter_s3_image_transform` | typescript | none: `arch_project` scaffolds the target |
-| `TestAdapterCodeBuildTrigger` (`adapter/codebuild_trigger`) | `adapter_codebuild_trigger` | typescript | none: `arch_project` scaffolds the target |
-| `TestPresenterSite` (`presenter/site`) | `presenter_site` | typescript | none: `arch_project` scaffolds the target |
-| `TestCompositionRootBasic` (`composition_root/basic`) | `composition_root_basic` | go | `go_target` |
-| `TestCompositionRootTypescript` (`composition_root/typescript`) | `composition_root_basic` | typescript | `ts_target` |
-| `TestCompositionRootCLI` (`composition_root/cli`) | `composition_root_cli` | typescript | none: `arch_project` scaffolds the target |
-| `TestCompositionRootLambdaHTTP` (`composition_root/lambda_http`) | `composition_root_lambda_http` | typescript | none: `arch_project` scaffolds the target |
-| `TestCompositionRootLambdaS3Event` (`composition_root/lambda_s3_event`) | `composition_root_lambda_s3_event` | typescript | none: `arch_project` scaffolds the target |
-| `TestUseCaseDependencyRule` (`use_case/dependency_rule`) | `use_case_basic` | go, typescript | `go_target`, `ts_target` |
-| `TestUseCaseInvariants` (`use_case/invariants`) | `use_case_invariants` | go, typescript | `go_target`, `ts_target` |
-| `TestUseCaseEdge` (`use_case/edge`) | `use_case_edge` | go, typescript | `go_target`, `ts_target` |
-| `TestUseCaseDrift` (`use_case/drift`) | `use_case_basic` | go, typescript | `go_target`, `ts_target` |
-| `TestImport` (`import/basic`) | `entity_basic`, `composition_root_basic` | go, typescript | `go_target`, `ts_target` |
-| `TestProjectBasic` (`project/basic`) | `project_basic` | go, typescript | none: the target doesn't exist |
-| `TestEntityFields` (`entity/fields`) | `entity_fields` | go, typescript | none: `arch_project` scaffolds the target |
-| `TestEntityConstraints` (`entity/constraints`) | `entity_constraints` | go, typescript | none: `arch_project` scaffolds the target |
-| `TestPortMethods` (`port/methods`) | `port_methods` | go, typescript | none: `arch_project` scaffolds the target |
-| `TestUseCaseSteps` (`use_case/steps`) | `use_case_steps` | go, typescript | none: `arch_project` scaffolds the target |
-| `TestUseCaseBDD` (`use_case/bdd`) | `use_case_bdd` | go, typescript | none: `arch_project` scaffolds the target |
-| `TestUseCaseChecks` (`use_case/checks`) | `use_case_checks` | go, typescript | none: `arch_project` scaffolds the target |
-| `TestBehaviorSpecRules` (`behavior_spec/rules`) | `behavior_spec_rules` | n/a | `go_target` |
-| `TestMultiRepoAliases` (`multi_repo/aliases`) | `multi_repo` | go, typescript | `go_target`, `ts_target` |
-| `TestMultiRepoMonorepo` (`multi_repo/monorepo`) | `multi_repo` | go | `go_target` |
-| `TestMultiRepoCrossRepo` (`multi_repo/cross_repo`) | `cross_repo` | go | `go_target` (twice) |
-| `TestBirdSiteSourceHasNoLogic` (`e2e/site_source_test.go`, no build tag) | none: reads `bird_photography`'s site source | n/a | none |
+| Test                                                                     | Use-case                                     | Language       | Fixture                                   |
+| ------------------------------------------------------------------------ | -------------------------------------------- | -------------- | ----------------------------------------- |
+| `TestEntityBasic` (`entity/basic`)                                       | `entity_basic`                               | go             | `go_target`                               |
+| `TestEntityTypescript` (`entity/typescript`)                             | `entity_basic`                               | typescript     | `ts_target`                               |
+| `TestPortBasic` (`port/basic`)                                           | `port_basic`                                 | go             | `go_target`                               |
+| `TestPortTypescript` (`port/typescript`)                                 | `port_basic`                                 | typescript     | `ts_target`                               |
+| `TestUseCaseBasic` (`use_case/basic`)                                    | `use_case_basic`                             | go             | `go_target`                               |
+| `TestUseCaseTypescript` (`use_case/typescript`)                          | `use_case_basic`                             | typescript     | `ts_target`                               |
+| `TestAdapterBasic` (`adapter/basic`)                                     | `adapter_basic`                              | go             | `go_target`                               |
+| `TestAdapterTypescript` (`adapter/typescript`)                           | `adapter_basic`                              | typescript     | `ts_target`                               |
+| `TestAdapterHTTPJSON` (`adapter/http_json`)                              | `adapter_http_json`                          | typescript     | none: `arch_project` scaffolds the target |
+| `TestAdapterS3Presign` (`adapter/s3_presign`)                            | `adapter_s3_presign`                         | typescript     | none: `arch_project` scaffolds the target |
+| `TestAdapterCognitoAuth` (`adapter/cognito_auth`)                        | `adapter_cognito_auth`                       | typescript     | none: `arch_project` scaffolds the target |
+| `TestAdapterS3ImageMetadata` (`adapter/s3_image_metadata`)               | `adapter_s3_image_metadata`                  | typescript     | none: `arch_project` scaffolds the target |
+| `TestAdapterS3ImageTransform` (`adapter/s3_image_transform`)             | `adapter_s3_image_transform`                 | typescript     | none: `arch_project` scaffolds the target |
+| `TestAdapterCodeBuildTrigger` (`adapter/codebuild_trigger`)              | `adapter_codebuild_trigger`                  | typescript     | none: `arch_project` scaffolds the target |
+| `TestPresenterSite` (`presenter/site`)                                   | `presenter_site`                             | typescript     | none: `arch_project` scaffolds the target |
+| `TestCompositionRootBasic` (`composition_root/basic`)                    | `composition_root_basic`                     | go             | `go_target`                               |
+| `TestCompositionRootTypescript` (`composition_root/typescript`)          | `composition_root_basic`                     | typescript     | `ts_target`                               |
+| `TestCompositionRootCLI` (`composition_root/cli`)                        | `composition_root_cli`                       | typescript     | none: `arch_project` scaffolds the target |
+| `TestCompositionRootLambdaHTTP` (`composition_root/lambda_http`)         | `composition_root_lambda_http`               | typescript     | none: `arch_project` scaffolds the target |
+| `TestCompositionRootLambdaS3Event` (`composition_root/lambda_s3_event`)  | `composition_root_lambda_s3_event`           | typescript     | none: `arch_project` scaffolds the target |
+| `TestUseCaseDependencyRule` (`use_case/dependency_rule`)                 | `use_case_basic`                             | go, typescript | `go_target`, `ts_target`                  |
+| `TestUseCaseInvariants` (`use_case/invariants`)                          | `use_case_invariants`                        | go, typescript | `go_target`, `ts_target`                  |
+| `TestUseCaseEdge` (`use_case/edge`)                                      | `use_case_edge`                              | go, typescript | `go_target`, `ts_target`                  |
+| `TestUseCaseDrift` (`use_case/drift`)                                    | `use_case_basic`                             | go, typescript | `go_target`, `ts_target`                  |
+| `TestImport` (`import/basic`)                                            | `entity_basic`, `composition_root_basic`     | go, typescript | `go_target`, `ts_target`                  |
+| `TestProjectBasic` (`project/basic`)                                     | `project_basic`                              | go, typescript | none: the target doesn't exist            |
+| `TestEntityFields` (`entity/fields`)                                     | `entity_fields`                              | go, typescript | none: `arch_project` scaffolds the target |
+| `TestEntityConstraints` (`entity/constraints`)                           | `entity_constraints`                         | go, typescript | none: `arch_project` scaffolds the target |
+| `TestPortMethods` (`port/methods`)                                       | `port_methods`                               | go, typescript | none: `arch_project` scaffolds the target |
+| `TestUseCaseSteps` (`use_case/steps`)                                    | `use_case_steps`                             | go, typescript | none: `arch_project` scaffolds the target |
+| `TestUseCaseBDD` (`use_case/bdd`)                                        | `use_case_bdd`                               | go, typescript | none: `arch_project` scaffolds the target |
+| `TestUseCaseChecks` (`use_case/checks`)                                  | `use_case_checks`                            | go, typescript | none: `arch_project` scaffolds the target |
+| `TestBehaviorSpecRules` (`behavior_spec/rules`)                          | `behavior_spec_rules`                        | n/a            | `go_target`                               |
+| `TestMultiRepoAliases` (`multi_repo/aliases`)                            | `multi_repo`                                 | go, typescript | `go_target`, `ts_target`                  |
+| `TestMultiRepoMonorepo` (`multi_repo/monorepo`)                          | `multi_repo`                                 | go             | `go_target`                               |
+| `TestMultiRepoCrossRepo` (`multi_repo/cross_repo`)                       | `cross_repo`                                 | go             | `go_target` (twice)                       |
+| `TestBirdSiteSourceHasNoLogic` (`e2e/site_source_test.go`, no build tag) | none: reads `bird_photography`'s site source | n/a            | none                                      |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
 The adapter tests also check that the adapter builds on `Unimplemented<Port>` and declares it implements its port.

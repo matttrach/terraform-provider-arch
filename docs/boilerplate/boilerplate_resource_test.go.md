@@ -1,3 +1,5 @@
+<!-- markdownlint-disable-file MD041 -->
+
 ```Go
 // Copyright matttrach 2026
 

@@ -1,0 +1,2 @@
+# Scripts without a shebang (the import.sh examples tfplugindocs renders) are bash.
+shell=bash

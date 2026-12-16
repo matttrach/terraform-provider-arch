@@ -2,7 +2,7 @@
 
 **A deterministic Clean Architecture and BDD/TDD compiler for AI agents, built as a Terraform provider.**
 
-`terraform-provider-arch` uses HCL as a **declarative control plane for software architecture and behavior**. You describe *what* a system should do and *how it is shaped*: domains, entities, ports, use cases, security policies, and given/when/then scenarios. When you run `terraform apply`, the provider writes idiomatic Go source code and tests straight into your local repository checkouts.
+`terraform-provider-arch` uses HCL as a **declarative control plane for software architecture and behavior**. You describe _what_ a system should do and _how it is shaped_: domains, entities, ports, use cases, security policies, and given/when/then scenarios. When you run `terraform apply`, the provider writes idiomatic Go source code and tests straight into your local repository checkouts.
 
 The provider does **not** call an LLM. The same HCL always produces the same code, and nothing reaches your repository until its test suite passes in an isolated sandbox.
 
@@ -38,12 +38,12 @@ Template-based generators are the usual alternative, and they bring their own pr
 
 `terraform-provider-arch` takes a different approach:
 
-| Instead of…                                   | The agent…                                                                 |
-| --------------------------------------------- | -------------------------------------------------------------------------- |
-| Reading and editing dozens of source files    | Writes a short HCL module that describes the architecture and behavior    |
-| Hoping generated code follows the conventions | Relies on a compiler that applies Clean Architecture and SOLID rules       |
-| Shipping code and then checking it            | Gets code that has already passed its tests in a shadow workspace          |
-| Leaving generator markers in the code         | Gets code that reads as if a person wrote it, with no banners or markers   |
+| Instead of…                                   | The agent…                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------ |
+| Reading and editing dozens of source files    | Writes a short HCL module that describes the architecture and behavior   |
+| Hoping generated code follows the conventions | Relies on a compiler that applies Clean Architecture and SOLID rules     |
+| Shipping code and then checking it            | Gets code that has already passed its tests in a shadow workspace        |
+| Leaving generator markers in the code         | Gets code that reads as if a person wrote it, with no banners or markers |
 
 Agents (and people) **reason in architecture**. The provider **takes care of syntax**.
 
@@ -96,14 +96,14 @@ flowchart LR
     PR -- decodes into --> EN
 ```
 
-| Concept              | Resource                | Layer           | Purpose                                                                                                   |
-| -------------------- | ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------- |
-| **Entity**           | `arch_entity`           | `domain/`       | Domain aggregates and value objects with no dependencies.                                                 |
-| **Port**             | `arch_port`             | `domain/`       | Narrow interfaces written for one consumer each (Interface Segregation).                                  |
-| **Use Case**         | `arch_use_case`         | `application/`  | Application logic. Binds a locked behavior spec to its port dependencies and generates its tests.        |
-| **Adapter**          | `arch_adapter`          | `adapters/`     | Concrete implementations of ports, such as HTTP/RPC handlers and SQL repositories.                        |
-| **Composition Root** | `arch_composition_root` | `cmd/` (`app/`) | Wires adapters into use cases. *(Planned)* wraps use cases in decorators for auth, telemetry, audit, and so on. |
-| **Presenter**        | `arch_presenter`        | `presenters/`   | Turns a use case's output into the view models a page prints, declared in CEL (TypeScript only).          |
+| Concept              | Resource                | Layer           | Purpose                                                                                                         |
+| -------------------- | ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Entity**           | `arch_entity`           | `domain/`       | Domain aggregates and value objects with no dependencies.                                                       |
+| **Port**             | `arch_port`             | `domain/`       | Narrow interfaces written for one consumer each (Interface Segregation).                                        |
+| **Use Case**         | `arch_use_case`         | `application/`  | Application logic. Binds a locked behavior spec to its port dependencies and generates its tests.               |
+| **Adapter**          | `arch_adapter`          | `adapters/`     | Concrete implementations of ports, such as HTTP/RPC handlers and SQL repositories.                              |
+| **Composition Root** | `arch_composition_root` | `cmd/` (`app/`) | Wires adapters into use cases. _(Planned)_ wraps use cases in decorators for auth, telemetry, audit, and so on. |
+| **Presenter**        | `arch_presenter`        | `presenters/`   | Turns a use case's output into the view models a page prints, declared in CEL (TypeScript only).                |
 
 ### Behavior specifications (BDD)
 
@@ -390,30 +390,30 @@ Full generated documentation is in [`docs/`](docs). Summary:
 
 ### Provider
 
-| Argument      | Required | Description                                                                    |
-| ------------- | -------- | ------------------------------------------------------------------------------ |
-| `target_path` | yes      | Absolute or relative path to the target repository checkout.                   |
-| `language`    | no       | Target language: `go` (default) or `typescript`.                               |
+| Argument      | Required | Description                                                  |
+| ------------- | -------- | ------------------------------------------------------------ |
+| `target_path` | yes      | Absolute or relative path to the target repository checkout. |
+| `language`    | no       | Target language: `go` (default) or `typescript`.             |
 
 Use [provider aliases](https://developer.hashicorp.com/terraform/language/providers/configuration#alias-multiple-provider-configurations) to manage several repositories from one configuration (for example, `arch.billing_go` and `arch.portal_ts`).
 
 ### Data sources
 
-| Data source                                                       | Key inputs                                                         | Output         |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------ | -------------- |
-| [`arch_behavior_spec`](docs/data-sources/behavior_spec.md)        | `domain`, `use_case`, `security_policy`, `contract`, `scenarios`   | `spec_lock_id` |
-| [`arch_edge_scenarios`](docs/data-sources/edge_scenarios.md)      | `spec_lock_id`, `scenarios`                                        | `edge_lock_id` |
+| Data source                                                  | Key inputs                                                       | Output         |
+| ------------------------------------------------------------ | ---------------------------------------------------------------- | -------------- |
+| [`arch_behavior_spec`](docs/data-sources/behavior_spec.md)   | `domain`, `use_case`, `security_policy`, `contract`, `scenarios` | `spec_lock_id` |
+| [`arch_edge_scenarios`](docs/data-sources/edge_scenarios.md) | `spec_lock_id`, `scenarios`                                      | `edge_lock_id` |
 
 ### Resources
 
-| Resource                                                          | Key inputs                                          | Generates                                                              |
-| ----------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
-| [`arch_entity`](docs/resources/entity.md)                         | `name`, `domain`, `kind`, `fields`, `constraints`   | `domain/<domain>/<Name>.go` struct with JSON tags, `New<Name>` and a `<Name>FromRecord` decoder (`.ts` class with `toJSON`/`fromJSON`/`fromRecord`) |
-| [`arch_port`](docs/resources/port.md)                             | `name`, `domain`, optional `methods`                | `domain/<domain>/<Name>.go` interface plus `Unimplemented<Name>` (`.ts` for TypeScript), and `Fake<Name>` in `domain/<domain>/<domain>test/` when it has methods; *(planned)* contract tests |
-| [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies`, optional `edge_lock_id` + `edge_scenarios`, `contract` + `invariants`, `ports` + `steps` + `result`, `entities` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript), with a generated `Execute` when it has steps |
-| [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`, optional `kind`, `config` | `adapters/<Name>.go` struct embedding `Unimplemented<Port>` and asserting it implements the port (`.ts` class extending it for TypeScript); a TypeScript `kind` (`http_json`, `aws_s3_presign`, `aws_cognito_auth`, `aws_dynamodb_repository`, `aws_s3_image_metadata`, `aws_s3_image_transform`, `aws_codebuild_trigger`) implements the kind's methods and adds `adapters/<Name>.spec.ts`; *(planned)* more AWS kinds |
-| [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases` (`name`, `bindings`), optional `entry` | `cmd/<name>/main.go` wiring adapters into use case constructors (`app/<Name>.ts` for TypeScript, with a `main` for a `cli` entry or a Lambda `handler` for a `lambda_http` entry, and a computed `bundle` for both, optionally guarded by an `auth` adapter, or a `lambda_s3_event` entry); *(planned)* decorators |
-| [`arch_presenter`](docs/resources/presenter.md)                   | `name`, `use_case`, `output`, `entity`, `views`, optional `sort_by`, `source` | `presenters/<Name>.ts`, a class that decodes a use case's records into an entity and returns view models declared in CEL (`getStaticPaths` pages, `sitemap_xml`, `robots_txt`, schema.org JSON-LD), plus `presenters/<Name>.spec.ts`; TypeScript only |
+| Resource                                                      | Key inputs                                                                                                                                                           | Generates                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`arch_entity`](docs/resources/entity.md)                     | `name`, `domain`, `kind`, `fields`, `constraints`                                                                                                                    | `domain/<domain>/<Name>.go` struct with JSON tags, `New<Name>` and a `<Name>FromRecord` decoder (`.ts` class with `toJSON`/`fromJSON`/`fromRecord`)                                                                                                                                                                                                                                                                     |
+| [`arch_port`](docs/resources/port.md)                         | `name`, `domain`, optional `methods`                                                                                                                                 | `domain/<domain>/<Name>.go` interface plus `Unimplemented<Name>` (`.ts` for TypeScript), and `Fake<Name>` in `domain/<domain>/<domain>test/` when it has methods; _(planned)_ contract tests                                                                                                                                                                                                                            |
+| [`arch_use_case`](docs/resources/use_case.md)                 | `name`, `spec_lock_id`, `scenarios`, `dependencies`, optional `edge_lock_id` + `edge_scenarios`, `contract` + `invariants`, `ports` + `steps` + `result`, `entities` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript), with a generated `Execute` when it has steps                                                                                                                                                                                                                                                                                                  |
+| [`arch_adapter`](docs/resources/adapter.md)                   | `name`, `domain`, `port`, `type`, optional `kind`, `config`                                                                                                          | `adapters/<Name>.go` struct embedding `Unimplemented<Port>` and asserting it implements the port (`.ts` class extending it for TypeScript); a TypeScript `kind` (`http_json`, `aws_s3_presign`, `aws_cognito_auth`, `aws_dynamodb_repository`, `aws_s3_image_metadata`, `aws_s3_image_transform`, `aws_codebuild_trigger`) implements the kind's methods and adds `adapters/<Name>.spec.ts`; _(planned)_ more AWS kinds |
+| [`arch_composition_root`](docs/resources/composition_root.md) | `name`, `use_cases` (`name`, `bindings`), optional `entry`                                                                                                           | `cmd/<name>/main.go` wiring adapters into use case constructors (`app/<Name>.ts` for TypeScript, with a `main` for a `cli` entry or a Lambda `handler` for a `lambda_http` entry, and a computed `bundle` for both, optionally guarded by an `auth` adapter, or a `lambda_s3_event` entry); _(planned)_ decorators                                                                                                      |
+| [`arch_presenter`](docs/resources/presenter.md)               | `name`, `use_case`, `output`, `entity`, `views`, optional `sort_by`, `source`                                                                                        | `presenters/<Name>.ts`, a class that decodes a use case's records into an entity and returns view models declared in CEL (`getStaticPaths` pages, `sitemap_xml`, `robots_txt`, schema.org JSON-LD), plus `presenters/<Name>.spec.ts`; TypeScript only                                                                                                                                                                   |
 
 Every resource exports an `id`, a `fragments` list and a `drift` list. Each fragment records the file, symbol, line range and SHA-256 of a piece of generated code. `Read` uses the fragments to detect removed or hand-edited code, and `Delete` uses them to remove exactly that code. Edited fragments are listed in `drift`; the next plan updates the resource (with a warning) and apply regenerates them.
 
@@ -518,18 +518,18 @@ flowchart LR
 
 The repository includes a reproducible development environment based on Nix flakes and a container that matches CI. See [`.dev/README.md`](.dev/README.md). With [direnv](https://direnv.net/) installed, `cd`-ing into the repository activates it automatically.
 
-| Command              | Description                                                                  |
-| -------------------- | ---------------------------------------------------------------------------- |
-| `make sidecar`       | Bundle the TypeScript sidecar (`go:embed`ed, so needed before any Go build)   |
-| `make build`         | Compile the provider into `./bin`                                            |
-| `make install`       | Build and install into `$GOPATH/bin`                                         |
-| `make test`          | Run unit tests                                                               |
-| `make dt t=<pkg>`    | Run specific unit tests, for example `make dt t=./internal/provider/...`     |
-| `make testacc`       | Run acceptance tests (real `terraform` against `./bin`)                      |
-| `make et t=<Test>`   | Run one acceptance test, for example `make et t=TestEntityBasic`             |
-| `make lint`          | Run `golangci-lint`                                                          |
-| `make fmt`           | Format all Go sources                                                        |
-| `make generate`      | Regenerate `docs/` from schemas and examples                                 |
+| Command            | Description                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------- |
+| `make sidecar`     | Bundle the TypeScript sidecar (`go:embed`ed, so needed before any Go build)                          |
+| `make build`       | Compile the provider into `./bin`                                                                    |
+| `make install`     | Build and install into `$GOPATH/bin`                                                                 |
+| `make test`        | Run unit tests                                                                                       |
+| `make dt t=<pkg>`  | Run specific unit tests, for example `make dt t=./internal/provider/...`                             |
+| `make testacc`     | Run acceptance tests (real `terraform` against `./bin`)                                              |
+| `make et t=<Test>` | Run one acceptance test, for example `make et t=TestEntityBasic`                                     |
+| `make lint`        | Run every lint suite, as CI does (`make lint-<suite>` runs one, for example `lint-cspell`)           |
+| `make fmt`         | Format everything `make lint` checks for formatting (Go, shell, Terraform, Markdown, JS, JSON, YAML) |
+| `make generate`    | Regenerate `docs/` from schemas and examples                                                         |
 
 Each resource in `internal/provider/` follows the same pattern: **schema → IR → validate → lock → stage → generate → verify → commit**. To add a new kind of generated code, start from the annotated template in [`docs/boilerplate`](docs/boilerplate): add an IR type in `internal/ir`, a method on the code client, and wire it into the resource's `Create`/`Update`.
 
@@ -541,7 +541,7 @@ Tests come in two tiers:
 
 | Tier       | Command        | What it covers                                                                                           |
 | ---------- | -------------- | -------------------------------------------------------------------------------------------------------- |
-| Unit       | `make test`    | Resource logic against in-memory code and workspace clients, plus the AST editors, sidecar and staging. |
+| Unit       | `make test`    | Resource logic against in-memory code and workspace clients, plus the AST editors, sidecar and staging.  |
 | Acceptance | `make testacc` | Real `terraform init/apply/plan/destroy` of each [use-case example](examples/use-cases) against `./bin`. |
 
 Unit tests live next to the code and need no Terraform. Acceptance tests live in the separate [`test/`](test) module. Each test copies a [fixture repository](test/fixtures) to a temporary directory, applies a use-case example to it, and checks the generated files, the target's own test suite, an empty follow-up plan, and a clean destroy. They need Terraform >= 1.16 and load the provider from `./bin` through a dev override, so no global Terraform configuration is changed.

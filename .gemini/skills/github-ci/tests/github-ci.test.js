@@ -99,13 +99,13 @@ test('github-ci skill - getCurrentBranch and getGhCliToken unit tests', async (t
   await t.test('getGhCliToken extracts token from gh auth token', async () => {
     t.mock.method(sys, 'execFileAsync', async (cmd, args) => {
       if (cmd === 'gh' && args.includes('token')) {
-        return { stdout: 'gho_secret123\n' };
+        return { stdout: 'fake-token\n' };
       }
       return { stdout: '' };
     });
 
     const token = await getGhCliToken();
-    assert.strictEqual(token, 'gho_secret123');
+    assert.strictEqual(token, 'fake-token');
   });
 
   await t.test('getGhCliToken returns empty string on failure', async () => {

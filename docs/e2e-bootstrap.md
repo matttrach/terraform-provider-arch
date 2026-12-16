@@ -90,14 +90,14 @@ terraform output github_variables
 
 Optional variables:
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `monthly_budget_usd` | `25` | Monthly budget for the costs of resources tagged `arch-e2e=true`. |
-| `github_repository` | `matttrach/terraform-provider-arch` | Repository allowed to assume the role. |
+| Variable                | Default                                                     | Meaning                                                                                                                                       |
+| ----------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `monthly_budget_usd`    | `25`                                                        | Monthly budget for the costs of resources tagged `arch-e2e=true`.                                                                             |
+| `github_repository`     | `matttrach/terraform-provider-arch`                         | Repository allowed to assume the role.                                                                                                        |
 | `github_subject_prefix` | `repo:matttrach@6484852/terraform-provider-arch@1478231342` | Prefix of the repository's OIDC `sub` claim. Get it with `gh api repos/<owner>/<name>/actions/oidc/customization/sub --jq .sub_claim_prefix`. |
-| `create_oidc_provider` | `true` | Set to `false` if the account already has a provider for `token.actions.githubusercontent.com`. |
-| `max_session_duration` | `10800` | Longest session the role allows, in seconds. The workflow asks for 3 hours. |
-| `block_public_s3` | `true` | Turns on S3 Block Public Access for the account. Set to `false` in a shared account with public buckets. |
+| `create_oidc_provider`  | `true`                                                      | Set to `false` if the account already has a provider for `token.actions.githubusercontent.com`.                                               |
+| `max_session_duration`  | `10800`                                                     | Longest session the role allows, in seconds. The workflow asks for 3 hours.                                                                   |
+| `block_public_s3`       | `true`                                                      | Turns on S3 Block Public Access for the account. Set to `false` in a shared account with public buckets.                                      |
 
 The state is local. Keep it, for example in a password manager or a private bucket in another
 account. You need it to change or remove the bootstrap later. If you lose it, the resources
@@ -271,21 +271,21 @@ is also the boundary of every role the e2e run creates, so those roles can't do 
 CI role can. It must stay under IAM's 6,144-character limit for managed policies (it is about
 5,350 without whitespace).
 
-| Statement | Effect |
-| --- | --- |
-| `S3E2EBuckets`, `LambdaE2EFunctions`, `DynamoDBE2ETables`, `CodeBuildE2EProjects`, `LogsE2EGroups` | Full access, but only to resources named `arch-e2e-*` (log groups also under `/aws/lambda/` and `/aws/codebuild/`). |
-| `CognitoCreateTaggedUserPools`, `CognitoE2EUserPools` | Create user pools only with the tag `arch-e2e=true`, and manage only user pools with it. |
-| `CloudFrontE2ESite` | Full access to every CloudFront distribution and origin access control in the account, and to functions named `arch-e2e-*`. Distribution and origin access control ids are random, and CloudFront supports tag conditions only partly, so they aren't scoped. |
-| `ACMRequestTaggedCertificates`, `ACME2ECertificates` | Request certificates only with the tag `arch-e2e=true`, and describe, tag and delete only certificates with it. The site's certificate is validated through DNS records under the e2e domain. |
-| `AccountLevelReads` | List and read calls that don't take a resource, plus `iam:Get*`, `iam:List*` and `sts:GetCallerIdentity`. |
-| `Route53ZoneReads`, `Route53E2ERecords` | Read the e2e hosted zone, and change records only when every record name is the e2e domain or under it. |
-| `IAMRolesWithBoundary` | Create roles and change their policies only under `/arch-e2e/`, and only if the role has this boundary. |
-| `IAMRoleLifecycle`, `IAMPolicies` | Delete, update and tag roles under `/arch-e2e/`, and manage customer policies under `/arch-e2e/`. |
-| `IAMPassRoleToWorkloads` | Pass `/arch-e2e/` roles to Lambda and CodeBuild only. |
-| `DenyOutsideRegions` | Deny regional services outside the chosen region and `us-east-1`. |
-| `DenyUntaggedCreates` | Deny creating Lambda functions, CodeBuild projects, Cognito user pools, ACM certificates, IAM roles and IAM policies without the tag `arch-e2e=true`. |
-| `DenyRemovingTheE2ETag` | Deny removing the `arch-e2e` tag, so nothing can escape the sweeper. |
-| `DenyBoundaryAndCIRoleChanges`, `DenyRemovingBoundaries` | The role can't change the boundary, itself, or any permissions boundary. |
+| Statement                                                                                          | Effect                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `S3E2EBuckets`, `LambdaE2EFunctions`, `DynamoDBE2ETables`, `CodeBuildE2EProjects`, `LogsE2EGroups` | Full access, but only to resources named `arch-e2e-*` (log groups also under `/aws/lambda/` and `/aws/codebuild/`).                                                                                                                                           |
+| `CognitoCreateTaggedUserPools`, `CognitoE2EUserPools`                                              | Create user pools only with the tag `arch-e2e=true`, and manage only user pools with it.                                                                                                                                                                      |
+| `CloudFrontE2ESite`                                                                                | Full access to every CloudFront distribution and origin access control in the account, and to functions named `arch-e2e-*`. Distribution and origin access control ids are random, and CloudFront supports tag conditions only partly, so they aren't scoped. |
+| `ACMRequestTaggedCertificates`, `ACME2ECertificates`                                               | Request certificates only with the tag `arch-e2e=true`, and describe, tag and delete only certificates with it. The site's certificate is validated through DNS records under the e2e domain.                                                                 |
+| `AccountLevelReads`                                                                                | List and read calls that don't take a resource, plus `iam:Get*`, `iam:List*` and `sts:GetCallerIdentity`.                                                                                                                                                     |
+| `Route53ZoneReads`, `Route53E2ERecords`                                                            | Read the e2e hosted zone, and change records only when every record name is the e2e domain or under it.                                                                                                                                                       |
+| `IAMRolesWithBoundary`                                                                             | Create roles and change their policies only under `/arch-e2e/`, and only if the role has this boundary.                                                                                                                                                       |
+| `IAMRoleLifecycle`, `IAMPolicies`                                                                  | Delete, update and tag roles under `/arch-e2e/`, and manage customer policies under `/arch-e2e/`.                                                                                                                                                             |
+| `IAMPassRoleToWorkloads`                                                                           | Pass `/arch-e2e/` roles to Lambda and CodeBuild only.                                                                                                                                                                                                         |
+| `DenyOutsideRegions`                                                                               | Deny regional services outside the chosen region and `us-east-1`.                                                                                                                                                                                             |
+| `DenyUntaggedCreates`                                                                              | Deny creating Lambda functions, CodeBuild projects, Cognito user pools, ACM certificates, IAM roles and IAM policies without the tag `arch-e2e=true`.                                                                                                         |
+| `DenyRemovingTheE2ETag`                                                                            | Deny removing the `arch-e2e` tag, so nothing can escape the sweeper.                                                                                                                                                                                          |
+| `DenyBoundaryAndCIRoleChanges`, `DenyRemovingBoundaries`                                           | The role can't change the boundary, itself, or any permissions boundary.                                                                                                                                                                                      |
 
 S3 buckets and DynamoDB tables aren't in `DenyUntaggedCreates`: they are already limited to
 `arch-e2e-*` names, and tag conditions on their create calls depend on account settings. If AWS
@@ -330,10 +330,10 @@ covers that window.
 
 ### Environments
 
-| Environment | Reviewers | Deployment refs | Used by |
-| --- | --- | --- | --- |
-| `e2e` | Required (you) | branch `main`, tags `v*` | Manual runs |
-| `e2e-nightly` | None | branch `main` | Unattended runs: the nightly schedule, and the release workflow's run of each release pull request update |
+| Environment   | Reviewers      | Deployment refs          | Used by                                                                                                   |
+| ------------- | -------------- | ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `e2e`         | Required (you) | branch `main`, tags `v*` | Manual runs                                                                                               |
+| `e2e-nightly` | None           | branch `main`            | Unattended runs: the nightly schedule, and the release workflow's run of each release pull request update |
 
 The nightly environment has no reviewers because nobody approves a 07:17 UTC run, and the
 release pull request is merged automatically when its run passes. It is still only reachable
@@ -375,13 +375,13 @@ The workflow uses OIDC, so there are no secrets. Set these repository variables
 (**Settings > Secrets and variables > Actions > Variables**), using the Terraform output or the
 values printed in step 1:
 
-| Variable | Example |
-| --- | --- |
-| `AWS_E2E_ROLE_ARN` | `arn:aws:iam::123456789012:role/arch-e2e-ci/arch-e2e-github` |
-| `AWS_E2E_REGION` | `us-west-2` |
+| Variable                           | Example                                                          |
+| ---------------------------------- | ---------------------------------------------------------------- |
+| `AWS_E2E_ROLE_ARN`                 | `arn:aws:iam::123456789012:role/arch-e2e-ci/arch-e2e-github`     |
+| `AWS_E2E_REGION`                   | `us-west-2`                                                      |
 | `AWS_E2E_PERMISSIONS_BOUNDARY_ARN` | `arn:aws:iam::123456789012:policy/arch-e2e-ci/arch-e2e-boundary` |
-| `E2E_HOSTED_ZONE_NAME` | `example.com` |
-| `E2E_DOMAIN` | `e2e.example.com` |
+| `E2E_HOSTED_ZONE_NAME`             | `example.com`                                                    |
+| `E2E_DOMAIN`                       | `e2e.example.com`                                                |
 
 ```shell
 REPO=matttrach/terraform-provider-arch
@@ -461,13 +461,13 @@ the five variables.
 
 ## Troubleshooting
 
-| Symptom | Likely cause |
-| --- | --- |
-| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The job isn't running in `e2e` or `e2e-nightly`, the repository name changed, or the OIDC provider is missing. |
-| `... with an explicit deny in a permissions boundary` | A resource is missing the `arch-e2e=true` tag (check the provider `default_tags`), is outside the allowed regions, or is a role without the boundary. |
-| `... because no permissions boundary allows` | The resource name doesn't start with `arch-e2e-`, or the role is not under `/arch-e2e/`. |
-| Route53 `AccessDenied` on `ChangeResourceRecordSets` | A record in the change batch is outside the e2e domain. |
-| Lambda: `The role defined for the function cannot be assumed by Lambda` | IAM is still propagating. The test retries this. |
-| Function URL returns 403 | The function needs both `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` permissions for a public URL. |
-| The sweeper reports a distribution as pending | It is still disabling. The next sweep deletes it. |
-| The nightly run stopped | GitHub turns off scheduled workflows after 60 days without repository activity. Turn it back on under **Actions**. |
+| Symptom                                                                 | Likely cause                                                                                                                                          |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity`               | The job isn't running in `e2e` or `e2e-nightly`, the repository name changed, or the OIDC provider is missing.                                        |
+| `... with an explicit deny in a permissions boundary`                   | A resource is missing the `arch-e2e=true` tag (check the provider `default_tags`), is outside the allowed regions, or is a role without the boundary. |
+| `... because no permissions boundary allows`                            | The resource name doesn't start with `arch-e2e-`, or the role is not under `/arch-e2e/`.                                                              |
+| Route53 `AccessDenied` on `ChangeResourceRecordSets`                    | A record in the change batch is outside the e2e domain.                                                                                               |
+| Lambda: `The role defined for the function cannot be assumed by Lambda` | IAM is still propagating. The test retries this.                                                                                                      |
+| Function URL returns 403                                                | The function needs both `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` permissions for a public URL.                                          |
+| The sweeper reports a distribution as pending                           | It is still disabling. The next sweep deletes it.                                                                                                     |
+| The nightly run stopped                                                 | GitHub turns off scheduled workflows after 60 days without repository activity. Turn it back on under **Actions**.                                    |

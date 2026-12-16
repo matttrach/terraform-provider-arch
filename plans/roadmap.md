@@ -16,16 +16,16 @@
 
 ## Ground rules
 
-| Topic | Decision |
-|---|---|
-| Versioning | **SemVer within 0.x until 1.0.0.** A new feature or a breaking change means a **minor** bump (0.N.0). A bug fix means a **patch** (0.N.M). Every breaking change is called out in CHANGELOG with upgrade notes. From M7 on, schema changes come with state upgraders. |
-| Releases | Merging the release-please pull request (see `RELEASING.md`) tags `v*` and creates a **GitHub release** with zipped binaries, SHA256SUMS and the manifest. There's **no GPG signing and no Terraform Registry publishing** for now. Milestones that only touch examples or CI don't cut a release. |
-| Language parity | Core-model features cover **Go and TypeScript**. Adapter kinds and entry-point kinds are **TypeScript-only** for 1.0. |
-| Network | `apply` may need network access (npm/go module downloads in staging). |
-| E2E | Runs in an AWS account **with a Route53 hosted zone**, shared with other workloads, so everything is scoped by name, path and tag. Auth is GitHub OIDC. Triggers are manual, nightly and every update of the release pull request, which is merged automatically when the run and its checks pass. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
-| Every milestone | Includes tests first, acceptance tests, examples, `make generate` docs, a CHANGELOG entry, and green CI. It ends with a `plans/roadmap.md` status update. |
-| License | Unchanged until a possible move to the rancher namespace. |
-| Templates are thin | Every decision a page makes (sorting, grouping, paths, image attributes, structured data, XML) lives in generated TypeScript. A template only imports a view model, loops over it and prints its fields. |
+| Topic              | Decision                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Versioning         | **SemVer within 0.x until 1.0.0.** A new feature or a breaking change means a **minor** bump (0.N.0). A bug fix means a **patch** (0.N.M). Every breaking change is called out in CHANGELOG with upgrade notes. From M7 on, schema changes come with state upgraders.                                                                                                                                                  |
+| Releases           | Merging the release-please pull request (see `RELEASING.md`) tags `v*` and creates a **GitHub release** with zipped binaries, SHA256SUMS and the manifest. There's **no GPG signing and no Terraform Registry publishing** for now. Milestones that only touch examples or CI don't cut a release.                                                                                                                     |
+| Language parity    | Core-model features cover **Go and TypeScript**. Adapter kinds and entry-point kinds are **TypeScript-only** for 1.0.                                                                                                                                                                                                                                                                                                  |
+| Network            | `apply` may need network access (npm/go module downloads in staging).                                                                                                                                                                                                                                                                                                                                                  |
+| E2E                | Runs in an AWS account **with a Route53 hosted zone**, shared with other workloads, so everything is scoped by name, path and tag. Auth is GitHub OIDC. Triggers are manual, nightly and every update of the release pull request, which is merged automatically when the run and its checks pass. `destroy` always runs, and a tag-based sweeper cleans up leftovers. Every PR still runs the local acceptance tests. |
+| Every milestone    | Includes tests first, acceptance tests, examples, `make generate` docs, a CHANGELOG entry, and green CI. It ends with a `plans/roadmap.md` status update.                                                                                                                                                                                                                                                              |
+| License            | Unchanged until a possible move to the rancher namespace.                                                                                                                                                                                                                                                                                                                                                              |
+| Templates are thin | Every decision a page makes (sorting, grouping, paths, image attributes, structured data, XML) lives in generated TypeScript. A template only imports a view model, loops over it and prints its fields.                                                                                                                                                                                                               |
 
 ```mermaid
 flowchart LR
@@ -42,6 +42,7 @@ flowchart LR
 ## Phase A: Foundation
 
 ### M5: Release pipeline and housekeeping → `v0.1.0`
+
 - Release workflow:
   - Build the sidecar (Node + `make sidecar`) before goreleaser.
   - Drop the GPG import step and the `signs` block.
@@ -55,18 +56,21 @@ flowchart LR
 - **Done when:** tagging `v0.1.0` produces a GitHub release with every platform zip.
 
 ### M6: Drift detection and integrity → `v0.2.0`
+
 - Record a SHA for each generated file/symbol in state. `Read` detects hand edits, so the plan shows a diff instead of a silent overwrite.
 - ~~Re-verify `spec_lock_id` on `arch_use_case`.~~ Deferred to M28: the use case doesn't receive the security policy that `spec_lock_id` hashes.
 - Plan-time validation on every resource (names, domains).
 - **Done when:** in an acceptance test, editing a generated file shows drift in the plan, and the next apply restores the file.
 
 ### M7: Import, schema versioning, determinism → `v0.3.0`
+
 - `ImportState` for all resources.
 - Every schema starts at `Version: 1`, with the upgrader scaffolding in place.
 - An acceptance-test helper asserts that **apply twice gives an empty plan**. It is enabled for every existing test.
 - **Done when:** import round-trips and determinism checks pass for every resource.
 
 ### M8: Project scaffolding (`arch_project`) → `v0.4.0`
+
 - A new resource creates a project from an **empty directory**:
   - Go: `go.mod`
   - TS: `package.json`, `tsconfig.json`, the test runner and npm workspaces
@@ -77,19 +81,23 @@ flowchart LR
 ## Phase B: Behavioral core (Go + TS)
 
 ### M9: Entity fields → `v0.5.0`
+
 - Typed fields (string, number, bool, time, list, map, entity ref), generated constructors and serialization tags.
 
 ### M10: Entity constraints and value objects → `v0.6.0`
+
 - CEL constraints compile to validators.
 - Typed domain errors.
 - Value-object entities.
 
 ### M11: Typed port methods and fakes → `v0.7.0`
+
 - Ports declare method signatures.
 - The provider generates **in-memory fakes** for each port.
 - Design change: adapters do not declare their own method stubs. Each port gets an `Unimplemented<Port>` beside it (gRPC style), which adapters embed (Go) or extend (TypeScript). Staging compiles the whole target, so stubs that had to match the port would make a port change fail before its adapters could follow. With `Unimplemented<Port>`, adding or removing a port method never breaks an adapter.
 
 ### M12: Use case execution (`steps` DSL) → `v0.8.0`
+
 - Input and output types, plus a generated `execute`.
 - Steps call port methods. CEL maps values and expresses conditions.
 - Error-handling steps.
@@ -102,6 +110,7 @@ flowchart LR
   - Not supported: conditional calls, loops and selecting entity fields.
 
 ### M13: Executable BDD → `v0.9.0`
+
 - `arch_behavior_spec` and `arch_edge_scenarios` produce **real tests** that drive the use case against the fakes. No placeholder asserts remain.
 - ~~`arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6).~~ Deferred to M28: the use case still doesn't receive the security policy that `spec_lock_id` hashes.
 - **Done when:** a deliberately wrong spec makes `apply` fail closed.
@@ -113,6 +122,7 @@ flowchart LR
   - TypeScript use cases whose ports come from another package keep placeholder tests: Node can't import a dependency's `.ts` fakes.
 
 ### M14: Composition root wiring → `v0.10.0`
+
 - The root builds adapters, injects them into use cases and exposes a `cli` entry kind.
 - **Done when:** a generated "hello" app runs locally ~~in both languages (`go run`, `node`)~~ with `node`. Entry kinds are TypeScript only, as the application is deployed as TypeScript.
 - Design (as built):
@@ -125,6 +135,7 @@ flowchart LR
 ## Phase C: Cloud walking skeleton
 
 ### M15: Lambda HTTP entry point → `v0.11.0`
+
 - `lambda_http` entry kind (Function URL event → use case → HTTP response, error→status mapping).
 - Generated esbuild bundling config.
 - **Done when:** the handler's unit tests pass locally.
@@ -134,7 +145,8 @@ flowchart LR
   - esbuild 0.28.2 is in the catalog's dev dependencies. The computed `bundle` attribute (set in `ModifyPlan`, so it is known at plan time; null unless `lambda_http`) gives `entry_point`, `out_file` (`dist/<Name>/index.mjs`), `handler` (`index.handler`) and the `npx --no esbuild … --platform=node --target=node24 --format=esm --main-fields=module,main` command. M16's `terraform_data` runs it and zips `out_file`.
   - The acceptance test drives the handler from source and from the bundle with plain node.
 
-### M16: E2E harness *(no release: examples/CI only)*
+### M16: E2E harness _(no release: examples/CI only)_
+
 - Bootstrap doc for the test account: OIDC role, permissions boundary, budget alarm.
 - Gated `e2e.yml` workflow (`destroy` always runs, a sweeper by `arch-e2e` tag).
 - Skeleton of `examples/use-cases/bird_photography` with both inner modules.
@@ -149,6 +161,7 @@ flowchart LR
   - Verified locally without AWS: the application module applies, its zip's handler answers `200 {"status":"ok"}`, the second plan is empty and destroy leaves the target empty. The AWS half runs on the first E2E dispatch after merge.
 
 ### M17: Adapter-kind framework → `v0.12.0`
+
 - A kind registry, with each kind's config schema validated at plan time.
 - Kinds take their config from environment variables, add their SDK dependency to the catalog and get mock-based unit tests.
 - Ships with one simple kind as the proof (e.g. `memory` or `http_json`).
@@ -162,6 +175,7 @@ flowchart LR
 ## Phase D: Upload slice
 
 ### M18: S3 presign kind → `v0.13.0`
+
 - `aws_s3_presign` kind and the `RequestUpload` use case.
 - Infra: originals bucket + CORS.
 - **E2E:** get a presigned POST, upload the fixture, the object exists.
@@ -173,6 +187,7 @@ flowchart LR
   - E2E: get a presigned POST, upload a generated JPEG (S3 answers 204), the signer rejects a PNG with 400, and S3 rejects a tampered content type with 403. The object's processing is checked from M20 on.
 
 ### M19: Cognito auth kind → `v0.14.0`
+
 - `aws_cognito_auth` kind (JWT verify) and auth on `lambda_http`.
 - Infra: user pool + client, and a test user created via `terraform_data`.
 - **E2E:** without a token → 401; with a token → upload succeeds.
@@ -187,6 +202,7 @@ flowchart LR
 ## Phase E: Processing slice
 
 ### M20: S3 events and DynamoDB → `v0.15.0`
+
 - `lambda_s3_event` entry kind and the `aws_dynamodb_repository` kind.
 - Infra: table + bucket notification.
 - **E2E:** an upload creates a record.
@@ -199,6 +215,7 @@ flowchart LR
   - E2E: after the upload, the photo's record appears in the table (polled for up to 150 seconds).
 
 ### M21: Image metadata → `v0.16.0`
+
 - `image_metadata` kind (exifr): IPTC/XMP/EXIF extraction with fallbacks, species slug, `photoId = sha1(key)[0:12]`.
 - **E2E:** the record has `species = "Horned Lark"`.
 - **As built:**
@@ -210,6 +227,7 @@ flowchart LR
   - E2E: the uploaded JPEG carries an IPTC title and keywords; the record under `sha1(key)[0:12]` has the title, `species = "Horned Lark"`, `species_slug = "horned-lark"`, the keywords and the size.
 
 ### M22: Image transforms → `v0.17.0`
+
 - `image_transform` kind (sharp): 3 WebP variants (thumb, medium, full), rotate, keep ICC, strip GPS.
 - arm64 native packaging.
 - Infra: public bucket.
@@ -223,6 +241,7 @@ flowchart LR
   - E2E: the test JPEG is 1600x1200 with an EXIF GPS position. The record has each variant's key and size (thumb 400, medium 1200, full 1600, as it isn't enlarged), and each WebP in the images bucket has the right content type and cache control, the right width, and no EXIF or XMP chunk.
 
 ### M23: Static-site build trigger → `v0.18.0`
+
 - `aws_codebuild_trigger` kind (start a build only if idle).
 - Infra: CodeBuild project with an **S3 zip source** (uploaded by `terraform_data`).
 - **E2E:** one upload → exactly one successful build.
@@ -236,6 +255,7 @@ flowchart LR
 ## Phase F: Frontend slice
 
 ### M24: Site data → `v0.19.0`
+
 - Originally "whole-file templates": the provider would own non-AST files (`.astro`, `buildspec.yml`, CSS, config) with SHA drift detection. **Dropped:** those files aren't code, and arch isn't an omni provider. The example writes them with the [`rancher/file`](https://registry.terraform.io/providers/rancher/file) provider (`file_local`, `file_local_directory`), which rewrites a file edited by hand. CSS may become a supported language later.
 - Instead: the site's build reads its data with generated code. A generated `ListPhotos` use case and a `Catalog` composition root with a `cli` entry, bundled into one file that plain node runs in CodeBuild.
 - **E2E:** the build succeeds only if `Catalog` lists the uploaded photo.
@@ -245,6 +265,7 @@ flowchart LR
   - Fix: staging skips target entries removed while it copies them. Terraform destroys resources concurrently, so a `terraform_data` provisioner deleting `dist/` made an arch resource fail with "failed to copy repository to staging".
 
 ### M25: Astro site + CloudFront → `v0.20.0`
+
 - Astro site: species and photo pages, with data from `Catalog`. The site's files (pages, config, buildspec) are written with the file provider.
 - A buildspec that syncs to the public bucket.
 - Infra: CloudFront + OAC + rewrite function.
@@ -257,6 +278,7 @@ flowchart LR
   - E2E: the `site` subtest fetches the home, species (with and without the trailing slash) and photo pages through CloudFront until they show the photo's image and alt text, then fetches each WebP variant.
 
 ### M26: SEO, custom domain, search → `v0.21.0`
+
 - `ImageObject` JSON-LD, alt text, `sitemap.xml`, robots.txt.
 - Pagefind index + search bar.
 - Infra: ACM (us-east-1) + Route53 on the hosted zone.
@@ -273,6 +295,7 @@ flowchart LR
   - E2E: with `E2E_DOMAIN` set, the test passes `domain = <run id>.<E2E_DOMAIN>`; the `domain` subtest checks `site_url`, and the `site` subtest's checks then run on the custom domain over its certificate.
 
 ### M26c: Site presenter → `v0.22.0`
+
 - **Goal:** the bird site's pages hold no logic. M25 and M26a left sorting, grouping, paths, image attributes, JSON-LD and the sitemap's XML in hand-written JavaScript (`site/src/photos.mjs`, the endpoints and the pages' frontmatter). A new resource, `arch_presenter`, generates that code, with its tests, from HCL. It's the presenter of Clean Architecture, in the interface adapters layer: it maps a use case's output to view models.
 - **Design:**
   - `arch_presenter` generates `presenters/<Name>.ts` and `presenters/<Name>.spec.ts`. The class `<Name>` takes the use case's `<UseCase>Output` and the site's address, and has one method per view. It's pure: no I/O.
@@ -287,6 +310,7 @@ flowchart LR
   - The bird example keeps `ListPhotos` returning `list(map(string))`: returning `list(Photo)` would need the steps DSL to map lists, a separate change. `Photo` becomes an `arch_entity`, and the presenter decodes the records into it at the boundary.
   - The site gets the presenter as an esbuild bundle, like `catalog.mjs`: a `terraform_data` bundles `presenters/SitePresenter.ts` (with the entity it imports) into `site/src/presenter.mjs`, and the site's source zip depends on it, since CodeBuild only gets the site directory. No `.ts` is copied into `site/`.
   - Example HCL:
+
     ```hcl
     resource "arch_presenter" "site" {
       name     = "SitePresenter"
@@ -329,6 +353,7 @@ flowchart LR
       ]
     }
     ```
+
   - The bird site's `src/photos.mjs` goes away; the pages and endpoints only import, loop and print. A test of the example fails if `site/src` gets a script with logic or a frontmatter that declares a function.
 - **E2E:** unchanged: the `site` subtest's checks (pages, JSON-LD, sitemap, robots.txt, search) pass on pages built from the generated presenter.
 - **As built (M26c):**
@@ -342,6 +367,7 @@ flowchart LR
   - Records are still only checked when they're read. M26d checks them when they're written.
 
 ### M26d: Record checks → `v0.23.0`
+
 - **Goal:** a record that isn't a valid entity never reaches the photo table. M26c fails the site's build on a bad record; M26d makes `ProcessPhoto` reject it, as an `invalid_input` failure listing the fields, before anything is written.
 - **Design:**
   - `arch_entity` generates a decoder from a `map(string)` record: `fromRecord` (a static method in TypeScript) and `<Name>FromRecord` (Go). It uses the presenter's decoding rules (required values present; int, double, bool and lists parsed strictly) and then the entity's constraints, and returns or throws a typed error listing the missing and invalid fields. `arch_presenter` then calls it instead of decoding records itself.
@@ -351,7 +377,7 @@ flowchart LR
 - **E2E:** unchanged; a scenario of `ProcessPhoto` covers an upload with bad metadata.
 - **As built (M26d):**
   - `arch_entity` generates `<Name>RecordError` (with `missing` and `invalid` lists, and the message `missing a, b; invalid c`) and the decoder: `static fromRecord(record, idKey = "id")` in TypeScript, `<Name>FromRecord(record map[string]string, idKey string) (*<Name>, error)` in Go (a value object takes no id key). A key that is absent or `""` is missing, and the id comes first. Ints are decimal integers within ±(2^53-1), doubles finite decimal numbers, bools `"true"` or `"false"`, times strict RFC 3339 (with a real calendar date), and lists, maps and references JSON. After the fields parse, the decoder runs the constraints, so it returns the entity's `<Name>ValidationError` for the first one that fails. `validator.CheckRecord` applies the same rules in the provider. Generator tests check that the TypeScript decoder, the Go decoder and the validator agree on a table of records.
-  - `arch_presenter`'s `decode` calls `<Entity>.fromRecord(record, "<id>")` and keeps its error prefix (`<Presenter>: record "<id>" is not a valid <Entity>: `). The decode mutations in the provider's tests now mutate the entity's decoder, and the presenter's spec still catches each one.
+  - `arch_presenter`'s `decode` calls `<Entity>.fromRecord(record, "<id>")` and keeps its error prefix (`<Presenter>: record "<id>" is not a valid <Entity>: <reason>`). The decode mutations in the provider's tests now mutate the entity's decoder, and the presenter's spec still catches each one.
   - `arch_use_case` takes `entities`, a map from entity name to `{ kind, id_key, fields, constraints }`, where `kind`, `fields` and `constraints` are the `arch_entity`'s attributes and `id_key` (default `id`) names the record key holding the id. A check step is `{ name, check, entity }`: `check` is any expression of type `map(string)`, and it can't set `when`, `args` or `if_missing`. The generated `Execute` imports the entity from the domain and, on a decoder error, fails with `invalid_input` and `<label> is not a valid <Entity>: <message>`, where the label is the step result or input the check reads, or else the step's name. The decoded entity is discarded: the use case goes on with the record.
   - The BDD compiler parses a scenario's given for a `map(string)` result as the JSON object of the record, and simulates each check with `validator.CheckRecord`. A scenario whose record fails a check must expect `invalid_input` or the check step's name, or the plan fails with the message, such as `described is not a valid Photo: missing species, so Execute fails with invalid_input`. The generated scenario tests (TypeScript and Go) then also assert the failure's message. A check after a `fail` step, or of a record that isn't a step result or a map literal of literals and inputs, isn't simulated, and its scenario asserts only the kind.
   - `TestUseCaseChecks` (acceptance, [`use_case_checks`](../examples/use-cases/use_case_checks), Go and TypeScript) generates a use case with a check step, runs the generated scenario tests and a hand-written test of the decoder and `Execute`, checks that a scenario expecting success for a bad record fails the plan, and checks that destroy leaves the target empty.
@@ -360,6 +386,7 @@ flowchart LR
   - Deviations from the design: the entity is `PhotoDescription`, not `PhotoMetadata`, which is the metadata adapter's name. A reference to a value object is checked to be a JSON object, but its fields aren't (a TypeScript value object's constructor may still throw for them). Times are strict RFC 3339, where the presenter used `Date.parse`, so the bird `Photo`'s `taken_at` stays a string (the metadata adapter gives EXIF times without a zone). The presenter now always applies the entity's constraints, where it duck-typed `validate()`. Entities generated by an older provider lack the decoder, so `Read` reports their fragments as removed and the first apply regenerates them.
 
 ### M27: Upload page → `v0.24.0`
+
 - **Goal:** a generated upload page. The photographer signs in with Cognito SRP, drops JPEGs, and each one is checked in the browser and sent to the originals bucket with a presigned POST. The existing processor, site build and CloudFront then publish it. This is **the full loop**.
 - **Design:**
   - **A `browser` entry kind** on `arch_composition_root`, beside `lambda_http`, `lambda_s3_event` and `cli`. It takes one `use_case` and a new optional `sign_in` adapter (valid with `browser` only, the way `auth` is valid with `lambda_http` only).
@@ -382,6 +409,7 @@ flowchart LR
 ## Phase G: 1.0
 
 ### M28: Hardening → `v0.25.0`
+
 - Performance: faster staging copies, npm/go caches.
 - Polished error messages.
 - Docs for every resource and kind.
@@ -393,6 +421,7 @@ flowchart LR
 **As built (so far):** the AWS-signing kinds (`aws_dynamodb_repository`, `aws_s3_image_metadata`, `aws_s3_image_transform`, `aws_s3_presign`, `aws_codebuild_trigger`) share a `#credentials()` method. It uses `AWS_ACCESS_KEY_ID` and the rest of the environment when set, as before. Otherwise it fetches `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` from `169.254.170.2`, or `AWS_CONTAINER_CREDENTIALS_FULL_URI` (HTTPS or a local host only) with `AWS_CONTAINER_AUTHORIZATION_TOKEN` or `_TOKEN_FILE`, and keeps the credentials until 5 minutes before they expire. `aws_s3_presign` takes a `fetch` as its third constructor argument for it. Each kind's generated spec has a shared "container credentials" block, and mutations of the method fail it. The bird example's buildspec no longer exports the credentials, so the e2e build exercises the endpoint.
 
 ### M29: Release candidates → `v1.0.0`
+
 - Tag `v1.0.0-rc.N` until the full bird e2e passes on **3 nightly runs in a row**, then tag **`v1.0.0`**.
 
 ## Later (post-1.0)
@@ -409,32 +438,32 @@ flowchart LR
 
 ## Status
 
-| Milestone | Release | Status |
-|---|---|---|
-| M5 Release pipeline and housekeeping | v0.1.0 | Merged (ships in v0.7.0) |
-| M6 Drift detection and integrity | v0.2.0 | Merged (ships in v0.7.0) |
-| M7 Import, schema versioning, determinism | v0.3.0 | Merged (ships in v0.7.0) |
-| M8 Project scaffolding | v0.4.0 | Merged (ships in v0.7.0) |
-| M9 Entity fields | v0.5.0 | Merged (ships in v0.7.0) |
-| M10 Entity constraints and value objects | v0.6.0 | Merged (ships in v0.7.0) |
-| M11 Typed port methods and fakes | v0.7.0 | Merged |
-| M12 Use case execution | v0.8.0 | Merged |
-| M13 Executable BDD | v0.9.0 | Merged |
-| M14 Composition root wiring | v0.10.0 | Merged |
-| M15 Lambda HTTP entry point | v0.11.0 | Merged |
-| M16 E2E harness | none | Merged |
-| M17 Adapter-kind framework | v0.12.0 | Merged |
-| M18 S3 presign kind | v0.13.0 | Merged |
-| M19 Cognito auth kind | v0.14.0 | Merged |
-| M20 S3 events and DynamoDB | v0.15.0 | Merged |
-| M21 Image metadata | v0.16.0 | Merged |
-| M22 Image transforms | v0.17.0 | Merged |
-| M23 Static-site build trigger | v0.18.0 | Merged |
-| M24 Site data | v0.19.0 | Merged |
-| M25 Astro site + CloudFront | v0.20.0 | Merged |
-| M26 SEO, custom domain, search | v0.21.0 | Merged |
-| M26c Site presenter | v0.22.0 | Merged |
-| M26d Record checks | v0.23.0 | Merged |
-| M27 Upload page | v0.24.0 | In progress (27a client script guard) |
-| M28 Hardening | v0.25.0 | In progress (container credentials merged) |
-| M29 Release candidates | v1.0.0 | Not started |
+| Milestone                                 | Release | Status                                     |
+| ----------------------------------------- | ------- | ------------------------------------------ |
+| M5 Release pipeline and housekeeping      | v0.1.0  | Merged (ships in v0.7.0)                   |
+| M6 Drift detection and integrity          | v0.2.0  | Merged (ships in v0.7.0)                   |
+| M7 Import, schema versioning, determinism | v0.3.0  | Merged (ships in v0.7.0)                   |
+| M8 Project scaffolding                    | v0.4.0  | Merged (ships in v0.7.0)                   |
+| M9 Entity fields                          | v0.5.0  | Merged (ships in v0.7.0)                   |
+| M10 Entity constraints and value objects  | v0.6.0  | Merged (ships in v0.7.0)                   |
+| M11 Typed port methods and fakes          | v0.7.0  | Merged                                     |
+| M12 Use case execution                    | v0.8.0  | Merged                                     |
+| M13 Executable BDD                        | v0.9.0  | Merged                                     |
+| M14 Composition root wiring               | v0.10.0 | Merged                                     |
+| M15 Lambda HTTP entry point               | v0.11.0 | Merged                                     |
+| M16 E2E harness                           | none    | Merged                                     |
+| M17 Adapter-kind framework                | v0.12.0 | Merged                                     |
+| M18 S3 presign kind                       | v0.13.0 | Merged                                     |
+| M19 Cognito auth kind                     | v0.14.0 | Merged                                     |
+| M20 S3 events and DynamoDB                | v0.15.0 | Merged                                     |
+| M21 Image metadata                        | v0.16.0 | Merged                                     |
+| M22 Image transforms                      | v0.17.0 | Merged                                     |
+| M23 Static-site build trigger             | v0.18.0 | Merged                                     |
+| M24 Site data                             | v0.19.0 | Merged                                     |
+| M25 Astro site + CloudFront               | v0.20.0 | Merged                                     |
+| M26 SEO, custom domain, search            | v0.21.0 | Merged                                     |
+| M26c Site presenter                       | v0.22.0 | Merged                                     |
+| M26d Record checks                        | v0.23.0 | Merged                                     |
+| M27 Upload page                           | v0.24.0 | In progress (27a client script guard)      |
+| M28 Hardening                             | v0.25.0 | In progress (container credentials merged) |
+| M29 Release candidates                    | v1.0.0  | Not started                                |

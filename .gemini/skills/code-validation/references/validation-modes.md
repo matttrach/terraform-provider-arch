@@ -4,22 +4,22 @@ This document describes all static analysis modes, test suites, formatting tools
 
 ## Static Analysis Modes (`lint.js`)
 
-The static analysis suite wraps `.github/workflows/scripts/lint.sh` and supports the following modes:
+Each mode runs its `make lint-<mode>` target from `GNUmakefile` (`eslint` runs `lint-scripts`), and `all` runs `make lint`, which CI runs too. With `--fix`, `make fmt` (or the mode's `fmt-<target>`) runs first. The tools read their configuration from the repository root: `.golangci.yml`, `eslint.config.js`, `.prettierrc.json`, `.markdownlint.jsonc`, `cspell.json`, `.gitleaks.toml`, `.shellcheckrc` and `.editorconfig` (shfmt). The Node tools are pinned in `package.json`.
 
-| Mode            | Tooling                   | Description                                                    | Fix Supported |
-| :-------------- | :------------------------ | :------------------------------------------------------------- | :------------ |
-| `all`           | All tools                 | Executes all static analysis suites sequentially               | Yes (`--fix`) |
-| `terraform`     | `terraform fmt`, `tflint` | Verifies Terraform configuration formatting and best practices | No            |
-| `actionlint`    | `actionlint`              | Validates GitHub Actions workflow YAML files                   | No            |
-| `eslint`        | `eslint`                  | Checks JavaScript and MJS codebase files and catch statements  | No            |
-| `shellcheck`    | `shellcheck`              | Lints POSIX and Bash shell scripts for syntax and safety       | No            |
-| `shfmt`         | `shfmt`                   | Validates shell script indentation and layout                  | Yes (`--fix`) |
-| `prettier`      | `prettier`                | Formats Markdown, JSON, and JavaScript files                   | Yes (`--fix`) |
-| `markdownlint`  | `markdownlint`            | Enforces Markdown formatting rules and link structure          | No            |
-| `golangci-lint` | `golangci-lint`           | Comprehensive Go static analysis (root and `test` modules)     | Yes (`--fix`) |
-| `tests`         | `golangci-lint`, `gofmt`  | Runs Go test-specific legacy checks in `test/` directory       | No            |
-| `gitleaks`      | `gitleaks`                | Scans workspace and git history for hardcoded credentials      | No            |
-| `cspell`        | `cspell`                  | Verifies code and documentation spelling against dictionary    | No            |
+| Mode            | Make target          | Description                                                    | Fix Supported            |
+| :-------------- | :------------------- | :------------------------------------------------------------- | :----------------------- |
+| `all`           | `lint`               | Executes all static analysis suites                            | Yes (`make fmt`)         |
+| `terraform`     | `lint-terraform`     | `terraform fmt -check -recursive` over the repository          | Yes (`fmt-terraform`)    |
+| `actionlint`    | `lint-actionlint`    | Validates GitHub Actions workflow YAML files                   | No                       |
+| `eslint`        | `lint-scripts`       | Lints JavaScript and MJS files                                 | No                       |
+| `shellcheck`    | `lint-shellcheck`    | Lints the shell scripts git tracks, and `.envrc`               | No                       |
+| `shfmt`         | `lint-shfmt`         | Validates shell script layout (options in `.editorconfig`)     | Yes (`fmt-shfmt`)        |
+| `prettier`      | `lint-prettier`      | Checks the formatting of JS, TS, JSON, YAML and Markdown files | Yes (`fmt-prettier`)     |
+| `markdownlint`  | `lint-markdownlint`  | Enforces Markdown structure rules                              | Yes (`fmt-markdownlint`) |
+| `golangci-lint` | `lint-golangci-lint` | Go static analysis of the root module                          | Yes (`fmt-go`)           |
+| `tests`         | `lint-tests`         | Go static analysis of the `test/` module (with the `e2e` tag)  | No                       |
+| `gitleaks`      | `lint-gitleaks`      | Scans the working tree for hardcoded credentials               | No                       |
+| `cspell`        | `lint-cspell`        | Verifies spelling against `.cspell/project-words.txt`          | No                       |
 
 ## Test Suites (`test.js`)
 
@@ -51,7 +51,7 @@ Dry-run verification is supported using the `--check` flag on `format.js`.
 
 ## Common Validation Failures & Remediation
 
-1. **Spell Check (`cspell`)**: If valid domain terms, acronyms, or proper names fail spell check, append them to `custom_words.txt` in lowercase.
+1. **Spell Check (`cspell`)**: If valid domain terms, acronyms, or proper names fail spell check, add them to `.cspell/project-words.txt` in lowercase, keeping it sorted. For a deliberate misspelling (for example in a test), add a `cspell:ignore <word>` comment to that file instead.
 2. **Markdown Lint (`markdownlint`)**: Ensure clean line breaks, code fence language tags (e.g. ` ```bash `), and single top-level headings.
 3. **Go Linter (`golangci-lint`)**: Address unchecked errors, unused variables, and formatting. Auto-fixable issues can be resolved with `node .gemini/skills/code-validation/scripts/format.js golangci-lint`.
 4. **Shell Script Formatting (`shfmt`)**: Indentation issues can be resolved with `node .gemini/skills/code-validation/scripts/format.js shfmt`.

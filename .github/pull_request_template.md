@@ -1,3 +1,5 @@
+<!-- markdownlint-disable-file MD041 -->
+
 ## Related Issue
 
 Fixes # <!-- INSERT ISSUE NUMBER -->

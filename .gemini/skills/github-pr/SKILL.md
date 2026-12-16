@@ -12,14 +12,17 @@ The `github-pr` skill enables seamless local management of GitHub pull requests 
 ## Universal Options & Environment Variables
 
 - **Help Option (`-h`, `--help`)**: Every script in this skill supports `-h` and `--help`. Run any script with `--help` to inspect its parameters, flag options, and usage examples without reading the source file:
+
   ```bash
   node ./scripts/<script_name>.js --help
   ```
+
 - **Environment Variables**:
   - `GH_REPO` / `GITHUB_REPOSITORY`: Explicit target repository in `owner/repo` format (e.g. `rancher/terraform-provider-file`). Overrides git remote detection.
   - `GITHUB_TOKEN` / `GH_TOKEN`: GitHub personal access token. When unset, scripts automatically fall back to `gh auth token`.
 - **Auth & Repository Inspection**:
   - Check your active credentials, detected branch, and detected PR number by running:
+
     ```bash
     node ./scripts/auth.js
     ```
@@ -142,10 +145,13 @@ node ./scripts/read_comments.js [pr_number_or_current] --json
 
 - **Add general PR comment or reply via respond_comment**:
   - Add general conversation comment:
+
     ```bash
     node ./scripts/respond_comment.js [pr_number_or_current] general [-m "Your comment text"]
     ```
+
   - Reply to comment or thread:
+
     ```bash
     node ./scripts/respond_comment.js [pr_number_or_current] <comment_id_or_thread_id> [-m "Your reply text"]
     ```

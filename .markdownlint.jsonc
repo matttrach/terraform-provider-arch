@@ -1,0 +1,8 @@
+{
+  // Prose is one line per paragraph (prettier's proseWrap is "preserve"), so there is no line limit.
+  "MD013": false,
+  // Go code fences use tabs, as gofmt writes them.
+  "MD010": {
+    "code_blocks": false,
+  },
+}

@@ -18,6 +18,20 @@ export const SUPPORTED_MODES = [
   'cspell',
 ];
 
+/** Make lint target suffix for each mode, where it differs from the mode name. */
+const LINT_TARGETS = {
+  eslint: 'scripts',
+};
+
+/** Make formatting target that --fix runs before the lint target, for the modes that have one. */
+const FIX_TARGETS = {
+  'golangci-lint': 'fmt-go',
+  prettier: 'fmt-prettier',
+  shfmt: 'fmt-shfmt',
+  markdownlint: 'fmt-markdownlint',
+  terraform: 'fmt-terraform',
+};
+
 /**
  * Prints help and usage information for lint.js.
  */
@@ -42,7 +56,7 @@ Modes:
   cspell          Verify spelling across codebase files
 
 Options:
-  -f, --fix       Auto-format code where supported (Prettier, shfmt, golangci-lint)
+  -f, --fix       Run make fmt (or the mode's fmt-<target>) before linting
   -m, --mode      Explicitly specify linting mode
   -h, --help      Show this help message
 `);
@@ -133,38 +147,24 @@ export async function runLint({
     return { ...result, mode, fix };
   }
 
-  let result;
-  switch (mode) {
-    case 'golangci-lint':
-      result = await commandRunner('golangci-lint', fix ? ['run', '--fix'] : ['run'], { cwd: workingDir, stdio });
-      break;
-    case 'eslint':
-      result = await commandRunner('make', ['lint-scripts'], { cwd: workingDir, stdio });
-      break;
-    case 'prettier':
-      result = await commandRunner('prettier', fix ? ['--write', '.'] : ['--check', '.'], { cwd: workingDir, stdio });
-      break;
-    case 'shfmt':
-      result = await commandRunner('shfmt', fix ? ['-w', '.'] : ['-d', '.'], { cwd: workingDir, stdio });
-      break;
-    case 'cspell':
-      result = await commandRunner('cspell', ['lint', '--no-progress', '**/*'], { cwd: workingDir, stdio });
-      break;
-    case 'gitleaks':
-      result = await commandRunner('gitleaks', ['detect', '--no-banner', '-v', '--no-git'], { cwd: workingDir, stdio });
-      break;
-    case 'markdownlint':
-      result = await commandRunner('markdownlint', ['**/*.md', '--ignore', 'node_modules'], { cwd: workingDir, stdio });
-      break;
-    case 'actionlint':
-      result = await commandRunner('actionlint', [], { cwd: workingDir, stdio });
-      break;
-    case 'terraform':
-      result = await commandRunner('terraform', ['fmt', fix ? '.' : '-check'], { cwd: workingDir, stdio });
-      break;
-    default:
-      result = await commandRunner('make', [mode === 'all' ? 'lint' : `lint-${mode}`], { cwd: workingDir, stdio });
-      break;
+  // Every mode runs its `make lint-<mode>` target, so lint.js, `make lint` and CI share one
+  // configuration. With --fix, the matching `make fmt-<target>` runs first where there is one.
+  const target = LINT_TARGETS[mode] || mode;
+  const fmtTarget = FIX_TARGETS[mode];
+  let fmtRes = null;
+  if (fix && fmtTarget) {
+    fmtRes = await commandRunner('make', [fmtTarget], { cwd: workingDir, stdio });
+  }
+  const result = await commandRunner('make', [`lint-${target}`], { cwd: workingDir, stdio });
+  if (fmtRes) {
+    return {
+      success: fmtRes.success && result.success,
+      code: result.code || fmtRes.code || 0,
+      stdout: [fmtRes.stdout, result.stdout].filter(Boolean).join('\n'),
+      stderr: [fmtRes.stderr, result.stderr].filter(Boolean).join('\n'),
+      mode,
+      fix,
+    };
   }
 
   return {

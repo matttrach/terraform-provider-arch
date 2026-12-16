@@ -1,3 +1,5 @@
+// Deliberate misspellings for the spell check tests.
+// cspell:ignore pdte inccor
 import assert from 'node:assert';
 import fs from 'node:fs/promises';
 import os from 'node:os';

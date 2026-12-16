@@ -16,5 +16,13 @@
     "url": "https://github.com/matttrach/terraform-provider-arch/issues"
   },
   "homepage": "https://github.com/matttrach/terraform-provider-arch#readme",
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "cspell": "9.7.0",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "markdownlint-cli": "0.50.1",
+    "prettier": "3.9.10"
+  }
 }

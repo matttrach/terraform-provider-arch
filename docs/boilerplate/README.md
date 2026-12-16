@@ -16,7 +16,7 @@ Every arch resource owns **fragments of files** in a target repository, so the s
 
 Both clients default to their OS implementations when nil, and the unit tests inject the memory implementations.
 
-# What this doesn't cover
+## What this doesn't cover
 
 - This is just a stub, you need to write out the logic for your resource and write effective unit test cases.
   Start with the tests (TDD): change the expected `id`, `fragments` and memory client side effects, watch them fail, then change the resource.
@@ -28,7 +28,7 @@ Both clients default to their OS implementations when nil, and the unit tests in
 - You need to add an example in the examples directory (`examples/resources/arch_<name>/resource.tf`) and a use-case in `examples/use-cases`, see the examples directory for more on that.
 - The stub doesn't support import. The `id` names the primary fragment, so an `ImportState` would parse it back into the attributes.
 
-# These unit tests are too functional
+## These unit tests are too functional
 
 You need to use the client code effectively to inject a testing client into your tests.
 This allows you to test only the logic in the provider.
@@ -44,7 +44,7 @@ In arch, the logic that belongs in the resource is:
 The memory code client gives every fragment a deterministic line range (the first fragment in a file is lines 3–12, and each later one starts 2 lines after the previous ends),
 so the tests assert `id` and `fragments` exactly. Set `VerifyErr` on the memory workspace client to test that a failed verification commits nothing.
 
-# Should I test the client?
+## Should I test the client?
 
 In most cases the client is a 3rd party API, it should be tested where it is written, not here.
 If you feel there is a lot of logic in your client then you probably need to push that into the provider instead.
