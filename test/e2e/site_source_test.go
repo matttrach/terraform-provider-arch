@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	util "github.com/matttrach/terraform-provider-arch/test"
+	"github.com/gruntwork-io/terratest/modules/git"
 )
 
 // This file has no build tag: the guard runs with the acceptance tests, without AWS.
@@ -65,7 +65,9 @@ func siteFrontmatterProblems(src string) []string {
 func TestBirdSiteSourceHasNoLogic(t *testing.T) {
 	t.Parallel()
 
-	repoRoot, err := util.GetRepoRoot(t)
+	// Ask git, not util.GetRepoRoot: make testacc sets REPO_ROOT relative to the use-case
+	// packages, three directories under the root, and this package is two.
+	repoRoot, err := filepath.Abs(git.GetRepoRoot(t))
 	if err != nil {
 		t.Fatalf("Error getting git root directory: %v", err)
 	}
