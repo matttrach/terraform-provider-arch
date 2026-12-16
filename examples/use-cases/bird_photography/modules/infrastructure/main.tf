@@ -559,12 +559,20 @@ data "aws_region" "current" {}
 # Builds the site once its project exists, and again whenever its source or project changes, so
 # the site and its upload page are published before the first photo, and a change to the
 # generated code is published without waiting for the next photo. The AWS provider can't start a
-# build, so the AWS CLI does, without waiting for it. The project runs one build at a time, so a
-# photo recorded while this build runs doesn't start another: it is published with the next one.
+# build, so start-site-build.sh does with the AWS CLI. It waits until the build gets past
+# provisioning, not for the build itself. A new project's role can be too new for CodeBuild,
+# because IAM hasn't propagated its policy yet; the build then fails while queued with
+# ACCESS_DENIED, and the script starts another, backing off, for up to three minutes. The project
+# runs one build at a time, so a photo recorded while this build runs doesn't start another: it
+# is published with the next one.
 resource "terraform_data" "site_build" {
   triggers_replace = [aws_s3_object.site_source.source_hash, aws_codebuild_project.site.arn]
 
   provisioner "local-exec" {
-    command = "aws codebuild start-build --project-name ${aws_codebuild_project.site.name} --region ${data.aws_region.current.region} --output text --query build.id"
+    command = "bash ${path.module}/start-site-build.sh"
+    environment = {
+      PROJECT = aws_codebuild_project.site.name
+      REGION  = data.aws_region.current.region
+    }
   }
 }
