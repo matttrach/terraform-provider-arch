@@ -425,6 +425,12 @@ flowchart LR
   - One `AbortSignal.timeout` covers the whole send (the signer, the read and the upload), so `timeout_ms` bounds what the uploader waits for one photo.
   - A 401 from the signer resolves `undefined`, which the use case's `if_missing` turns into `unauthorized`. A 400 rejects with the signer's message; other signer statuses, an answer without a string `url`, string `fields` or a `key`, a file it can't read, an S3 error (with the XML `Code` and `Message`) and the timeout reject with messages naming the file.
   - The example [`adapter_s3_presigned_upload`](../examples/use-cases/adapter_s3_presigned_upload) binds it, with `aws_cognito_srp` as `sign_in`, to a `browser` entry running `UploadPhoto`. `TestAdapterS3PresignedUpload` checks the adapter, the `environment` output, the page's bundle and its `attributes`, the project suite with the default and a 5000 ms timeout, empty plans, and that destroy leaves the target empty.
+- **As built (27e):**
+  - The bird example's application module has the `UploaderSignIn` and `PhotoSender` ports, the `UploaderSrp` (`aws_cognito_srp`, `token_use = "id"`) and `OriginalsSender` (`aws_s3_presigned_upload`) adapters, the `UploadPhoto` spec (the four invariants, and scenarios for a sent photo, each invariant and a signed-out sender) and use case, and the `UploadPage` root with the `browser` entry. `terraform_data.site_upload` runs the root's `bundle.command` and copies the bundle into the site as `src/upload.mjs`. The `site_source` output's environment merges `PhotoRecords`', `UploaderSrp`'s and `OriginalsSender`'s, so its keys are `table`, `user_pool_id`, `client_id` and `signer_url`.
+  - The page is `site/src/pages/upload/index.astro`, as designed, with its client script inside the layout. The layout's `searchable` prop (default true) prints `data-pagefind-body` or nothing: Astro prints a boolean data attribute as `="true"` or `="false"`, and Pagefind indexes a page with `data-pagefind-body="false"`, so the layout passes `""` or `undefined`. A local build with an empty `photos.json` renders the home page with no tiles and the upload page with the three `data-env-*` attributes, and Pagefind indexes one page.
+  - Infrastructure: the originals bucket's CORS and the Uploads function URL's allow only `https://<site domain>`; the API's URL stays open to any origin. The CodeBuild project's environment resolves `site_source.environment` through `merge(local.settings, { signer_url = <Uploads function URL> })`, inline rather than a `site_settings` local. Deviation: `local.settings` named the project with `aws_codebuild_project.site.name`, so the project's environment couldn't read the settings without depending on itself; that is why it used `{ table = … }` before. The name is now `local.site_project` (`"<name>-site"`), which both the project and the settings use, so the settings no longer depend on the project.
+  - `terraform_data.site_build` runs `aws codebuild start-build` (with the region from `aws_region`) when the project is created and whenever the source zip's hash or the project changes, without waiting. A photo recorded while it runs doesn't start another build (`SiteBuild` sees it running), so it is published with the next build. The `upload_page_url` output is `<site_url>/upload/`.
+  - The e2e changes the design put in 27f moved here, since the apply-time build changes what the existing `build` subtest sees: a new `site build` subtest waits up to 15 minutes for the apply's build, checks it is the only build and succeeded, then checks the empty home page and the upload page's attributes, `noindex`, bundled script and absence from the search index. The test stops if that build doesn't finish. `testBuild` leaves out the builds that existed before the upload, by ID, and checks exactly one new build succeeded. The e2e workflow only runs on `main`, so this PR can't run it.
 
 ## Phase G: 1.0
 
@@ -437,6 +443,7 @@ flowchart LR
 - `arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6 and M13).
 - A compatibility policy doc (what 1.x promises about schema and generated code).
 - The AWS adapter kinds read the container credentials endpoint (CodeBuild, ECS, EKS Pod Identity) when the environment has no credentials, so a build needs no `aws configure export-credentials`.
+- No photo left unpublished. `aws_codebuild_trigger` skips starting a build while one is queued or running, so a photo recorded during a build (including the apply-time one from 27e) only appears with the next upload's build, which may never come. Fix either way: the site build checks for records newer than its own list when it finishes and starts one more build, or the processor queues a follow-up build (for example a flag the running build reads at the end) instead of skipping.
 
 **As built (so far):** the AWS-signing kinds (`aws_dynamodb_repository`, `aws_s3_image_metadata`, `aws_s3_image_transform`, `aws_s3_presign`, `aws_codebuild_trigger`) share a `#credentials()` method. It uses `AWS_ACCESS_KEY_ID` and the rest of the environment when set, as before. Otherwise it fetches `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` from `169.254.170.2`, or `AWS_CONTAINER_CREDENTIALS_FULL_URI` (HTTPS or a local host only) with `AWS_CONTAINER_AUTHORIZATION_TOKEN` or `_TOKEN_FILE`, and keeps the credentials until 5 minutes before they expire. `aws_s3_presign` takes a `fetch` as its third constructor argument for it. Each kind's generated spec has a shared "container credentials" block, and mutations of the method fail it. The bird example's buildspec no longer exports the credentials, so the e2e build exercises the endpoint.
 
@@ -458,32 +465,32 @@ flowchart LR
 
 ## Status
 
-| Milestone                                 | Release | Status                                              |
-| ----------------------------------------- | ------- | --------------------------------------------------- |
-| M5 Release pipeline and housekeeping      | v0.1.0  | Merged (ships in v0.7.0)                            |
-| M6 Drift detection and integrity          | v0.2.0  | Merged (ships in v0.7.0)                            |
-| M7 Import, schema versioning, determinism | v0.3.0  | Merged (ships in v0.7.0)                            |
-| M8 Project scaffolding                    | v0.4.0  | Merged (ships in v0.7.0)                            |
-| M9 Entity fields                          | v0.5.0  | Merged (ships in v0.7.0)                            |
-| M10 Entity constraints and value objects  | v0.6.0  | Merged (ships in v0.7.0)                            |
-| M11 Typed port methods and fakes          | v0.7.0  | Merged                                              |
-| M12 Use case execution                    | v0.8.0  | Merged                                              |
-| M13 Executable BDD                        | v0.9.0  | Merged                                              |
-| M14 Composition root wiring               | v0.10.0 | Merged                                              |
-| M15 Lambda HTTP entry point               | v0.11.0 | Merged                                              |
-| M16 E2E harness                           | none    | Merged                                              |
-| M17 Adapter-kind framework                | v0.12.0 | Merged                                              |
-| M18 S3 presign kind                       | v0.13.0 | Merged                                              |
-| M19 Cognito auth kind                     | v0.14.0 | Merged                                              |
-| M20 S3 events and DynamoDB                | v0.15.0 | Merged                                              |
-| M21 Image metadata                        | v0.16.0 | Merged                                              |
-| M22 Image transforms                      | v0.17.0 | Merged                                              |
-| M23 Static-site build trigger             | v0.18.0 | Merged                                              |
-| M24 Site data                             | v0.19.0 | Merged                                              |
-| M25 Astro site + CloudFront               | v0.20.0 | Merged                                              |
-| M26 SEO, custom domain, search            | v0.21.0 | Merged                                              |
-| M26c Site presenter                       | v0.22.0 | Merged                                              |
-| M26d Record checks                        | v0.23.0 | Merged                                              |
-| M27 Upload page                           | v0.24.0 | In progress (27d aws_s3_presigned_upload in review) |
-| M28 Hardening                             | v0.25.0 | In progress (container credentials merged)          |
-| M29 Release candidates                    | v1.0.0  | Not started                                         |
+| Milestone                                 | Release | Status                                     |
+| ----------------------------------------- | ------- | ------------------------------------------ |
+| M5 Release pipeline and housekeeping      | v0.1.0  | Merged (ships in v0.7.0)                   |
+| M6 Drift detection and integrity          | v0.2.0  | Merged (ships in v0.7.0)                   |
+| M7 Import, schema versioning, determinism | v0.3.0  | Merged (ships in v0.7.0)                   |
+| M8 Project scaffolding                    | v0.4.0  | Merged (ships in v0.7.0)                   |
+| M9 Entity fields                          | v0.5.0  | Merged (ships in v0.7.0)                   |
+| M10 Entity constraints and value objects  | v0.6.0  | Merged (ships in v0.7.0)                   |
+| M11 Typed port methods and fakes          | v0.7.0  | Merged                                     |
+| M12 Use case execution                    | v0.8.0  | Merged                                     |
+| M13 Executable BDD                        | v0.9.0  | Merged                                     |
+| M14 Composition root wiring               | v0.10.0 | Merged                                     |
+| M15 Lambda HTTP entry point               | v0.11.0 | Merged                                     |
+| M16 E2E harness                           | none    | Merged                                     |
+| M17 Adapter-kind framework                | v0.12.0 | Merged                                     |
+| M18 S3 presign kind                       | v0.13.0 | Merged                                     |
+| M19 Cognito auth kind                     | v0.14.0 | Merged                                     |
+| M20 S3 events and DynamoDB                | v0.15.0 | Merged                                     |
+| M21 Image metadata                        | v0.16.0 | Merged                                     |
+| M22 Image transforms                      | v0.17.0 | Merged                                     |
+| M23 Static-site build trigger             | v0.18.0 | Merged                                     |
+| M24 Site data                             | v0.19.0 | Merged                                     |
+| M25 Astro site + CloudFront               | v0.20.0 | Merged                                     |
+| M26 SEO, custom domain, search            | v0.21.0 | Merged                                     |
+| M26c Site presenter                       | v0.22.0 | Merged                                     |
+| M26d Record checks                        | v0.23.0 | Merged                                     |
+| M27 Upload page                           | v0.24.0 | In progress (27e bird wiring in review)    |
+| M28 Hardening                             | v0.25.0 | In progress (container credentials merged) |
+| M29 Release candidates                    | v1.0.0  | Not started                                |

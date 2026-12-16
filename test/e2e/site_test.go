@@ -220,3 +220,50 @@ func getUntil(t *testing.T, url string, check func(resp *http.Response, body []b
 		t.Errorf("GET %s: %s", url, err)
 	}
 }
+
+// testEmptySite checks the pages the build started at apply published, before any photo: the
+// home page has no photo, and the upload page carries the public settings UploadPage's adapters
+// read in the browser (the user pool, its client and the upload signer's URL), stays out of
+// search engines, and loads its script.
+func testEmptySite(t *testing.T, siteURL, uploadPageURL, userPoolID, clientID, uploadsURL string) {
+	t.Helper()
+	siteURL = strings.TrimRight(siteURL, "/")
+	if want := siteURL + "/upload/"; uploadPageURL != want {
+		t.Errorf("Expected the upload_page_url output to be %s, got %s", want, uploadPageURL)
+	}
+	t.Run("home page", func(t *testing.T) {
+		getUntil(t, siteURL+"/", func(resp *http.Response, body []byte) error {
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("got status %d", resp.StatusCode)
+			}
+			if bytes.Contains(body, []byte("<img")) {
+				return errors.New("expected no photo before the first upload")
+			}
+			return nil
+		})
+	})
+	t.Run("upload page", func(t *testing.T) {
+		wants := []string{
+			`data-arch-root="UploadPage"`,
+			`data-env-uploader_srp_user_pool_id="` + userPoolID + `"`,
+			`data-env-uploader_srp_client_id="` + clientID + `"`,
+			`data-env-originals_sender_signer_url="` + uploadsURL + `"`,
+			`<meta name="robots" content="noindex">`,
+			`<script type="module" src="/_astro/`,
+		}
+		getUntil(t, uploadPageURL, func(resp *http.Response, body []byte) error {
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("got status %d", resp.StatusCode)
+			}
+			for _, want := range wants {
+				if !bytes.Contains(body, []byte(want)) {
+					return fmt.Errorf("expected the page to contain %s", want)
+				}
+			}
+			if bytes.Contains(body, []byte("data-pagefind-body")) {
+				return errors.New("expected the page to stay out of the search index")
+			}
+			return nil
+		})
+	})
+}

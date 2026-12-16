@@ -42,3 +42,8 @@ output "site_url" {
   description = "The site's URL. Each site build publishes a page per species at /birds/<species_slug>/ and per photo at /birds/<species_slug>/<photo_id>/."
   value       = module.infrastructure.site_url
 }
+
+output "upload_page_url" {
+  description = "The site's upload page, where an uploader signs in and drops JPEG photos. The site is built once at apply, so the page is up once that build finishes."
+  value       = module.infrastructure.upload_page_url
+}

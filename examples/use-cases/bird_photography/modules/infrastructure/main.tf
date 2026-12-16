@@ -26,12 +26,15 @@ locals {
   }
   # The functions browsers call through a public function URL. S3 invokes the processor.
   public_functions = { for key, function in local.functions : key => function if key != "processor" }
+  # The site's CodeBuild project's name. It is known before the project exists, so the settings
+  # can name it while the project's own environment reads the settings.
+  site_project = "${var.name}-site"
   settings = {
     bucket       = aws_s3_bucket.originals.bucket
     user_pool_id = aws_cognito_user_pool.uploaders.id
     client_id    = aws_cognito_user_pool_client.uploaders.id
     table        = aws_dynamodb_table.photos.name
-    project      = aws_codebuild_project.site.name
+    project      = local.site_project
   }
 }
 
@@ -133,12 +136,12 @@ resource "aws_s3_bucket_public_access_block" "originals" {
   restrict_public_buckets = true
 }
 
-# Browsers post the forms from the website's pages, on another origin.
+# The upload page posts the forms from the website's origin, and only from there.
 resource "aws_s3_bucket_cors_configuration" "originals" {
   bucket = aws_s3_bucket.originals.id
   cors_rule {
     allowed_methods = ["POST"]
-    allowed_origins = ["*"]
+    allowed_origins = ["https://${local.site_domain}"]
     allowed_headers = ["*"]
     max_age_seconds = 3600
   }
@@ -191,9 +194,11 @@ resource "aws_lambda_function_url" "function" {
   function_name      = aws_lambda_function.function[each.key].function_name
   authorization_type = "NONE"
 
-  # The website's pages call the functions from another origin, with the uploader's ID token.
+  # The website's pages call the functions from another origin. Anyone may read the API, but
+  # only the upload page, on the website's origin, may ask the upload signer for a form, with the
+  # uploader's ID token.
   cors {
-    allow_origins = ["*"]
+    allow_origins = each.key == "uploads" ? ["https://${local.site_domain}"] : ["*"]
     allow_methods = ["GET", "POST"]
     allow_headers = ["authorization", "content-type"]
     max_age       = 3600
@@ -493,7 +498,7 @@ resource "aws_iam_role_policy" "site" {
 # The site's CodeBuild project builds the site from its source. It runs one build at a time: the
 # processor starts one only when none is in progress.
 resource "aws_codebuild_project" "site" {
-  name                   = "${var.name}-site"
+  name                   = local.site_project
   service_role           = aws_iam_role.site.arn
   build_timeout          = 10
   concurrent_build_limit = 1
@@ -512,13 +517,14 @@ resource "aws_codebuild_project" "site" {
     image        = "aws/codebuild/standard:8.0"
     type         = "LINUX_CONTAINER"
 
-    # The variables the Catalog program's adapters read, named by their environment outputs.
-    # local.settings names this project, so it can't be used here.
+    # The variables the Catalog program's and the upload page's adapters read, named by their
+    # environment outputs. The upload page signs its forms through the upload signer's URL, which
+    # local.settings can't hold: the upload signer's own environment reads the settings.
     dynamic "environment_variable" {
       for_each = var.site_source.environment
       content {
         name  = environment_variable.value
-        value = { table = aws_dynamodb_table.photos.name }[environment_variable.key]
+        value = merge(local.settings, { signer_url = aws_lambda_function_url.function["uploads"].function_url })[environment_variable.key]
       }
     }
 
@@ -546,4 +552,19 @@ resource "aws_codebuild_project" "site" {
   }
 
   depends_on = [aws_iam_role_policy.site]
+}
+
+data "aws_region" "current" {}
+
+# Builds the site once its project exists, and again whenever its source or project changes, so
+# the site and its upload page are published before the first photo, and a change to the
+# generated code is published without waiting for the next photo. The AWS provider can't start a
+# build, so the AWS CLI does, without waiting for it. The project runs one build at a time, so a
+# photo recorded while this build runs doesn't start another: it is published with the next one.
+resource "terraform_data" "site_build" {
+  triggers_replace = [aws_s3_object.site_source.source_hash, aws_codebuild_project.site.arn]
+
+  provisioner "local-exec" {
+    command = "aws codebuild start-build --project-name ${aws_codebuild_project.site.name} --region ${data.aws_region.current.region} --output text --query build.id"
+  }
 }

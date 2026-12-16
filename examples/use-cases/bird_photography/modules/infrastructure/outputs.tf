@@ -52,3 +52,9 @@ output "site_url" {
   # domain only once the domain's records point at the distribution.
   depends_on = [aws_s3_bucket_policy.images, aws_route53_record.site]
 }
+
+output "upload_page_url" {
+  description = "The address of the site's upload page, where an uploader signs in and drops photos."
+  value       = "https://${local.site_domain}/upload/"
+  depends_on  = [aws_s3_bucket_policy.images, aws_route53_record.site]
+}

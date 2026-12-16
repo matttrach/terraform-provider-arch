@@ -224,6 +224,175 @@ resource "arch_composition_root" "uploads" {
   }
 }
 
+# UploaderSignIn signs the photographer in on the upload page. The aws_cognito_srp kind
+# implements SignIn, so the port declares it with the kind's signature, which is also the one a
+# browser entry's sign_in adapter needs.
+resource "arch_port" "uploader_sign_in" {
+  name   = "UploaderSignIn"
+  domain = "uploads"
+  methods = [
+    {
+      name             = "SignIn"
+      params           = [{ name = "username", type = "string" }, { name = "password", type = "string" }]
+      returns          = "string"
+      returns_optional = true
+    },
+  ]
+  depends_on = [arch_project.this]
+}
+
+# UploaderSrp signs the photographer in to the uploaders' user pool with SRP, from the browser,
+# and resolves to the ID token UploaderAuth verifies. The infrastructure names the pool and its
+# client in the variables of the site's environment.
+resource "arch_adapter" "uploader_srp" {
+  name   = "UploaderSrp"
+  domain = arch_port.uploader_sign_in.domain
+  port   = arch_port.uploader_sign_in.name
+  type   = "cognito"
+  kind   = "aws_cognito_srp"
+  config = { token_use = "id" }
+}
+
+# PhotoSender sends a photo from the upload page. The aws_s3_presigned_upload kind implements
+# Send, so the port declares it with the kind's signature.
+resource "arch_port" "photo_sender" {
+  name   = "PhotoSender"
+  domain = "uploads"
+  methods = [
+    {
+      name = "Send"
+      params = [
+        { name = "token", type = "string" },
+        { name = "file_name", type = "string" },
+        { name = "content_type", type = "string" },
+        { name = "file_url", type = "string" },
+      ]
+      returns          = "string"
+      returns_optional = true
+    },
+  ]
+  depends_on = [arch_project.this]
+}
+
+# OriginalsSender asks the Uploads function to sign a POST with the photographer's ID token, then
+# posts the photo to the originals bucket with it. The infrastructure names the Uploads function's
+# URL in the variables of the site's environment.
+resource "arch_adapter" "originals_sender" {
+  name   = "OriginalsSender"
+  domain = arch_port.photo_sender.domain
+  port   = arch_port.photo_sender.name
+  type   = "s3"
+  kind   = "aws_s3_presigned_upload"
+}
+
+data "arch_behavior_spec" "upload_photo" {
+  domain   = arch_port.photo_sender.domain
+  use_case = "UploadPhoto"
+  security_policy = {
+    authentication = "jwt_bearer"
+    tenant_scoped  = false
+    audit_log      = false
+  }
+  contract = {
+    inputs = {
+      token        = { type = "string", required = true }
+      file_name    = { type = "string", required = true }
+      content_type = { type = "string", required = true }
+      size         = { type = "int", required = true }
+      file_url     = { type = "string", required = true }
+    }
+    outputs = {
+      key = { type = "string" }
+    }
+  }
+  # The rules RequestUpload and the presigned POST enforce, checked in the browser first, so a
+  # photo that breaks one fails without a request.
+  invariants = {
+    jpeg_only        = "content_type == 'image/jpeg'"
+    file_name_length = "size(file_name) > 0 && size(file_name) <= 255"
+    jpeg_extension   = "file_name.endsWith('.jpg') || file_name.endsWith('.jpeg') || file_name.endsWith('.JPG') || file_name.endsWith('.JPEG')"
+    max_size         = "size > 0 && size <= 26214400"
+  }
+  scenarios = [
+    {
+      id    = "core_sent"
+      given = { key = "uploads/1-horned-lark.jpg" }
+      when  = { token = "t", file_name = "horned-lark.jpg", content_type = "image/jpeg", size = "1024", file_url = "blob:horned-lark" }
+      then  = { expect_success = "true", key = "uploads/1-horned-lark.jpg" }
+    },
+    {
+      id   = "core_not_jpeg"
+      when = { token = "t", file_name = "horned-lark.jpg", content_type = "image/png", size = "1024", file_url = "blob:horned-lark" }
+      then = { expect_error = "jpeg_only" }
+    },
+    {
+      id   = "core_wrong_extension"
+      when = { token = "t", file_name = "horned-lark.png", content_type = "image/jpeg", size = "1024", file_url = "blob:horned-lark" }
+      then = { expect_error = "jpeg_extension" }
+    },
+    {
+      id   = "core_too_big"
+      when = { token = "t", file_name = "horned-lark.jpg", content_type = "image/jpeg", size = "26214401", file_url = "blob:horned-lark" }
+      then = { expect_error = "max_size" }
+    },
+    {
+      id    = "core_signed_out"
+      given = { key = "absent" }
+      when  = { token = "expired", file_name = "horned-lark.jpg", content_type = "image/jpeg", size = "1024", file_url = "blob:horned-lark" }
+      then  = { expect_error = "unauthorized" }
+    },
+  ]
+}
+
+# UploadPhoto checks the photo in the browser, then sends it, and answers the key of the original
+# it uploaded. A token the Uploads function refuses fails with unauthorized, which signs the page
+# out and keeps the photo queued.
+resource "arch_use_case" "upload_photo" {
+  name         = data.arch_behavior_spec.upload_photo.use_case
+  domain       = data.arch_behavior_spec.upload_photo.domain
+  spec_lock_id = data.arch_behavior_spec.upload_photo.spec_lock_id
+  scenarios    = data.arch_behavior_spec.upload_photo.scenarios
+  contract     = data.arch_behavior_spec.upload_photo.contract
+  invariants   = data.arch_behavior_spec.upload_photo.invariants
+  dependencies = {
+    send = { port = arch_port.photo_sender.name, method = "Send" }
+  }
+  ports = { PhotoSender = arch_port.photo_sender.methods }
+  steps = [
+    {
+      name = "key"
+      call = "send"
+      args = {
+        token        = "token"
+        file_name    = "file_name"
+        content_type = "content_type"
+        file_url     = "file_url"
+      }
+      if_missing = { kind = "unauthorized", message = "sign in again" }
+    },
+  ]
+  result = {
+    key = "key"
+  }
+}
+
+# UploadPage runs UploadPhoto in the browser, once for each dropped photo, after UploaderSrp signs
+# the photographer in. The site's upload page prints its attributes at build time and mounts it.
+resource "arch_composition_root" "upload_page" {
+  name = "UploadPage"
+  use_cases = [
+    {
+      name     = arch_use_case.upload_photo.name
+      bindings = { send = arch_adapter.originals_sender.name }
+    },
+  ]
+  entry = {
+    kind     = "browser"
+    use_case = arch_use_case.upload_photo.name
+    sign_in  = arch_adapter.uploader_srp.name
+  }
+}
+
 # PhotoTable stores a record of each photo as a string map. The aws_dynamodb_repository kind
 # implements Put, Get and List, so the port declares all three with the kind's signatures.
 resource "arch_port" "photo_table" {
@@ -648,8 +817,8 @@ data "archive_file" "bundle" {
 }
 
 # The site's source, which the infrastructure uploads for its CodeBuild project to build: the
-# site directory, made with the file provider, with the Catalog program, the SitePresenter bundle
-# and the buildspec.
+# site directory, made with the file provider, with the Catalog program, the SitePresenter and
+# UploadPage bundles and the buildspec.
 # Removing it removes the zip, after the bundles are removed, so destroy leaves no build output.
 resource "terraform_data" "site_source" {
   input = {
@@ -951,11 +1120,19 @@ locals {
   site_files = fileset("${path.module}/site", "**")
 }
 
-# The site's source directories. One directory resource makes them all, and its destroy
-# removes site/src, the first directory it made, after the files in it are removed.
+# The site's source directories down to birds/[species]. One directory resource makes them all,
+# and its destroy removes site/src, the first directory it made, after the files in it are removed.
 resource "file_local_directory" "site_pages" {
   path        = "${file_local_directory.site.path}/src/pages/birds/[species]"
   permissions = "0755"
+}
+
+# The upload page's directory, beside birds/. It is made after the pages directory, so it is the
+# only directory it makes, and it is removed before it.
+resource "file_local_directory" "upload_page" {
+  path        = "${file_local_directory.site.path}/src/pages/upload"
+  permissions = "0755"
+  depends_on  = [file_local_directory.site_pages]
 }
 
 # Writes the Astro site's source files into the site directory.
@@ -965,7 +1142,7 @@ resource "file_local" "site" {
   name        = basename(each.value)
   permissions = "0644"
   contents    = file("${path.module}/site/${each.value}")
-  depends_on  = [file_local_directory.site_pages]
+  depends_on  = [file_local_directory.site_pages, file_local_directory.upload_page]
 }
 
 # Bundles SitePresenter, with the Photo entity it decodes into, into one ES module the site's
@@ -1000,10 +1177,48 @@ resource "terraform_data" "site_presenter" {
   depends_on = [file_local_directory.site_pages]
 }
 
+# Bundles UploadPage's browser entry, with the adapters it constructs, into one ES module for
+# browsers, and copies it into the site's source, whenever the generated code or the command
+# changes. The upload page imports attributes from it at build time, and its client script
+# imports mount, which Astro bundles for the browser.
+resource "terraform_data" "site_upload" {
+  input = {
+    target_path = var.target_path
+    command     = arch_composition_root.upload_page.bundle.command
+    out_file    = arch_composition_root.upload_page.bundle.out_file
+    dir         = "dist/${arch_composition_root.upload_page.name}"
+    site_file   = "${file_local_directory.site.path}/src/upload.mjs"
+  }
+  triggers_replace = concat([arch_composition_root.upload_page.bundle.command], [
+    for fragment in concat(
+      arch_port.uploader_sign_in.fragments,
+      arch_adapter.uploader_srp.fragments,
+      arch_port.photo_sender.fragments,
+      arch_adapter.originals_sender.fragments,
+      arch_use_case.upload_photo.fragments,
+      arch_composition_root.upload_page.fragments,
+    ) : fragment.sha256
+  ])
+
+  provisioner "local-exec" {
+    command     = "${self.input.command} && cp ${self.input.out_file} ${self.input.site_file}"
+    working_dir = self.input.target_path
+  }
+
+  provisioner "local-exec" {
+    when        = destroy
+    command     = "rm -rf ${self.input.dir} ${self.input.site_file} && (rmdir dist 2>/dev/null || true)"
+    working_dir = self.input.target_path
+  }
+
+  # site/src, which the pages directory makes, holds the bundle, and is removed after it.
+  depends_on = [file_local_directory.site_pages]
+}
+
 data "archive_file" "site_source" {
   type        = "zip"
   source_dir  = file_local_directory.site.path
   output_path = "${terraform_data.site_source.output.target_path}/${terraform_data.site_source.output.zip}"
   excludes    = ["photos.json", "node_modules/**", "dist/**", ".astro/**"]
-  depends_on  = [terraform_data.catalog, terraform_data.site_presenter, file_local.buildspec, file_local.site]
+  depends_on  = [terraform_data.catalog, terraform_data.site_presenter, terraform_data.site_upload, file_local.buildspec, file_local.site]
 }

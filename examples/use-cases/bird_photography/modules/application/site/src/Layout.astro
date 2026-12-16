@@ -1,13 +1,15 @@
 ---
 // The page shell every page shares, with the search bar at the top. Pagefind indexes the main
 // content of each page after the build and publishes its index and search UI under /pagefind/.
-// Each page passes its canonical address, which SitePresenter gives.
+// Each page passes its canonical address, which SitePresenter gives. A page that is not
+// searchable, like the upload page, passes searchable={false} to stay out of the index.
 interface Props {
   title: string;
   description?: string;
   canonical: string;
+  searchable?: boolean;
 }
-const { title, description, canonical } = Astro.props;
+const { title, description, canonical, searchable = true } = Astro.props;
 ---
 
 <!doctype html>
@@ -28,7 +30,7 @@ const { title, description, canonical } = Astro.props;
       <a href="/">Bird Photography</a>
       <pagefind-searchbox></pagefind-searchbox>
     </header>
-    <main data-pagefind-body>
+    <main data-pagefind-body={searchable ? "" : undefined}>
       <h1>{title}</h1>
       <slot />
     </main>
