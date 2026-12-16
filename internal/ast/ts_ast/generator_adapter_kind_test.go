@@ -110,6 +110,21 @@ func TestGenerateAdapterHTTPJSON(t *testing.T) {
 		}
 	})
 
+	t.Run("The spec catches fetch called as a method", func(t *testing.T) {
+		broken := strings.Replace(src, unboundFetch, "this.#fetch = fetchFn;", 1)
+		if broken == src {
+			t.Fatalf("%q was not found", unboundFetch)
+		}
+		writeTarget(t, root, map[string]string{"adapters/WeatherAPI.ts": broken})
+		defer writeTarget(t, root, map[string]string{"adapters/WeatherAPI.ts": src})
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/WeatherAPI.spec.ts")
+		cmd.Dir = root
+		if out, _ := cmd.CombinedOutput(); strings.Contains(string(out), "# fail 0") {
+			t.Errorf("expected a failing test, got:\n%s", out)
+		}
+	})
+
 	t.Run("The default timeout applies without config", func(t *testing.T) {
 		path := writeTS(t, "")
 		bare := adapter
@@ -158,6 +173,10 @@ func TestGenerateAdapterHTTPJSON(t *testing.T) {
 	})
 }
 
+// unboundFetch is how the adapters of kinds that run in browsers store fetch, so they don't call
+// it as a method, which a browser's fetch refuses with "Illegal invocation".
+const unboundFetch = "this.#fetch = (...args: Parameters<typeof fetch>) => fetchFn(...args);"
+
 func TestEveryKindHasARenderer(t *testing.T) {
 	for _, name := range kinds.Names() {
 		adapter := ir.Adapter{Name: "Thing", Port: "ThingPort", Domain: "things", Type: "x", Kind: name}
@@ -171,6 +190,10 @@ func TestEveryKindHasARenderer(t *testing.T) {
 		src := readFile(t, file)
 		if browser := !strings.Contains(src, `"node:`) && strings.Contains(src, "static readonly environment: readonly string[]"); browser != kind.Browser {
 			t.Errorf("kind %s: Browser is %t, but its adapter runs in browsers: %t\n%s", name, kind.Browser, browser, src)
+		}
+		// A browser's fetch throws "Illegal invocation" when called as a method of the adapter.
+		if kind.Browser && (!strings.Contains(src, unboundFetch) || strings.Contains(src, "this.#fetch = fetchFn;")) {
+			t.Errorf("kind %s: runs in browsers, so it must store fetch as %q:\n%s", name, unboundFetch, src)
 		}
 		if err := ts_ast.GenerateAdapterTest(writeTS(t, ""), adapter); err != nil {
 			t.Errorf("kind %s test: %v", name, err)
@@ -430,6 +453,7 @@ func TestGenerateAdapterCognitoSRP(t *testing.T) {
 		"The spec catches a missing pool name":      {`poolName + userId + ":" + password`, `userId + ":" + password`},
 		"The spec catches a wrong multiplier":       {`const k = `, `const k = 1n + `},
 		"The spec catches a missing wrong password": {`type === "NotAuthorizedException"`, `type === "NotAuthorized"`},
+		"The spec catches fetch called as a method": {unboundFetch, "this.#fetch = fetchFn;"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			from := strings.ReplaceAll(mutation[0], "$NAME", adapter.Name)
@@ -530,12 +554,13 @@ func TestGenerateAdapterS3PresignedUpload(t *testing.T) {
 			"        for (const [name, value] of Object.entries(fields)) {\n            form.append(name, value);\n        }\n        form.append(\"file\", file, fileName);",
 			"        form.append(\"file\", file, fileName);\n        for (const [name, value] of Object.entries(fields)) {\n            form.append(name, value);\n        }",
 		},
-		"The spec catches a rejected 401":         {"if (response.status === 401) {\n            return undefined;", "if (response.status === 401) {\n            throw new Error(\"401\");"},
-		"The spec catches a missing bearer token": {`authorization: "Bearer " + token`, `authorization: token`},
-		"The spec catches an ignored S3 error":    {"if (response.status === 204 || response.status === 201) {", "if (response.status !== 0) {"},
-		"The spec catches an unmapped timeout":    {`error.name === "TimeoutError") {` + "\n                throw new Error", `error.name === "Timeout") {` + "\n                throw new Error"},
-		"The spec catches a missing signal":       {"{ method: \"POST\", body: form, signal }", "{ method: \"POST\", body: form }"},
-		"The spec catches the wrong key":          {`return signed.fields["key"];`, `return fileName;`},
+		"The spec catches a rejected 401":           {"if (response.status === 401) {\n            return undefined;", "if (response.status === 401) {\n            throw new Error(\"401\");"},
+		"The spec catches a missing bearer token":   {`authorization: "Bearer " + token`, `authorization: token`},
+		"The spec catches an ignored S3 error":      {"if (response.status === 204 || response.status === 201) {", "if (response.status !== 0) {"},
+		"The spec catches an unmapped timeout":      {`error.name === "TimeoutError") {` + "\n                throw new Error", `error.name === "Timeout") {` + "\n                throw new Error"},
+		"The spec catches a missing signal":         {"{ method: \"POST\", body: form, signal }", "{ method: \"POST\", body: form }"},
+		"The spec catches the wrong key":            {`return signed.fields["key"];`, `return fileName;`},
+		"The spec catches fetch called as a method": {unboundFetch, "this.#fetch = fetchFn;"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			broken := strings.Replace(src, mutation[0], mutation[1], 1)

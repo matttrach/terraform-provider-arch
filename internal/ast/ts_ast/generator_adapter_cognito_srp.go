@@ -74,11 +74,12 @@ export class $NAME extends $BASE {
         env: Readonly<Record<string, string | undefined>> = process.env,
         fetchFn: typeof fetch = fetch,
         random: (bytes: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer> = (bytes) => crypto.getRandomValues(bytes),
-        now: () => number = Date.now,
+        now: () => number = () => Date.now(),
     ) {
         super();
         this.#env = env;
-        this.#fetch = fetchFn;
+        // A browser's fetch throws "Illegal invocation" when called as a method, as this.#fetch(...) is.
+        this.#fetch = (...args: Parameters<typeof fetch>) => fetchFn(...args);
         this.#random = random;
         this.#now = now;
     }
@@ -310,7 +311,10 @@ const cognitoSRPSpecTS = `describe("$NAME", () => {
     // fake answers each call with the next response and records the calls.
     function fake(...responses: Response[]) {
         const calls: Call[] = [];
-        const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        const fetchFn = async function (this: unknown, input: string | URL | Request, init?: RequestInit): Promise<Response> {
+            if (this !== undefined) {
+                throw new Error("fetch was called as a method, which a browser's fetch refuses");
+            }
             const headers = new Headers(init?.headers);
             calls.push({ url: String(input), target: headers.get("x-amz-target"), contentType: headers.get("content-type"), body: JSON.parse(String(init?.body)) });
             const response = responses.shift();
