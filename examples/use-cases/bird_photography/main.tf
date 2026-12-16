@@ -23,13 +23,13 @@ provider "aws" {
 # The application module generates the application's code with the arch provider, and builds
 # the Lambda bundle from it. Nothing in it is written by hand.
 module "application" {
-  source      = "./modules/application"
+  source      = "./application"
   target_path = var.target_path
 }
 
 # The infrastructure module deploys the bundle the application module built.
 module "infrastructure" {
-  source = "./modules/infrastructure"
+  source = "./infrastructure"
   providers = {
     aws           = aws
     aws.us_east_1 = aws.us_east_1

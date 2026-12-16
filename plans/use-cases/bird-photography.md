@@ -31,7 +31,7 @@ flowchart LR
   CDN --> Public
 ```
 
-### Infrastructure (`modules/infrastructure`, hashicorp/aws)
+### Infrastructure (`infrastructure`, hashicorp/aws)
 
 | Area | Resources and settings |
 |---|---|
@@ -47,7 +47,7 @@ flowchart LR
 | DNS / TLS | ACM certificate in us-east-1 with DNS validation records in the Route53 hosted zone, `aws_acm_certificate_validation`, and an alias A record for the domain pointing at CloudFront |
 | Build scripts | `terraform_data` resources bundle and zip the Lambdas (arm64 native deps via `npm install --os=linux --cpu=arm64`), zip and upload the site source, and create the test user |
 
-### Application (`modules/application`, arch only)
+### Application (`application`, arch only)
 
 Everything below is **generated** by `arch_*` resources. Nothing is hand-written.
 
