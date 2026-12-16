@@ -76,10 +76,12 @@ main() {
   fi
 
   # Defensive check: if Go files exist but no go.mod is present anywhere, fail early to prevent silent skipped tests
+  # No `| head -n 1`: under pipefail, head closing the pipe early fails the producer with
+  # SIGPIPE (exit 141) once its output outgrows one write, which git ls-files does here.
   local go_files
-  go_files=$(git ls-files "*.go" 2>/dev/null | head -n 1)
+  go_files=$(git ls-files "*.go" 2>/dev/null || true)
   local go_mods
-  go_mods=$(find . -name "go.mod" -not -path "*/.terraform/*" | head -n 1)
+  go_mods=$(find . -name "go.mod" -not -path "*/.terraform/*" -print -quit)
   if [[ -n "${go_files}" && -z "${go_mods}" ]]; then
     echo "Error: Go source files were found, but no go.mod is present!" >&2
     exit 1

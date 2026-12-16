@@ -18,27 +18,44 @@ on:
 permissions:
   contents: read
 
+# The Go caches of the container jobs, set explicitly so they don't depend on the HOME that
+# nix-run.sh's sudo -E passes on.
+env:
+  GOMODCACHE: /home/suse/go/pkg/mod
+  GOCACHE: /home/suse/.cache/go-build
+  GOLANGCI_LINT_CACHE: /home/suse/.cache/golangci-lint
+
 jobs:
+  # Build, generate, Unit, Lint and Acceptance run in the Nix container image. nix-run.sh runs
+  # each command as the image's suse user in a shell of .github/workflows/flake.nix, which has
+  # one shell per job with only what that job needs, so tool versions follow its flake.lock.
+  # The nix-go-cache action keeps the Go caches below between runs. They live in suse's home,
+  # outside the checkout, so the linters and git never see them.
+
   # Ensure project builds (including the acceptance tests) before running testing matrix
   build:
     name: Build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    container:
+      image: ghcr.io/rancher/ci-image/nix:20260603-18
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/nix-go-cache
         with:
-          go-version-file: "go.mod"
-          cache: true
-      - run: go mod download
+          shell: test
       # Builds the go:embed'ed TS sidecar bundle and the provider, then compiles the acceptance tests.
-      - run: bash .github/workflows/scripts/test.sh compile
+      - run: .github/workflows/scripts/nix-run.sh bash .github/workflows/scripts/test.sh compile
+        env:
+          NIX_FLAKE_DIR: .github/workflows
+          NIX_DEV_SHELL: test
 
   # Every lint suite, through the same make targets as local runs (make lint): Go, formatting,
   # Markdown, spelling, secrets, shell scripts, Terraform and workflows. -k reports every
   # failing suite instead of stopping at the first. `make fmt` fixes the formatting ones.
-  # The tools come from the lint shell in .dev/flake.nix, so their versions follow flake.lock.
-  # The container image has Nix; nix-run.sh runs the command in that shell as its suse user.
+  # The tools come from the lint shell in .github/workflows/flake.nix.
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -49,44 +66,60 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/nix-go-cache
+        with:
+          shell: lint
+          extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
       # lint-golangci-lint builds the go:embed'ed sidecar bundle first (make sidecar).
       - run: .github/workflows/scripts/nix-run.sh make -k lint
         env:
+          NIX_FLAKE_DIR: .github/workflows
           NIX_DEV_SHELL: lint
 
   generate:
+    name: Generate
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/rancher/ci-image/nix:20260603-18
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      NIX_FLAKE_DIR: .github/workflows
+      NIX_DEV_SHELL: test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/nix-go-cache
         with:
-          go-version-file: "go.mod"
-          cache: true
-      # We need the latest version of Terraform for our documentation generation to use
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_wrapper: false
-      # tfplugindocs compiles the provider, which embeds the TS sidecar bundle.
-      - run: make sidecar
-      - run: make generate
+          shell: test
+      # tfplugindocs compiles the provider, which embeds the TS sidecar bundle. The documentation
+      # is generated with the test shell's Terraform, the newest one CI tests.
+      - run: .github/workflows/scripts/nix-run.sh bash -c 'make sidecar && make generate'
+      # Through nix-run.sh too: it hands the checkout to the suse user, and git as root would
+      # refuse a repository it doesn't own.
       - name: git diff
         run: |
-          git diff --compact-summary --exit-code || \
+          .github/workflows/scripts/nix-run.sh git diff --compact-summary --exit-code || \
             (echo; echo "Unexpected difference in directories after code generation. Run 'make generate' command and commit."; exit 1)
 
   unit:
     name: Unit Tests
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    container:
+      image: ghcr.io/rancher/ci-image/nix:20260603-18
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/nix-go-cache
         with:
-          go-version-file: "go.mod"
-          cache: true
-      - run: go mod download
-      - run: bash .github/workflows/scripts/test.sh unit
+          shell: test
+      - run: .github/workflows/scripts/nix-run.sh bash .github/workflows/scripts/test.sh unit
+        env:
+          NIX_FLAKE_DIR: .github/workflows
+          NIX_DEV_SHELL: test
 
   # Locking, staging and commit work directly with the file system, so they are tested on the
   # other operating systems the provider ships for. Linux is covered by the Unit Tests job.
@@ -99,32 +132,35 @@ jobs:
     with:
       os: windows-latest
 
-  # Run acceptance tests in a matrix with Terraform CLI versions
+  # Run acceptance tests in a matrix with Terraform CLI versions. Each entry's shell in
+  # .github/workflows/flake.nix pins that minor's latest patch release.
   test:
     name: "Acceptance Tests: Terraform ${{ matrix.terraform }}"
     needs: build
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/rancher/ci-image/nix:20260603-18
     timeout-minutes: 20
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        # Terraform versions
-        terraform:
-          - "1.16.*"
-          - "1.17.*"
+        include:
+          - terraform: "1.16"
+            shell: acc-tf-1-16
+          - terraform: "1.17"
+            shell: acc-tf-1-17
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/nix-go-cache
         with:
-          go-version-file: "go.mod"
-          cache: true
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ${{ matrix.terraform }}
-          terraform_wrapper: false
-      - run: go mod download
-      - run: bash .github/workflows/scripts/test.sh acc
+          shell: ${{ matrix.shell }}
+      - run: .github/workflows/scripts/nix-run.sh bash .github/workflows/scripts/test.sh acc
         timeout-minutes: 15
+        env:
+          NIX_FLAKE_DIR: .github/workflows
+          NIX_DEV_SHELL: ${{ matrix.shell }}
 
   # One check that passes only when every job above passed. The default branch's ruleset
   # requires it (infra/github), so pull requests auto-merge only after all of CI, and the

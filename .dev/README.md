@@ -25,7 +25,6 @@ The `.dev` directory groups all environment configuration files into a single po
 
 Nix packages are split into distinct shell environments:
 
-- **`devShells.lint`**: Just what `make sidecar` and `make lint` need (Go, Node.js, Terraform, golangci-lint, actionlint, cspell, eslint, gitleaks, markdownlint-cli, prettier, shellcheck, shfmt). The CI Lint job runs `nix develop ./.dev#lint --command make -k lint`.
 - **`devShells.ci`**: Pure CI toolchain containing compilers, linters, test runners, formatters, and CI automation tooling (Go, Terraform, gotestsum, actionlint, cspell, eslint, golangci-lint, shellcheck, shfmt, prettier, gitleaks, trivy, github-copilot-cli).
 - **`devShells.default`**: Complete CI toolchain plus interactive developer tooling (`gemini-cli`, Claude Code, Node environment initialization, and Darwin-specific utilities).
 
