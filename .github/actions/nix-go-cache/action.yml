@@ -1,3 +1,5 @@
+# Copyright matttrach 2026
+
 name: Go caches in the Nix container
 description: >-
   Restores and saves the Go module and build caches that nix-run.sh's suse user writes in the
