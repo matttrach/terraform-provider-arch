@@ -10,7 +10,7 @@ terraform-provider-arch has three test tiers. None uses `terraform-plugin-testin
 
 ## Requirements
 
-- Terraform 1.16 or later. The use-cases require `>= 1.16.0`; modern `terraform init` skips dev-overridden providers, so the unpublished `matttrach/arch` is never looked up in the registry. The dev shell (`.dev/flake.nix`) pins 1.17.2.
+- Terraform 1.16 or later. The use-cases require `>= 1.16.0`; modern `terraform init` skips dev-overridden providers, so the unpublished `matttrach/arch` is never looked up in the registry. The dev shell (`.dev/flake.nix`) pins 1.17.3.
 - Go 1.26 and `gotestsum`.
 - Node 24 or later, for the TypeScript sidecar bundle and the `ts_target` suite.
 
