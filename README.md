@@ -76,6 +76,7 @@ flowchart LR
     subgraph outer["Outer layers"]
         CR["arch_composition_root<br/>cmd/"]
         AD["arch_adapter<br/>adapters/"]
+        PR["arch_presenter<br/>presenters/"]
     end
     subgraph app["Application layer"]
         UC["arch_use_case<br/>application/"]
@@ -91,6 +92,8 @@ flowchart LR
     UC -- depends on --> PO
     UC -- uses --> EN
     PO -- uses --> EN
+    PR -- reads output of --> UC
+    PR -- decodes into --> EN
 ```
 
 | Concept              | Resource                | Layer           | Purpose                                                                                                   |
@@ -100,6 +103,7 @@ flowchart LR
 | **Use Case**         | `arch_use_case`         | `application/`  | Application logic. Binds a locked behavior spec to its port dependencies and generates its tests.        |
 | **Adapter**          | `arch_adapter`          | `adapters/`     | Concrete implementations of ports, such as HTTP/RPC handlers and SQL repositories.                        |
 | **Composition Root** | `arch_composition_root` | `cmd/` (`app/`) | Wires adapters into use cases. *(Planned)* wraps use cases in decorators for auth, telemetry, audit, and so on. |
+| **Presenter**        | `arch_presenter`        | `presenters/`   | Turns a use case's output into the view models a page prints, declared in CEL (TypeScript only).          |
 
 ### Behavior specifications (BDD)
 
@@ -409,6 +413,7 @@ Use [provider aliases](https://developer.hashicorp.com/terraform/language/provid
 | [`arch_use_case`](docs/resources/use_case.md)                     | `name`, `spec_lock_id`, `scenarios`, `dependencies`, optional `edge_lock_id` + `edge_scenarios`, `contract` + `invariants`, `ports` + `steps` + `result` | `application/<Name>.go` + `_test.go` (`.ts` + `.spec.ts` for TypeScript), with a generated `Execute` when it has steps |
 | [`arch_adapter`](docs/resources/adapter.md)                       | `name`, `domain`, `port`, `type`, optional `kind`, `config` | `adapters/<Name>.go` struct embedding `Unimplemented<Port>` and asserting it implements the port (`.ts` class extending it for TypeScript); a TypeScript `kind` (`http_json`, `aws_s3_presign`, `aws_cognito_auth`, `aws_dynamodb_repository`, `aws_s3_image_metadata`, `aws_s3_image_transform`, `aws_codebuild_trigger`) implements the kind's methods and adds `adapters/<Name>.spec.ts`; *(planned)* more AWS kinds |
 | [`arch_composition_root`](docs/resources/composition_root.md)     | `name`, `use_cases` (`name`, `bindings`), optional `entry` | `cmd/<name>/main.go` wiring adapters into use case constructors (`app/<Name>.ts` for TypeScript, with a `main` for a `cli` entry or a Lambda `handler` for a `lambda_http` entry, and a computed `bundle` for both, optionally guarded by an `auth` adapter, or a `lambda_s3_event` entry); *(planned)* decorators |
+| [`arch_presenter`](docs/resources/presenter.md)                   | `name`, `use_case`, `output`, `entity`, `views`, optional `sort_by`, `source` | `presenters/<Name>.ts`, a class that decodes a use case's records into an entity and returns view models declared in CEL (`getStaticPaths` pages, `sitemap_xml`, `robots_txt`, schema.org JSON-LD), plus `presenters/<Name>.spec.ts`; TypeScript only |
 
 Every resource exports an `id`, a `fragments` list and a `drift` list. Each fragment records the file, symbol, line range and SHA-256 of a piece of generated code. `Read` uses the fragments to detect removed or hand-edited code, and `Delete` uses them to remove exactly that code. Edited fragments are listed in `drift`; the next plan updates the resource (with a warning) and apply regenerates them.
 
@@ -420,14 +425,14 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 
 ### What works today
 
-- ✅ Provider schema for all 5 resources and 2 data sources
+- ✅ Provider schema for all 7 resources and 2 data sources
 - ✅ HCL → IR translation for every resource
 - ✅ `arch_entity` generates domain structs through the full shadow staging pipeline, with typed fields (scalars, time, lists, maps and references to other entities), a constructor, JSON round-tripping in TypeScript, value objects, and CEL constraints checked by a generated `Validate`
 - ✅ `arch_port` generates a port interface in its domain, which use cases reference, with typed `methods` (Go methods take a `context.Context` and return an `error`; TypeScript methods are `async`). Beside it is an `Unimplemented<Port>` whose methods fail as not implemented, and a port with methods gets an in-memory `Fake<Port>` in `domain/<domain>/<domain>test/` that records calls and runs the handlers a test sets
 - ✅ `arch_use_case` generates the use case struct and BDD tests, verified with `go test -race` or `npm test`. Go port imports use the module path from the target's `go.mod`. TypeScript port imports are type-only imports from `../domain/<domain>/<Port>`.
 - ✅ `arch_adapter` generates an adapter in `adapters/` that the compiler checks against its port: a Go struct embedding `Unimplemented<Port>` with a `var _ Port = (*Adapter)(nil)` assertion, or a TypeScript class that extends `Unimplemented<Port>`. Adapters keep compiling as the port's methods change
 - ✅ `arch_composition_root` generates the wiring: `cmd/<name>/main.go` builds each use case with `application.New<UseCase>(&adapters.<Adapter>{}, ...)`, and for TypeScript `app/<Name>.ts` exports a `create<Name>()` factory. Each binding maps a use case dependency to an adapter, and the compiler rejects wrong or missing bindings.
-- ✅ Generated TypeScript is type-checked before `npm test` runs. The check uses the target's `tsconfig.json` if it has one and strict defaults if not, and it reports errors only in `domain/`, `application/`, `adapters/` and `app/`.
+- ✅ Generated TypeScript is type-checked before `npm test` runs. The check uses the target's `tsconfig.json` if it has one and strict defaults if not, and it reports errors only in `domain/`, `application/`, `adapters/`, `presenters/` and `app/`.
 - ✅ Per-path concurrency locking
 - ✅ Syntax-tree editing that preserves comments, using `dave/dst`
 - ✅ Fail-closed shadow workspace: copy → generate → test → commit or discard
@@ -447,6 +452,7 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 - ✅ Lambda handlers: with `kind = "lambda_http"`, the composition root exports a `handler` for an AWS Lambda function URL that reads the input from the body or the query string and maps the use case's failure kinds to HTTP statuses. The computed `bundle` attribute gives the esbuild command that bundles it for the `nodejs24.x` runtime ([`composition_root_lambda_http`](examples/use-cases/composition_root_lambda_http)). With `entry.auth`, it verifies the request's bearer token with an adapter first and responds 401 without a valid one
 - ✅ Adapter kinds: a TypeScript adapter with `kind = "http_json"` implements its port's `Get` and `Post` with `fetch`, reads its base URL from the environment variable named in the computed `environment` attribute, and gets a generated spec that tests it against a fake `fetch` ([`adapter_http_json`](examples/use-cases/adapter_http_json)). With `kind = "aws_s3_presign"`, it signs S3 presigned POST forms for browser uploads with `node:crypto` and no AWS SDK ([`adapter_s3_presign`](examples/use-cases/adapter_s3_presign)). With `kind = "aws_cognito_auth"`, it verifies Amazon Cognito ID or access tokens against the user pool's public keys ([`adapter_cognito_auth`](examples/use-cases/adapter_cognito_auth)). With `kind = "aws_s3_image_transform"`, it writes WebP variants of a photo to S3 with `sharp` ([`adapter_s3_image_transform`](examples/use-cases/adapter_s3_image_transform)); the adapter's computed `dependencies` lists the npm packages its kind needs at run time, and a composition root's `dependencies` installs them, built for Lambda's `linux-arm64`, into the bundle
 - ✅ Testing harness: memory-client unit tests and Terraform-driven acceptance tests (see [Testing](#testing))
+- ✅ Presenters: `arch_presenter` generates `presenters/<Name>.ts`, a class that takes a use case's output (a `list(map(string))`), decodes each record into an entity and returns the view models a static site's pages print, each declared as CEL over the entity, with `sort_by` and `group_by`. List views with `params` return Astro's `getStaticPaths` shape, the `sitemap_xml` and `robots_txt` kinds return a `Response`, and a view can add schema.org `ImageObject` JSON-LD. A record missing a required value, or with one that doesn't parse, throws and fails the site's build. The generated `presenters/<Name>.spec.ts` checks every view against what CEL returns in the provider. The bird example bundles its presenter into the site with esbuild, so its Astro pages hold no logic ([`presenter_site`](examples/use-cases/presenter_site))
 
 ### Known limitations
 
@@ -458,6 +464,7 @@ The project is **experimental** (0.x). The goal for v1.0.0 is to generate and de
 - Invariants support a subset of CEL (literals, inputs, logical and comparison operators, arithmetic, `size`, `startsWith`, `endsWith`, `contains`, and `in` over a list literal), and only over `string`, `uuid`, `int`, `number` and `bool` inputs. A generated `Execute` calls the validate method first.
 - Edge scenario tests are generated in the same test symbol as the core scenarios, so they can't yet be run or removed on their own. Separating them is planned.
 - The dependency rule only follows relative TypeScript imports; `tsconfig.json` path aliases aren't resolved.
+- Presenters are TypeScript only, and their use case must be in the same target. A use case's records stay `list(map(string))`, and only the presenter decodes them into the entity, at read time: a bad record fails the site's build, not the write that stored it (write-time checks are planned for M26d). Expressions read `string`, `int`, `double`, `bool` and `list(string)` fields. Strings sort by UTF-16 code units, not by locale. The sitemap lists its sources' URLs in the order of `sources`. JSON-LD leaves empty values out. The spec's fixture records may break the entity's own constraints, and the presenter calls the entity's `validate` when it has one. The only JSON-LD kind is `schema_org_image_object`.
 - Staging copies the repository in with `cp -R`, which is slow on very large repositories. (Committing back is a pure-Go mirror.)
 
 ### Roadmap

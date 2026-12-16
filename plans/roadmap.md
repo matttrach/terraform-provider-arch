@@ -276,16 +276,16 @@ flowchart LR
 - **Goal:** the bird site's pages hold no logic. M25 and M26a left sorting, grouping, paths, image attributes, JSON-LD and the sitemap's XML in hand-written JavaScript (`site/src/photos.mjs`, the endpoints and the pages' frontmatter). A new resource, `arch_presenter`, generates that code, with its tests, from HCL. It's the presenter of Clean Architecture, in the interface adapters layer: it maps a use case's output to view models.
 - **Design:**
   - `arch_presenter` generates `presenters/<Name>.ts` and `presenters/<Name>.spec.ts`. The class `<Name>` takes the use case's `<UseCase>Output` and the site's address, and has one method per view. It's pure: no I/O.
-  - The output (`output`, a `list(map(string))` of the use case) is decoded into the entity given by `entity` (name, domain, fields, and the record key of its id), through the entity's `fromJSON`. Each string is turned into the field's type (`Number` for int and double, `JSON.parse` for lists and maps, `"true"` for bool), and a missing required value gets its zero value, so one bad record doesn't fail the build. The presenter value-imports the entity and type-imports the output.
+  - The output (`output`, a `list(map(string))` of the use case) is decoded into the entity given by `entity` (name, domain, fields, and the record key of its id), through the entity's `fromJSON`. Each string is turned into the field's type (`Number` for int and double, `JSON.parse` for lists and maps, `"true"` or `"false"` for bool). There are no silent zero values: a record missing a required value (unset, null or empty), or with a value that doesn't parse as its field's type, throws an error naming the record and every such value, then the entity's `validate` runs when it has one, so a bad record fails the site's build instead of printing an empty page. An optional field without a value is `undefined`. Checking records when they're written, so a bad record never reaches the table, is M26d. The presenter value-imports the entity and type-imports the output.
   - `sort_by`, `group_by`, `params` and every field are CEL over the entity, as `<entity>.<field>` (such as `photo.title`, and `photo.id`), and `site`, the site's address without a trailing slash. Field types come from the entity; optional fields read as their zero value. The CEL subset is the use case steps' one (no macros, indexes or division), with field selection on the entity and the strings extension's `join` for lists of strings.
-  - `sort_by` at the top level orders the entities (strings with `localeCompare`, numbers numerically, stable). A view's `group_by` makes one row per group, in first-seen order, where the entity is the group's first; its `sort_by` then orders the rows. A grouped view's `items` gives the fields of each of the group's entities, as a nested list.
+  - `sort_by` at the top level orders the entities (strings by UTF-16 code units, as CEL compares them, so the spec's expected values agree; numbers numerically; `false` before `true`; stable). A view's `group_by` makes one row per group, in first-seen order, where the entity is the group's first; its `sort_by` then orders the rows. A grouped view's `items` gives the fields of each of the group's entities, as a nested list.
   - A view with `params` returns what Astro's `getStaticPaths` takes: `{ params, props }`, where props are the view's fields. Field names are snake_case in HCL and camelCase in TypeScript; view names become method names (`species_pages` becomes `speciesPages`).
   - Kinds, hard-coded TypeScript tested by hand-written specs that fail when the code is mutated, as for adapter kinds: `object` (one row, over `site` only), `sitemap_xml` (the view's `sources` name other views and the fields holding each row's absolute address and image; it returns a `Response` with the XML and `application/xml`) and `robots_txt` (allow all, with the `sitemap` field; `text/plain`). A view's `json_ld` block with `kind = "schema_org_image_object"` adds a `jsonLd` field: the `ImageObject` JSON-LD of its fields, with empty values left out, `width` and `height` as numbers, and `<` escaped so it can't close the script element.
   - The generated spec checks every CEL view against expected values that the provider computes by evaluating the same CEL in Go over a generated fixture (three records, two in the same group, one without its optional fields), so the generated TypeScript and CEL can't disagree.
-  - `source` (optional) adds module-level functions for a site's build, one per view, that read the output from a JSON file (`json_file`, relative to the working directory) and the address from an environment variable (`site_url_env`, else `site_url`) on first use. Astro pages export them directly: `export const getStaticPaths = speciesPages;`, `export { sitemapXml as GET } from ...`.
+  - `source` (optional) adds a static `fromSource()` for a site's build, which reads the output from a JSON file (`json_file`, relative to the working directory) and the address from an environment variable (`site_url_env`, else `site_url`) once, and an exported const object named after the presenter (`sitePresenter`) with one function per view. Astro pages export its functions directly: `export const getStaticPaths = sitePresenter.speciesPages;`, `export const GET = sitePresenter.sitemapXml;`.
   - TypeScript only for 1.0, like adapter kinds: a Go project fails at plan time. `presenters` is a layer in the dependency rule and the type-check, at the depth of the adapters.
   - The bird example keeps `ListPhotos` returning `list(map(string))`: returning `list(Photo)` would need the steps DSL to map lists, a separate change. `Photo` becomes an `arch_entity`, and the presenter decodes the records into it at the boundary.
-  - The site imports the generated TypeScript directly (Vite compiles it), from a copy of `presenters/` and `domain/` inside `site/`, since CodeBuild only gets the site directory. If that doesn't build, it falls back to an esbuild bundle like `catalog.mjs`.
+  - The site gets the presenter as an esbuild bundle, like `catalog.mjs`: a `terraform_data` bundles `presenters/SitePresenter.ts` (with the entity it imports) into `site/src/presenter.mjs`, and the site's source zip depends on it, since CodeBuild only gets the site directory. No `.ts` is copied into `site/`.
   - Example HCL:
     ```hcl
     resource "arch_presenter" "site" {
@@ -301,7 +301,7 @@ flowchart LR
       sort_by = "photo.title"
       source  = { json_file = "photos.json", site_url_env = "SITE_URL", site_url = "http://localhost:4321" }
       views = [
-        { name = "home", kind = "object", fields = { canonical = "site + '/'" } },
+        { name = "home", kind = "object", fields = { title = "'Bird Photography'", canonical = "site + '/'" } },
         {
           name     = "species_pages"
           group_by = "photo.species_slug"
@@ -331,14 +331,32 @@ flowchart LR
     ```
   - The bird site's `src/photos.mjs` goes away; the pages and endpoints only import, loop and print. A test of the example fails if `site/src` gets a script with logic or a frontmatter that declares a function.
 - **E2E:** unchanged: the `site` subtest's checks (pages, JSON-LD, sitemap, robots.txt, search) pass on pages built from the generated presenter.
+- **As built (M26c):**
+  - `arch_presenter` (TypeScript only; a Go project fails at plan time) generates `presenters/<Name>.ts` and `presenters/<Name>.spec.ts` as designed. The validator compiles every expression with CEL against the entity's fields at plan time. The spec checks each view against values CEL computes in Go over a three-record fixture. It also has decode tests: for each field, a record missing it (when required) and a record with a value that doesn't parse must throw. Hand-written specs of the kinds (`sitemap_xml`, `robots_txt`, `schema_org_image_object`) fail when their code is mutated, and so do the decode mutations in the provider's tests.
+  - Decoding is strict, so no zero values reach a page. An int must be an integer, and a double must be a finite decimal number (`0x10` is rejected). A bool must be `"true"` or `"false"`, and a `list(string)` must be a JSON array of strings. The error reads `<Presenter>: record "<id>" is not a valid <Entity>: missing a, b; invalid c` (`#<n>` when the record has no id), and then the entity's `validate()` runs if it has one. The check is duck-typed, since only entities with constraints have it.
+  - The bird example: `Photo` is an `arch_entity` with 15 fields. `ListPhotos` still returns `list(map(string))`. `SitePresenter` has the views `home`, `species_tiles`, `species_pages`, `photo_pages`, `sitemap_xml` and `robots_txt`. A `terraform_data` bundles it with esbuild into `site/src/presenter.mjs`; it reruns when the entity's or presenter's fragments change, and the site's source zip depends on it. The pages import `sitePresenter` and export its functions (`getStaticPaths`, `GET`), so `site/src/photos.mjs` is gone. The home page's title and description come from the `home` view.
+  - The hand-written site files went from 280 lines to 193, and the lines of logic (sorting, grouping, paths, image attributes, JSON-LD, sitemap XML) from about 121 to none. `TestBirdSiteSourceHasNoLogic` (`test/e2e/site_source_test.go`, no build tag, so it runs without AWS) fails if a script in `site/src` has anything but comments, imports and `export const <name> = <imported value>;`, or if an Astro component's frontmatter declares a function (the `function` keyword or an arrow). Against the old sources it flags 85 lines.
+  - `TestPresenterSite` (acceptance, [`presenter_site`](../examples/use-cases/presenter_site)) generates a presenter into a TypeScript project, runs its spec, checks the views through `fromSource`, checks that a bad record fails with its name and fields, checks drift, and checks that destroy removes it.
+  - Checked locally without AWS: the application module applied to an empty directory (40 resources, `npm test` 145 passing, `tsc` clean, a second plan empty). An `astro build` from a sample `photos.json` gave the same files as the old site, except for the deviations below. A record missing `species` failed the build with `SitePresenter: record "p3" is not a valid Photo: missing species`.
+  - Deviations from the design and from the M26a site: strings sort by UTF-16 code units, not `localeCompare`. The sitemap lists `/`, then the species pages, then the photo pages (in `sources` order), where the old one interleaved them. JSON-LD leaves out empty values (an empty `keywords`). `json_ld` is a view attribute. `source` exports one const object per presenter, not functions per view. The use case must be in the same target as the presenter. The spec's fixture may break the entity's own constraints, as it is built from field types only.
+  - Records are still only checked when they're read. M26d checks them when they're written.
 
-### M27: Upload page → `v0.23.0`
+### M26d: Record checks → `v0.23.0`
+- **Goal:** a record that isn't a valid entity never reaches the photo table. M26c fails the site's build on a bad record; M26d makes `ProcessPhoto` reject it, as an `invalid_input` failure listing the fields, before anything is written.
+- **Design:**
+  - `arch_entity` generates a decoder from a `map(string)` record: `fromRecord` (a static method in TypeScript) and `<Name>FromRecord` (Go). It uses the presenter's decoding rules (required values present; int, double, bool and lists parsed strictly) and then the entity's constraints, and returns or throws a typed error listing the missing and invalid fields. `arch_presenter` then calls it instead of decoding records itself.
+  - `arch_use_case` gets an `entities` input, the attributes of the entities its steps check (as `ports` gives the methods), and a `check` step: `{ name = "...", check = "<value>", entity = "<Entity>" }` decodes a `map(string)` value with the entity's decoder. When the decoder fails, `Execute` fails with `invalid_input` and the decoder's message, so the fields are listed.
+  - The bird example's `ProcessPhoto` checks the metadata record against a `PhotoMetadata` entity before `Transform`, and the photo record against `Photo` before `Put`.
+  - The BDD and scenario generators accept `map(string)` givens for call steps, so a scenario can give a record that fails a check and expect `invalid_input`.
+- **E2E:** unchanged; a scenario of `ProcessPhoto` covers an upload with bad metadata.
+
+### M27: Upload page → `v0.24.0`
 - Generated upload page: Cognito SRP login, drag-and-drop, presigned POST.
 - **E2E:** Playwright logs in, uploads, and the photo appears on the site. This is **the full loop**.
 
 ## Phase G: 1.0
 
-### M28: Hardening → `v0.24.0`
+### M28: Hardening → `v0.25.0`
 - Performance: faster staging copies, npm/go caches.
 - Polished error messages.
 - Docs for every resource and kind.
@@ -390,7 +408,8 @@ flowchart LR
 | M24 Site data | v0.19.0 | Merged |
 | M25 Astro site + CloudFront | v0.20.0 | Merged |
 | M26 SEO, custom domain, search | v0.21.0 | Merged |
-| M26c Site presenter | v0.22.0 | In progress |
-| M27 Upload page | v0.23.0 | Not started |
-| M28 Hardening | v0.24.0 | In progress (container credentials merged) |
+| M26c Site presenter | v0.22.0 | Done (branch m26c-site-presenter) |
+| M26d Record checks | v0.23.0 | Not started |
+| M27 Upload page | v0.24.0 | Not started |
+| M28 Hardening | v0.25.0 | In progress (container credentials merged) |
 | M29 Release candidates | v1.0.0 | Not started |
