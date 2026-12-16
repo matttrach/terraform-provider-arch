@@ -370,6 +370,111 @@ func TestGenerateAdapterCognitoAuth(t *testing.T) {
 	})
 }
 
+func TestGenerateAdapterCognitoSRP(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	port := ir.Port{Name: "SignIn", Domain: "uploads", Methods: []ir.Method{
+		method(t, "SignIn", "string", true, [2]string{"username", "string"}, [2]string{"password", "string"}),
+	}}
+	adapter := ir.Adapter{Name: "UploaderSrp", Port: port.Name, Domain: port.Domain, Type: "cognito", Kind: kinds.AWSCognitoSRP}
+	root := kindTarget(t, port, adapter)
+	src := readFile(t, filepath.Join(root, "adapters", "UploaderSrp.ts"))
+	spec := func(t *testing.T, dir string) string {
+		t.Helper()
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/UploaderSrp.spec.ts")
+		cmd.Dir = dir
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	t.Run("Generates a working adapter", func(t *testing.T) {
+		for _, want := range []string{
+			"export class UploaderSrp extends UnimplementedSignIn {",
+			`static readonly environment: readonly string[] = ["UPLOADER_SRP_USER_POOL_ID", "UPLOADER_SRP_CLIENT_ID"];`,
+			"override async signIn(username: string, password: string): Promise<string | undefined> {",
+			`this.#require("UPLOADER_SRP_USER_POOL_ID")`,
+			`this.#require("UPLOADER_SRP_CLIENT_ID")`,
+			`AuthFlow: "USER_SRP_AUTH"`,
+			`"AWSCognitoIdentityProviderService." + action`,
+			`result["IdToken"]`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+		if strings.Contains(src, `"node:`) || strings.Contains(src, "Buffer.") {
+			t.Errorf("expected an adapter that runs in browsers:\n%s", src)
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		if diagnostics := typeCheckDiagnostics(t, root); diagnostics != "" {
+			t.Errorf("expected no diagnostics, got:\n%s\n%s", diagnostics, src)
+		}
+	})
+
+	t.Run("The generated spec passes", func(t *testing.T) {
+		if out := spec(t, root); !strings.Contains(out, "# pass 9") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 9 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "UploaderSrp.spec.ts")))
+		}
+	})
+
+	// Each mutation is a mistake an SRP implementation makes; the known answers catch it.
+	for name, mutation := range map[string][2]string{
+		"The spec catches a missing leading zero":   {`/^[89a-f]/.test(hex) ? "00" + hex : hex`, "hex"},
+		"The spec catches a zero-padded day":        {`" " + date.getUTCDate() + " "`, `" " + String(date.getUTCDate()).padStart(2, "0") + " "`},
+		"The spec catches a wrong HKDF info":        {`"Caldera Derived Key"`, `"Caldera Derived Keys"`},
+		"The spec catches an unpadded salt":         {`$NAME.#pad(BigInt("0x" + salt))`, `salt`},
+		"The spec catches a missing pool name":      {`poolName + userId + ":" + password`, `userId + ":" + password`},
+		"The spec catches a wrong multiplier":       {`const k = `, `const k = 1n + `},
+		"The spec catches a missing wrong password": {`type === "NotAuthorizedException"`, `type === "NotAuthorized"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			from := strings.ReplaceAll(mutation[0], "$NAME", adapter.Name)
+			broken := strings.Replace(src, from, mutation[1], 1)
+			if broken == src {
+				t.Fatalf("%q was not found", from)
+			}
+			writeTarget(t, root, map[string]string{"adapters/UploaderSrp.ts": broken})
+			defer writeTarget(t, root, map[string]string{"adapters/UploaderSrp.ts": src})
+			if out := spec(t, root); strings.Contains(out, "# fail 0") {
+				t.Errorf("expected a failing test, got:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("Access tokens resolve to the access token", func(t *testing.T) {
+		access := adapter
+		access.Config = map[string]string{"token_use": "access"}
+		accessRoot := kindTarget(t, port, access)
+		got := readFile(t, filepath.Join(accessRoot, "adapters", "UploaderSrp.ts"))
+		if !strings.Contains(got, `result["AccessToken"]`) {
+			t.Errorf("expected the access token in:\n%s", got)
+		}
+		if out := spec(t, accessRoot); !strings.Contains(out, "# pass 9") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected the spec to pass, got:\n%s", out)
+		}
+	})
+
+	t.Run("Rejects an invalid config", func(t *testing.T) {
+		bad := adapter
+		bad.Config = map[string]string{"token_use": "refresh"}
+		if err := ts_ast.GenerateAdapter(writeTS(t, ""), bad); err == nil || !strings.Contains(err.Error(), "token_use") {
+			t.Errorf("expected a token_use error, got %v", err)
+		}
+	})
+
+	t.Run("A port that declares a method differently fails the type check", func(t *testing.T) {
+		wrong := port
+		wrong.Methods = []ir.Method{method(t, "SignIn", "string", false, [2]string{"username", "string"}, [2]string{"password", "string"})}
+		if diagnostics := typeCheckDiagnostics(t, kindTarget(t, wrong, adapter)); !strings.Contains(diagnostics, "TS2416") {
+			t.Errorf("expected TS2416, got:\n%s", diagnostics)
+		}
+	})
+}
+
 func TestGenerateAdapterDynamoDBRepository(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not installed")

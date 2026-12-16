@@ -567,7 +567,7 @@ func TestOsCodeClient_TypeScriptWriteCompositionRootBrowserEntry(t *testing.T) {
 			{"sign_in without token", browserUseCaseTS("fileName"), "OriginalsSender", "UploaderSrp",
 				"composition root UploadPage has a browser entry with sign_in, but use case UploadPhoto takes no token"},
 			{"node import", browserUseCaseTS("fileName"), "NodeSender", "",
-				"composition root UploadPage has a browser entry, but adapter NodeSender imports node:fs/promises, which browsers lack: use an adapter of a kind that runs in browsers (http_json), or a hand-written one that imports no node: module"},
+				"composition root UploadPage has a browser entry, but adapter NodeSender imports node:fs/promises, which browsers lack: use an adapter of a kind that runs in browsers (aws_cognito_srp, http_json), or a hand-written one that imports no node: module"},
 		}
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) {
