@@ -4,8 +4,15 @@ SIDECAR_DIR := internal/ast/ts_ast/sidecar
 
 # The lint and format tools come from the Nix dev shell: nix develop ./.dev#lint (or .dev#ci).
 
-# Shell scripts, tracked or new (git ignores the rest, like node_modules).
-SH_FILES = $(wildcard $(shell git ls-files --cached --others --exclude-standard '*.sh'))
+# The lint and format targets check the files git would commit: tracked or new, but not
+# gitignored (like node_modules, plans/current.md or infra/github's release app tfvars). That
+# is what CI's checkout has, so local runs report what CI reports. $(wildcard) drops tracked
+# files deleted in the working tree. Prettier and cspell read .gitignore themselves.
+GIT_LS_FILES = git ls-files --cached --others --exclude-standard
+GIT_FILES = $(wildcard $(shell $(GIT_LS_FILES)))
+SH_FILES = $(wildcard $(shell $(GIT_LS_FILES) '*.sh'))
+MD_FILES = $(wildcard $(shell $(GIT_LS_FILES) '*.md'))
+TF_FILES = $(wildcard $(shell $(GIT_LS_FILES) '*.tf' '*.tfvars' '*.tftest.hcl'))
 
 default: fmt lint build generate test
 
@@ -19,10 +26,10 @@ fmt-shfmt:
 	shfmt -w $(SH_FILES)
 
 fmt-terraform:
-	terraform fmt -recursive .
+	terraform fmt $(TF_FILES)
 
 fmt-markdownlint:
-	markdownlint --dot --fix '**/*.md'
+	markdownlint --fix $(MD_FILES)
 
 fmt-prettier:
 	prettier --write --log-level warn .
@@ -53,16 +60,21 @@ lint-prettier:
 	prettier --check --log-level warn .
 
 lint-markdownlint:
-	markdownlint --dot '**/*.md'
+	markdownlint $(MD_FILES)
 
 lint-terraform:
-	terraform fmt -check -recursive -diff .
+	terraform fmt -check -diff $(TF_FILES)
 
 lint-actionlint:
 	actionlint
 
+# gitleaks can't read .gitignore, so it scans a copy of GIT_FILES, the files CI's checkout has.
+# It runs in the copy, so the paths and fingerprints it reports are the repository's.
 lint-gitleaks:
-	gitleaks dir --no-banner --redact --verbose .
+	@set -eo pipefail; copy=$$(mktemp -d); trap 'rm -rf "$$copy"' EXIT; \
+	printf '%s\n' $(GIT_FILES) | tar -cf - -T - | tar -xf - -C "$$copy"; \
+	cd "$$copy"; gitleaks dir --no-banner --redact --verbose \
+		--config "$(CURDIR)/.gitleaks.toml" --gitleaks-ignore-path "$(CURDIR)" .
 
 lint-cspell:
 	cspell lint --no-progress --dot '**'
