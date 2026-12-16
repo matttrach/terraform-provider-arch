@@ -64,8 +64,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
-          # A merge needs the history back to the merge base.
-          fetch-depth: ${{ inputs.merge != '' && 0 || 1 }}
+          # A merge needs the history back to the merge base (0 fetches all of it). 0 is falsy in
+          # expressions, so `cond && 0 || 1` would always give 1.
+          fetch-depth: ${{ inputs.merge == '' && 1 || 0 }}
       # Merges like GitHub's test merge would, without waiting for GitHub to compute it. A
       # conflict fails the run before it touches AWS.
       - name: Merge the commit under test
