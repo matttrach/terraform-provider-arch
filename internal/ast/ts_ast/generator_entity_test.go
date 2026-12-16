@@ -138,8 +138,10 @@ func TestGenerateEntityRegenerates(t *testing.T) {
 	if err := ts_ast.GenerateEntity(path, with); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ts_ast.RemoveSymbol(path, "Photo"); err != nil {
-		t.Fatal(err)
+	for _, symbol := range []string{"Photo", "PhotoRecordError"} {
+		if _, _, err := ts_ast.RemoveSymbol(path, symbol); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := ts_ast.GenerateEntity(path, ir.Entity{Name: "Photo", Domain: "catalog"}); err != nil {
 		t.Fatal(err)
@@ -148,7 +150,7 @@ func TestGenerateEntityRegenerates(t *testing.T) {
 	if strings.Contains(src, "Album") {
 		t.Errorf("the unused Album import should be pruned:\n%s", src)
 	}
-	if strings.Count(src, "export class Photo") != 1 {
+	if strings.Count(src, "export class Photo {") != 1 || strings.Count(src, "export class PhotoRecordError ") != 1 {
 		t.Errorf("expected one class:\n%s", src)
 	}
 }

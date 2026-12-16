@@ -206,3 +206,166 @@ func TestCompileScenarioCasesWithoutExecute(t *testing.T) {
 		t.Errorf("expected nothing without Execute, got %v, %v", got, diags)
 	}
 }
+
+// newChecksCompiler returns a compiler for a use case with input key, which calls metadata (a
+// record), checks it decodes into Photo (valid_metadata), checks {'source': key} decodes into the
+// value object Upload (valid_key), then calls saved (no result). With failFirst, a fail step runs
+// first.
+func newChecksCompiler(t *testing.T, diags *diag.Diagnostics, failFirst bool) (scenarioCompiler, ir.Entity) {
+	t.Helper()
+	inputs := map[string]string{"key": "string"}
+	env, err := validator.NewInvariantEnv(inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	constrain := func(e ir.Entity, name, rule string) ir.Entity {
+		t.Helper()
+		cenv, err := validator.NewConstraintEnv(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expr, err := cenv.Compile(rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Constraints = append(e.Constraints, ir.Constraint{Name: name, CEL: rule, Expr: expr})
+		return e
+	}
+	str := ir.FieldType{Kind: ir.KindString}
+	photo := constrain(ir.Entity{Name: "Photo", Domain: "catalog", Fields: []ir.Field{
+		{Name: "title", Type: str}, {Name: "width", Type: ir.FieldType{Kind: ir.KindInt}},
+	}}, "width_positive", "width > 0")
+	upload := constrain(ir.Entity{Name: "Upload", Domain: "catalog", ValueObject: true, Fields: []ir.Field{
+		{Name: "source", Type: str},
+	}}, "uploaded", `source.startsWith("uploads/")`)
+	record := ir.FieldType{Kind: ir.KindMap, Elem: &str}
+	metadata := ir.Step{Name: "metadata", Call: "images", Method: ir.Method{Name: "Describe", Returns: &record}}
+	validMetadata := ir.Step{Name: "valid_metadata", Check: &ir.Check{
+		Value: ir.Expr{Op: ir.OpVar, Type: ir.TypeStringMap, Value: "metadata"}, Entity: photo, IDKey: "photo_id", Label: "metadata"}}
+	validKey := ir.Step{Name: "valid_key", Check: &ir.Check{Value: ir.Expr{Op: ir.OpMap, Type: ir.TypeStringMap, Args: []ir.Expr{
+		{Op: ir.OpLiteral, Type: ir.TypeString, Value: "source"}, {Op: ir.OpInput, Type: ir.TypeString, Value: "key"},
+	}}, Entity: upload, Label: "valid_key"}}
+	saved := ir.Step{Name: "saved", Call: "photos", Method: ir.Method{Name: "Put"}}
+	order := []ir.Step{metadata, validMetadata, validKey, saved}
+	if failFirst {
+		when := ir.Expr{Op: ir.OpLiteral, Type: ir.TypeBool, Value: false}
+		order = append([]ir.Step{{Name: "blocked", When: &when, Fail: &ir.Failure{Kind: ir.FailForbidden, Message: "no"}}}, order...)
+	}
+	return scenarioCompiler{
+		inputs:     inputs,
+		steps:      map[string]ir.Step{"metadata": metadata, "saved": saved},
+		checks:     map[string]ir.Step{"valid_metadata": validMetadata, "valid_key": validKey},
+		order:      order,
+		outputs:    map[string]ir.Output{},
+		invariants: map[string]bool{},
+		holds:      map[string]map[string]bool{},
+		values:     env.Values,
+		diags:      diags,
+	}, upload
+}
+
+func TestScenarioCompilerChecks(t *testing.T) {
+	good := `{"photo_id": "p1", "title": "Robin", "width": "10"}`
+	goodRecord := map[string]string{"photo_id": "p1", "title": "Robin", "width": "10"}
+	untitled := `{"photo_id": "p1", "width": "10"}`
+	untitledRecord := map[string]string{"photo_id": "p1", "width": "10"}
+	uploads := map[string]string{"key": "uploads/a.jpg"}
+	values := map[string]any{"key": "uploads/a.jpg"}
+	var diags diag.Diagnostics
+	_, upload := newChecksCompiler(t, &diags, false)
+	uploadErr := validator.CheckRecord(upload, "", map[string]string{"source": "a.jpg"})
+	if uploadErr == nil {
+		t.Fatal("expected a.jpg to fail the Upload constraint")
+	}
+	cases := []struct {
+		name      string
+		failFirst bool
+		scenario  ir.Scenario
+		want      ir.ScenarioCase
+	}{
+		{"valid records", false,
+			ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": good}, Then: map[string]string{"expect_success": "true"}},
+			ir.ScenarioCase{Scenario: "ok", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: goodRecord}}, Outputs: map[string]any{}}},
+		{"a record missing a field fails its check step", false,
+			ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": untitled}, Then: map[string]string{"expect_error": "valid_metadata"}},
+			ir.ScenarioCase{Scenario: "ok", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: untitledRecord}}, Outputs: map[string]any{},
+				ExpectKind: "invalid_input", ExpectMessage: "metadata is not a valid Photo: missing title"}},
+		{"expecting invalid_input checks the message too", false,
+			ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": untitled}, Then: map[string]string{"expect_error": "invalid_input"}},
+			ir.ScenarioCase{Scenario: "ok", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: untitledRecord}}, Outputs: map[string]any{},
+				ExpectKind: "invalid_input", ExpectMessage: "metadata is not a valid Photo: missing title"}},
+		{"a present record is empty", false,
+			ir.Scenario{ID: "ok", When: uploads, Then: map[string]string{"expect_error": "valid_metadata"}},
+			ir.ScenarioCase{Scenario: "ok", Values: values, Stubs: map[string]ir.Stub{}, Outputs: map[string]any{},
+				ExpectKind: "invalid_input", ExpectMessage: "metadata is not a valid Photo: missing photo_id, title, width"}},
+		{"a map literal of inputs is checked", false,
+			ir.Scenario{ID: "ok", When: map[string]string{"key": "a.jpg"}, Given: map[string]string{"metadata": good}, Then: map[string]string{"expect_error": "valid_key"}},
+			ir.ScenarioCase{Scenario: "ok", Values: map[string]any{"key": "a.jpg"}, Stubs: map[string]ir.Stub{"metadata": {Value: goodRecord}}, Outputs: map[string]any{},
+				ExpectKind: "invalid_input", ExpectMessage: "valid_key is not a valid Upload: " + uploadErr.Error()}},
+		{"a call step error before a check step", false,
+			ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": "error"}, Then: map[string]string{"expect_error": "metadata"}},
+			ir.ScenarioCase{Scenario: "ok", Values: values, Stubs: map[string]ir.Stub{"metadata": {Error: true}}, Outputs: map[string]any{}, ExpectStep: "metadata"}},
+		{"a call step error after the check steps", false,
+			ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": good, "saved": "error"}, Then: map[string]string{"expect_error": "saved"}},
+			ir.ScenarioCase{Scenario: "ok", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: goodRecord}, "saved": {Error: true}}, Outputs: map[string]any{}, ExpectStep: "saved"}},
+		{"after a fail step a check step isn't run", true,
+			ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": good}, Then: map[string]string{"expect_error": "valid_metadata"}},
+			ir.ScenarioCase{Scenario: "ok", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: goodRecord}}, Outputs: map[string]any{}, ExpectKind: "invalid_input"}},
+		{"after a fail step a bad record can succeed", true,
+			ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": untitled}, Then: map[string]string{"expect_success": "true"}},
+			ir.ScenarioCase{Scenario: "ok", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: untitledRecord}}, Outputs: map[string]any{}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var diags diag.Diagnostics
+			sc, _ := newChecksCompiler(t, &diags, tc.failFirst)
+			got, ok := sc.compile(scenariosPath.AtListIndex(0), tc.scenario)
+			if !ok || diags.HasError() {
+				t.Fatalf("unexpected errors: %v", diags)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+
+	errorCases := []struct {
+		name     string
+		scenario ir.Scenario
+		want     string
+	}{
+		{"a bad record expecting success", ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": untitled}, Then: map[string]string{"expect_success": "true"}},
+			`metadata is not a valid Photo: missing title, so Execute fails with invalid_input: set expect_error = "valid_metadata"`},
+		{"a bad record expecting a later step error", ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": untitled, "saved": "error"}, Then: map[string]string{"expect_error": "saved"}},
+			`set expect_error = "valid_metadata"`},
+		{"a bad record expecting another check step", ir.Scenario{ID: "ok", When: map[string]string{"key": "a.jpg"}, Given: map[string]string{"metadata": untitled}, Then: map[string]string{"expect_error": "valid_key"}},
+			"Execute stops before check step valid_key, so it does not fail"},
+		{"a good record expecting its check step", ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": good}, Then: map[string]string{"expect_error": "valid_metadata"}},
+			"the record of check step valid_metadata is a valid Photo"},
+		{"a step error before the check step", ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": "error"}, Then: map[string]string{"expect_error": "valid_metadata"}},
+			"Execute stops before check step valid_metadata, so it does not fail"},
+		{"a record that isn't JSON", ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": "robin"}},
+			"step metadata must be present, absent, error or a JSON object of strings"},
+		{"a record with a number", ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": `{"width": 10}`}},
+			"a JSON object of strings"},
+		{"a JSON null record", ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"metadata": "null"}},
+			"a JSON object of strings"},
+		{"a check step can't be given", ir.Scenario{ID: "ok", When: uploads, Given: map[string]string{"valid_metadata": good}},
+			`"valid_metadata" is not a call step`},
+	}
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var diags diag.Diagnostics
+			sc, _ := newChecksCompiler(t, &diags, false)
+			if _, ok := sc.compile(scenariosPath.AtListIndex(0), tc.scenario); ok || !diags.HasError() {
+				t.Fatalf("expected an error containing %q", tc.want)
+			}
+			for _, d := range diags.Errors() {
+				if d.Summary() == "Invalid Scenario" && strings.Contains(d.Detail(), tc.want) {
+					return
+				}
+			}
+			t.Errorf("expected an Invalid Scenario error containing %q, got %v", tc.want, diags)
+		})
+	}
+}

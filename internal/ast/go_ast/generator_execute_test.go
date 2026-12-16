@@ -3,6 +3,7 @@
 package go_ast_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -327,5 +328,179 @@ func TestEditor_GenerateExecute_Runs(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		generated, _ := os.ReadFile(filepath.Join(dir, "application/get_photo.go"))
 		t.Fatalf("go test failed: %v\n%s\ngenerated:\n%s", err, out, generated)
+	}
+}
+
+// checksUseCase reads a record, checks it decodes into Photo, then checks a record literal built
+// from the input decodes into the value object Upload.
+func checksUseCase(t *testing.T) (*ir.UseCase, ir.Entity, ir.Entity) {
+	t.Helper()
+	record := mustType(t, "map(string)")
+	describe := ir.Method{Name: "Describe", Params: []ir.Param{{Name: "key", Type: mustType(t, "string")}}, Returns: &record}
+	photo := withConstraints(t, ir.Entity{Name: "Photo", Domain: "catalog", Fields: []ir.Field{
+		constraintField(t, "title", "string", false),
+		constraintField(t, "width", "int", false),
+	}}, [3]string{"width_positive", "width > 0", "the width must be positive"})
+	upload := withConstraints(t, ir.Entity{Name: "Upload", Domain: "catalog", ValueObject: true, Fields: []ir.Field{
+		constraintField(t, "source", "string", false),
+	}}, [3]string{"uploaded", `source.startsWith("uploads/")`, ""})
+	env, err := validator.NewStepEnv(map[string]string{"key": "string"}, map[string]ir.ValueType{"metadata": ir.TypeStringMap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compile := func(expr string) ir.Expr {
+		t.Helper()
+		out, err := env.Compile(expr)
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		return out
+	}
+	uc := &ir.UseCase{
+		Name: "Check", Domain: "catalog", Execute: true,
+		Dependencies: map[string]ir.Dependency{"records": {Port: "Records", Method: "Describe"}},
+		Inputs:       []ir.Input{{Name: "key", Type: ir.TypeString}},
+		Steps: []ir.Step{
+			{Name: "metadata", Call: "records", Method: describe, Args: []ir.Expr{compile("key")}},
+			{Name: "valid_metadata", Check: &ir.Check{Value: compile("metadata"), Entity: photo, IDKey: "photo_id", Label: "metadata"}},
+			{Name: "valid_upload", Check: &ir.Check{Value: compile(`{'source': key}`), Entity: upload, Label: "valid_upload"}},
+		},
+		Outputs: []ir.Output{{Name: "record", Type: record}},
+		Results: []ir.Expr{compile("metadata")},
+	}
+	return uc, photo, upload
+}
+
+const checksPort = `package catalog
+
+import "context"
+
+type Records interface {
+	Describe(ctx context.Context, key string) (map[string]string, error)
+}
+`
+
+// checksSpec runs Check with each record of records.json and writes the kind and message of each
+// failure, "" for a record that passes, to messages.json.
+const checksSpec = `package application
+
+import (
+	"encoding/json"
+	"context"
+	"errors"
+	"os"
+	"testing"
+)
+
+type records map[string]string
+
+func (r records) Describe(context.Context, string) (map[string]string, error) { return r, nil }
+
+func TestChecks(t *testing.T) {
+	data, err := os.ReadFile("../records.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []map[string]string
+	if err := json.Unmarshal(data, &all); err != nil {
+		t.Fatal(err)
+	}
+	messages := make([]string, 0, len(all))
+	for _, record := range all {
+		key := record["key"]
+		if key == "" {
+			key = "uploads/a"
+		}
+		out, err := NewCheck(records(record)).Execute(context.Background(), CheckInput{Key: key})
+		var ucErr *CheckError
+		switch {
+		case err == nil && len(out.Record) != len(record):
+			messages = append(messages, "wrong record")
+		case err == nil:
+			messages = append(messages, "")
+		case errors.As(err, &ucErr):
+			messages = append(messages, ucErr.Kind+": "+ucErr.Message)
+		default:
+			messages = append(messages, "unexpected: "+err.Error())
+		}
+	}
+	out, _ := json.Marshal(messages)
+	if err := os.WriteFile("../messages.json", out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+`
+
+func TestEditor_GenerateExecuteWithChecks(t *testing.T) {
+	uc, photo, upload := checksUseCase(t)
+	src := string(generateApplication(t, uc))
+	got := normalize([]byte(src))
+	for _, want := range []string{
+		`"example.com/app/domain/catalog"`,
+		`if _, err := catalog.PhotoFromRecord(metadata, "photo_id"); err != nil { return CheckOutput{}, &CheckError{Kind: "invalid_input", Message: "metadata is not a valid Photo: " + err.Error()} }`,
+		`if _, err := catalog.UploadFromRecord(map[string]string{"source": in.Key}); err != nil { return CheckOutput{}, &CheckError{Kind: "invalid_input", Message: "valid_upload is not a valid Upload: " + err.Error()} }`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if testing.Short() {
+		return
+	}
+
+	records := []map[string]string{
+		{"photo_id": "p1", "title": "Robin", "width": "10"},
+		{"photo_id": "p1", "width": "ten"},
+		{"photo_id": "p1", "title": "Robin", "width": "0"},
+		{"photo_id": "p1", "title": "Robin", "width": "10", "key": "elsewhere/a"},
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for rel, content := range map[string]string{
+		"go.mod":                    "module example.com/app\n\ngo 1.22\n",
+		"records.json":              string(data),
+		"domain/catalog/catalog.go": string(generateDomain(t, photo, upload)),
+		"domain/catalog/records.go": checksPort,
+		"application/check.go":      src,
+		"application/check_test.go": checksSpec,
+	} {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "test", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go test failed: %v\n%s\ngenerated:\n%s", err, out, src)
+	}
+	out, err := os.ReadFile(filepath.Join(dir, "messages.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages []string
+	if err := json.Unmarshal(out, &messages); err != nil {
+		t.Fatalf("unexpected messages %v: %s", err, out)
+	}
+	uploadErr := validator.CheckRecord(upload, "", map[string]string{"source": "elsewhere/a"})
+	photoErr := validator.CheckRecord(photo, "photo_id", records[2])
+	if uploadErr == nil || photoErr == nil {
+		t.Fatal("expected the records to fail CheckRecord")
+	}
+	want := []string{
+		"",
+		"invalid_input: " + ir.CheckMessage("metadata", "Photo", "missing title; invalid width"),
+		"invalid_input: " + ir.CheckMessage("metadata", "Photo", photoErr.Error()),
+		"invalid_input: " + ir.CheckMessage("valid_upload", "Upload", uploadErr.Error()),
+	}
+	if strings.Join(messages, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(messages, "\n"), strings.Join(want, "\n"))
 	}
 }

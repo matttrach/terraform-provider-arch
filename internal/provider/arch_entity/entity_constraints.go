@@ -49,7 +49,7 @@ func constraintsAttribute() schema.Attribute {
 	return schema.ListNestedAttribute{
 		MarkdownDescription: "Rules every valid value satisfies, checked in order. An entity gets a `Validate` (Go) or " +
 			"`validate` (TypeScript) method that returns or throws a `<Name>ValidationError` for the first rule that does " +
-			"not hold; a value object is validated by its constructor.",
+			"not hold; a value object is validated by its constructor. The record decoder checks them after parsing.",
 		Optional: true,
 		NestedObject: schema.NestedAttributeObject{
 			Attributes: map[string]schema.Attribute{

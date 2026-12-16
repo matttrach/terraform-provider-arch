@@ -20,6 +20,18 @@ func TestConstraintErrorMessage(t *testing.T) {
 	}
 }
 
+func TestRecordNames(t *testing.T) {
+	if got := RecordErrorName("Photo"); got != "PhotoRecordError" {
+		t.Errorf("RecordErrorName = %q", got)
+	}
+	if got := FromRecordName("Photo"); got != "PhotoFromRecord" {
+		t.Errorf("FromRecordName = %q", got)
+	}
+	if got := CheckMessage("metadata", "Photo", "missing title"); got != "metadata is not a valid Photo: missing title" {
+		t.Errorf("CheckMessage = %q", got)
+	}
+}
+
 func TestValidateConstraintNames(t *testing.T) {
 	if err := ValidateConstraintNames([]string{"width_positive", "species_set"}); err != nil {
 		t.Errorf("unexpected error: %v", err)

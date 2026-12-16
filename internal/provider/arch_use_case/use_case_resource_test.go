@@ -506,7 +506,7 @@ func getObjectValueEdge(t *testing.T, data map[string]string, scenarios []scenar
 	values["dependencies"] = getDependenciesValue(deps)
 	values["fragments"] = fragments
 	values["drift"] = driftValue(fragments, plan)
-	for _, name := range []string{"ports", "steps", "result"} {
+	for _, name := range []string{"ports", "entities", "steps", "result"} {
 		values[name] = tftypes.NewValue(schemaAttrType(name), nil)
 	}
 	for k, v := range in.execute {
@@ -756,6 +756,7 @@ func getAttributeTypes() tftypes.Object {
 		"fragments":      tftypes.List{ElementType: getFragmentType()},
 		"drift":          tftypes.List{ElementType: tftypes.String},
 		"ports":          schemaAttrType("ports"),
+		"entities":       schemaAttrType("entities"),
 		"steps":          schemaAttrType("steps"),
 		"result":         schemaAttrType("result"),
 	}}

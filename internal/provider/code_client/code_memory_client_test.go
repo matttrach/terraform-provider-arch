@@ -26,12 +26,15 @@ func TestMemoryCodeClient_LocateAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("locate: %v", err)
 	}
-	if start != 14 || end != 23 {
-		t.Errorf("expected Account at lines 14-23, got %d-%d", start, end)
+	// User and UserRecordError come first, ten lines each with a blank line between.
+	if start != 25 || end != 34 {
+		t.Errorf("expected Account at lines 25-34, got %d-%d", start, end)
 	}
 
-	if err := client.Remove(path, "User"); err != nil {
-		t.Fatalf("remove: %v", err)
+	for _, symbol := range []string{"User", "UserRecordError", "AccountRecordError"} {
+		if err := client.Remove(path, symbol); err != nil {
+			t.Fatalf("remove: %v", err)
+		}
 	}
 	if _, _, err := client.Locate(path, "User"); !errors.Is(err, c.ErrSymbolNotFound) {
 		t.Errorf("expected ErrSymbolNotFound after remove, got %v", err)

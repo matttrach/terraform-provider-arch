@@ -22,6 +22,11 @@ import (
 // A value object has no ID. Its New<Name> takes the required fields, then the optional ones as
 // pointers, returns the value and an error, and validates the value when it has constraints. An
 // Equal method compares two values field by field.
+//
+// Every entity also gets a <Name>FromRecord function, which decodes a record of strings (such as a
+// table row) into the entity with the rules of validator.CheckRecord and returns a
+// *<Name>RecordError (a type with an Error method) listing the fields that are missing or don't
+// parse. Both are separate symbols.
 func (e *Editor) GenerateEntity(entity ir.Entity) error {
 	src, imports, err := renderEntity(entity)
 	if err != nil {
@@ -86,12 +91,14 @@ func renderEntity(entity ir.Entity) (string, map[string]bool, error) {
 	} else {
 		renderEntityConstructor(&b, entity)
 	}
+	renderFromRecord(&b, entity, imports)
 
 	if len(entity.Constraints) > 0 {
 		fmt.Fprintf(&b, "\n// %s reports a constraint of %s that does not hold.\ntype %s struct {\n\tConstraint string\n\tMessage    string\n}\n",
 			errName, entity.Name, errName)
 		fmt.Fprintf(&b, "\n// Error returns the message of the constraint.\nfunc (e *%s) Error() string {\n\treturn e.Message\n}\n", errName)
 	}
+	renderRecordError(&b, entity.Name)
 	return b.String(), imports, nil
 }
 

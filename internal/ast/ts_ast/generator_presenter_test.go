@@ -241,34 +241,38 @@ func TestGeneratePresenter(t *testing.T) {
 		{"No Allow line", `Allow: /\n`, ``},
 		{"No < escaping", `.replace(/</g, "\\u003c")`, ``},
 		{"Empty JSON-LD values kept", `value !== undefined && value !== ""`, `value !== undefined`},
-		{"Numbers as strings", "return /^[+-]?\\d+$/.test(raw) ? Number(raw) : undefined;", "return /^[+-]?\\d+$/.test(raw) ? raw : undefined;"},
-		{"Fractional ints", "return /^[+-]?\\d+$/.test(raw) ? Number(raw) : undefined;", "return Number.isFinite(Number(raw)) ? Number(raw) : undefined;"},
-		{"Lenient doubles", "/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(raw) && ", ""},
-		{"Lenient bools", `raw === "false" ? false : undefined`, `raw === "false" ? false : false`},
-		{"Lenient times", "Number.isNaN(Date.parse(raw)) ? undefined : raw", "raw"},
-		{"Lists of anything", `json.every((item) => typeof item === "string")`, "true"},
-		{"Lists from objects", "return Array.isArray(json) ? json : undefined;", "return json;"},
-		{"Maps from arrays", "!Array.isArray(json) ? json : undefined", "true ? json : undefined"},
-		{"Required as optional", `title: SitePresenter.value(record, "title", "string", true, problems)`, `title: SitePresenter.value(record, "title", "string", false, problems)`},
-		{"Empty as present", `raw === null || raw === ""`, "raw === null"},
-		{"Missing unnamed", `errors.push("missing " + problems.missing.join(", "));`, `errors.push("missing");`},
-		{"Invalid unnamed", `errors.push("invalid " + problems.invalid.join(", "));`, `errors.push("invalid");`},
 		{"Zero based label", `"#" + (index + 1)`, `"#" + index`},
-		{"Decoded anyway", "if (errors.length === 0) {", "if (true) {"},
 		{"No optional default", `(photo.description ?? "")`, `photo.description`},
 		{"No trailing slash trim", `site.replace(/\/+$/, "")`, `site`},
 		{"Wrong content type", `"Content-Type": "application/xml"`, `"Content-Type": "text/xml"`},
 	}
-	for _, m := range mutations {
-		t.Run("The spec catches: "+m.name, func(t *testing.T) {
-			if !strings.Contains(src, m.from) {
-				t.Fatalf("the presenter has no %q:\n%s", m.from, src)
+	// Each entity mutation breaks one rule of the fromRecord decode calls; the spec must catch those too.
+	entityPath := filepath.Join(root, "domain", "photos", "Photo.ts")
+	entitySrc := readFile(t, entityPath)
+	entityMutations := []struct{ name, from, to string }{
+		{"Numbers as strings", "Number.isSafeInteger(Number(raw)) ? Number(raw) : undefined;", "Number.isSafeInteger(Number(raw)) ? raw : undefined;"},
+		{"Fractional ints", "/^[+-]?\\d+$/.test(raw) && Number.isSafeInteger(Number(raw))", "Number.isFinite(Number(raw))"},
+		{"Lenient doubles", "/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(raw) && ", ""},
+		{"Lenient bools", `raw === "false" ? false : undefined`, `raw === "false" ? false : false`},
+		{"Lenient times", "(isTime(raw) ? raw : undefined)", "raw"},
+		{"Lists of anything", `Array.isArray(v) && v.every((v0) => typeof v0 === "string")`, "Array.isArray(v)"},
+		{"Maps from arrays", "!Array.isArray(v) && Object.values(v)", "Object.values(v)"},
+		{"Required as optional", `title: read("title", true, `, `title: read("title", false, `},
+		{"Empty as present", `raw === null || raw === ""`, "raw === null"},
+		{"Missing unnamed", `"missing " + missing.join(", ")`, `"missing"`},
+		{"Invalid unnamed", `"invalid " + invalid.join(", ")`, `"invalid"`},
+		{"Decoded anyway", "if (missing.length > 0 || invalid.length > 0) {", "if (false) {"},
+	}
+	mutate := func(name, file, original, from, to string) {
+		t.Run("The spec catches: "+name, func(t *testing.T) {
+			if !strings.Contains(original, from) {
+				t.Fatalf("%s has no %q:\n%s", filepath.Base(file), from, original)
 			}
-			if err := os.WriteFile(path, []byte(strings.Replace(src, m.from, m.to, 1)), 0644); err != nil {
+			if err := os.WriteFile(file, []byte(strings.Replace(original, from, to, 1)), 0644); err != nil {
 				t.Fatal(err)
 			}
 			defer func() {
-				if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+				if err := os.WriteFile(file, []byte(original), 0644); err != nil {
 					t.Fatal(err)
 				}
 			}()
@@ -276,6 +280,12 @@ func TestGeneratePresenter(t *testing.T) {
 				t.Errorf("expected the spec to fail, got:\n%s", out)
 			}
 		})
+	}
+	for _, m := range mutations {
+		mutate(m.name, path, src, m.from, m.to)
+	}
+	for _, m := range entityMutations {
+		mutate(m.name, entityPath, entitySrc, m.from, m.to)
 	}
 
 	t.Run("Removing the symbols empties the files", func(t *testing.T) {
@@ -330,7 +340,7 @@ func TestGeneratePresenterValidates(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not installed")
 	}
-	// An entity with constraints: decode calls its validate, and names the record that fails it.
+	// An entity with constraints: decode calls its fromRecord, which validates, and names the record that fails it.
 	entity := constrained(t, ir.Entity{Name: "Photo", Domain: "photos", Fields: []ir.Field{
 		presenterField(t, "title", "string", false),
 		presenterField(t, "width", "int", false),
@@ -372,8 +382,14 @@ func TestGeneratePresenterValidates(t *testing.T) {
 		t.Errorf("expected %q, got %q in:\n%s", want, got, src)
 	}
 
-	// Without the validate call the record decodes, so the check above catches its removal.
-	if err := os.WriteFile(path, []byte(strings.Replace(src, "entity.validate();", "", 1)), 0644); err != nil {
+	if !strings.Contains(src, "Photo.fromRecord(record, \"photo_id\")") {
+		t.Errorf("expected decode to call Photo.fromRecord in:\n%s", src)
+	}
+
+	// Without fromRecord's validate call the record decodes, so the check above catches its removal.
+	entityPath := filepath.Join(root, "domain", "photos", "Photo.ts")
+	entitySrc := readFile(t, entityPath)
+	if err := os.WriteFile(entityPath, []byte(strings.Replace(entitySrc, "entity.validate();", "", 1)), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got := run(); got != "decoded" {

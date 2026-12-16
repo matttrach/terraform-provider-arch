@@ -15,7 +15,7 @@ import (
 // case, in a test named after the scenario. Each dependency a step calls is a Fake<Port> from
 // ../domain/<domain>/<domain>test/, whose method returns what the scenario gives each step that
 // calls it; the other dependencies are undefined. The test checks the failure kind, the error of
-// a dependency, or success and the expected outputs. The block is added without checking for an
+// a dependency, or success and the expected outputs; the message of a failed check step too. The block is added without checking for an
 // existing one, so callers remove the symbol first.
 func GenerateUseCaseScenarios(filepath string, uc *ir.UseCase) error {
 	src, imports := renderUseCaseScenarios(uc)
@@ -104,7 +104,11 @@ func renderUseCaseScenarios(uc *ir.UseCase) (string, []valueImport) {
 			fmt.Fprintf(&b, "        let caught: unknown;\n        try {\n            %s\n        } catch (err) {\n            caught = err;\n        }\n", call)
 			if c.ExpectKind != "" {
 				withError = true
-				fmt.Fprintf(&b, "        if (!(caught instanceof %s) || caught.kind !== %s) {\n", ir.ErrorName(uc.Name), tsString(c.ExpectKind))
+				message := ""
+				if c.ExpectMessage != "" {
+					message = " || caught.message !== " + tsString(c.ExpectMessage)
+				}
+				fmt.Fprintf(&b, "        if (!(caught instanceof %s) || caught.kind !== %s%s) {\n", ir.ErrorName(uc.Name), tsString(c.ExpectKind), message)
 				fmt.Fprintf(&b, "            throw new Error(%s + String(caught));\n        }\n", tsString("expected a "+c.ExpectKind+" failure, got "))
 			} else {
 				fmt.Fprintf(&b, "        if (caught !== %s) {\n", tsStepErr(c.ExpectStep))

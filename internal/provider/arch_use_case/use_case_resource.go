@@ -70,6 +70,7 @@ type useCaseResourceModel struct {
 	Invariants    types.Map                  `tfsdk:"invariants"`
 	Dependencies  map[string]dependencyModel `tfsdk:"dependencies"`
 	Ports         types.Map                  `tfsdk:"ports"`
+	Entities      types.Map                  `tfsdk:"entities"`
 	Steps         types.List                 `tfsdk:"steps"`
 	Result        types.Map                  `tfsdk:"result"`
 	Fragments     types.List                 `tfsdk:"fragments"`
@@ -121,10 +122,13 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				MarkdownDescription: "Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. " +
 					"With `steps`, each scenario is a test that runs the generated `Execute` against the generated fakes of the dependencies, so " +
 					"the apply fails when a scenario isn't met. `when` holds the input and its keys must be contract inputs. `given` says what " +
-					"each call step's dependency returns, by step name: `present`, `absent` (for an optional result), `error`, or a literal of the " +
-					"result's type. `then` holds `expect_success = \"true\"`; or `expect_error`, which is a failure kind, an invariant the input " +
-					"breaks (failing with `invalid_input`) or a step given `error`; or the value of each string, int, double or bool output on " +
-					"success. A scenario whose input breaks an invariant must expect it.",
+					"each call step's dependency returns, by step name: `present`, `absent` (for an optional result), `error`, a literal of the " +
+					"result's type, or a JSON object of strings for a `map(string)` result (a present one is empty). `then` holds " +
+					"`expect_success = \"true\"`; or `expect_error`, which is a failure kind, an invariant the input breaks (failing with " +
+					"`invalid_input`), a check step whose record does not decode (failing with `invalid_input` and the decoder's message) or a " +
+					"step given `error`; or the value of each string, int, double or bool output on success. A scenario whose input breaks an " +
+					"invariant, or whose record fails a check step, must expect it. A check step after a fail step, or on a record built from " +
+					"anything but string literals, inputs and a call step's result, isn't run at plan time.",
 				Optional:     true,
 				NestedObject: scenarioObject(),
 			},
@@ -152,6 +156,7 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"ports":     portsAttribute(),
+			"entities":  entitiesAttribute(),
 			"steps":     stepsAttribute(),
 			"result":    resultAttribute(),
 			"fragments": fragment.ListAttribute(),

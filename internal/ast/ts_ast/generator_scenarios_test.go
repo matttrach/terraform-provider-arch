@@ -196,3 +196,86 @@ func TestGenerateUseCaseScenarios(t *testing.T) {
 		}
 	})
 }
+
+// TestGenerateUseCaseScenariosWithChecks gives a check step's records as maps, and expects the
+// message of the failures.
+func TestGenerateUseCaseScenariosWithChecks(t *testing.T) {
+	uc, port, photo, upload := checksUseCase(t)
+	good := map[string]string{"photo_id": "p1", "title": "Robin", "width": "10"}
+	values := map[string]any{"key": "uploads/a"}
+	uc.ScenarioCases = []ir.ScenarioCase{
+		{Scenario: "valid", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: good}}},
+		{Scenario: "untitled", Values: values, Stubs: map[string]ir.Stub{"metadata": {Value: map[string]string{"photo_id": "p1", "width": "10"}}},
+			ExpectKind: ir.FailInvalidInput, ExpectMessage: ir.CheckMessage("metadata", "Photo", "missing title")},
+		{Scenario: "present", Values: values,
+			ExpectKind: ir.FailInvalidInput, ExpectMessage: ir.CheckMessage("metadata", "Photo", "missing photo_id, title, width")},
+		{Scenario: "elsewhere", Values: map[string]any{"key": "elsewhere/a"}, Stubs: map[string]ir.Stub{"metadata": {Value: good}},
+			ExpectKind: ir.FailInvalidInput},
+	}
+	root := t.TempDir()
+	writeTarget(t, root, map[string]string{
+		"package.json":                     `{"type": "module"}`,
+		"tsconfig.json":                    scenariosTSConfig,
+		"test/globals.mjs":                 scenariosGlobals,
+		"test/describe.d.ts":               scenariosDescribeDTS,
+		"domain/catalog/catalogtest/.keep": "",
+		"application/.keep":                "",
+	})
+	domain := filepath.Join(root, "domain", "catalog")
+	ucPath := filepath.Join(root, "application", "Check.ts")
+	specPath := filepath.Join(root, "application", "Check.spec.ts")
+	for name, generate := range map[string]func() error{
+		"photo":  func() error { return ts_ast.GenerateEntity(filepath.Join(domain, "Photo.ts"), photo) },
+		"upload": func() error { return ts_ast.GenerateEntity(filepath.Join(domain, "Upload.ts"), upload) },
+		"port":   func() error { return ts_ast.GeneratePort(filepath.Join(domain, "Records.ts"), port) },
+		"fake": func() error {
+			return ts_ast.GeneratePortFake(filepath.Join(domain, "catalogtest", "FakeRecords.ts"), port)
+		},
+		"use case": func() error {
+			if err := ts_ast.GenerateUseCase(ucPath, uc); err != nil {
+				return err
+			}
+			if err := ts_ast.GenerateUseCaseInput(ucPath, uc); err != nil {
+				return err
+			}
+			return ts_ast.GenerateUseCaseResults(ucPath, uc)
+		},
+		"scenarios": func() error { return ts_ast.GenerateUseCaseScenarios(specPath, uc) },
+	} {
+		if err := generate(); err != nil {
+			t.Fatalf("generate %s: %v", name, err)
+		}
+	}
+	src := readFile(t, specPath)
+	for _, want := range []string{
+		`fakeRecords.describeFunc = async () => ({ "photo_id": "p1", "title": "Robin", "width": "10" });`,
+		`if (!(caught instanceof CheckError) || caught.kind !== "invalid_input" || caught.message !== "metadata is not a valid Photo: missing title") {`,
+		`if (!(caught instanceof CheckError) || caught.kind !== "invalid_input") {`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("missing %q in:\n%s", want, src)
+		}
+	}
+	run := func() (string, error) {
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.mjs",
+			"--test-reporter=tap", "--test", "application/Check.spec.ts")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	assertTypeChecks(t, root)
+	if out, err := run(); err != nil || !strings.Contains(out, "# pass 4") {
+		t.Fatalf("expected the scenarios to pass, got err=%v:\n%s\n%s", err, out, src)
+	}
+
+	if _, _, err := ts_ast.RemoveSymbol(specPath, uc.Name); err != nil {
+		t.Fatal(err)
+	}
+	uc.ScenarioCases[1].ExpectMessage = ir.CheckMessage("metadata", "Photo", "missing width")
+	if err := ts_ast.GenerateUseCaseScenarios(specPath, uc); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err == nil || !strings.Contains(out, "# fail 1") {
+		t.Errorf("expected the untitled scenario to fail on its message, got err=%v:\n%s", err, out)
+	}
+}

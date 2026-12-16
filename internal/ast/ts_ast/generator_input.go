@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -204,6 +206,16 @@ func tsLiteral(v any) string {
 		return strconv.FormatFloat(v, 'g', -1, 64)
 	case string:
 		return tsString(v)
+	case map[string]string:
+		// A scenario's record; the parentheses keep it an object as an arrow function's body.
+		entries := make([]string, 0, len(v))
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			entries = append(entries, tsString(k)+": "+tsString(v[k]))
+		}
+		if len(entries) == 0 {
+			return "({})"
+		}
+		return "({ " + strings.Join(entries, ", ") + " })"
 	}
 	// Unreachable: invariant values and literals only have the types above.
 	return fmt.Sprintf("%v", v)

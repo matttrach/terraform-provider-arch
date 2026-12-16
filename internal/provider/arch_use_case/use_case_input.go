@@ -121,6 +121,7 @@ func (r *useCaseResource) ValidateConfig(ctx context.Context, req resource.Valid
 	exec := executeConfig{contract: contract}
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, dependenciesPath, &exec.dependencies)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, portsPath, &exec.ports)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, entitiesPath, &exec.entities)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, stepsPath, &exec.steps)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, resultPath, &exec.result)...)
 	if resp.Diagnostics.HasError() || !exec.known(ctx) {

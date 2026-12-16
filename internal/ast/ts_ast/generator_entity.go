@@ -24,6 +24,10 @@ import (
 //
 // A value object has no id, and readonly properties. Its constructor validates the value when it
 // has constraints, then freezes it; an equals method compares two values by their JSON form.
+//
+// Every entity also gets a static fromRecord, which decodes a record of strings (such as a table
+// row) into the entity with the rules of validator.CheckRecord and throws a <Name>RecordError (an
+// exported class added before the entity) listing the fields that are missing or don't parse.
 func GenerateEntity(filepath string, entity ir.Entity) error {
 	var imports []valueImport
 	for _, ref := range entityRefs(entity) {
@@ -73,6 +77,7 @@ func renderEntity(entity ir.Entity) (string, error) {
 		b.WriteString("    readonly constraint: string;\n\n    constructor(constraint: string, message: string) {\n        super(message);\n")
 		fmt.Fprintf(&b, "        this.name = %q;\n        this.constraint = constraint;\n    }\n}\n\n", errName)
 	}
+	renderRecordError(&b, name)
 
 	kind, modifier := "an entity", ""
 	if vo {
@@ -150,7 +155,11 @@ func renderEntity(entity ir.Entity) (string, error) {
 	b.WriteString("        };\n    }\n")
 
 	fmt.Fprintf(&b, "\n    /** fromJSON builds a %s from its JSON form. */\n", name)
-	fmt.Fprintf(&b, "    static fromJSON(json: Record<string, unknown>): %s {\n        return new %s(\n", name, name)
+	param := "json"
+	if vo && len(entity.Fields) == 0 {
+		param = "_json" // an empty value object reads nothing
+	}
+	fmt.Fprintf(&b, "    static fromJSON(%s: Record<string, unknown>): %s {\n        return new %s(\n", param, name, name)
 	if !vo {
 		b.WriteString("            json[\"id\"] as string,\n")
 	}
@@ -162,7 +171,9 @@ func renderEntity(entity ir.Entity) (string, error) {
 		}
 		fmt.Fprintf(&b, "            %s,\n", conv)
 	}
-	b.WriteString("        );\n    }\n}\n")
+	b.WriteString("        );\n    }\n")
+	renderFromRecord(&b, entity)
+	b.WriteString("}\n")
 	return b.String(), nil
 }
 
