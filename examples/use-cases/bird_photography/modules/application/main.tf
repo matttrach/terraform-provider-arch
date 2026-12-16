@@ -287,6 +287,31 @@ resource "arch_adapter" "photo_metadata" {
   config = { fallback_slug = "bird" }
 }
 
+# PhotoDescription is the description the PhotoMetadata adapter gives of an original, keyed by
+# its photo_id. ProcessPhoto checks each description is one before it resizes the original: its
+# species slug, which names the images' folder, can't hold a path.
+resource "arch_entity" "photo_description" {
+  name   = "PhotoDescription"
+  domain = arch_port.image_metadata.domain
+  fields = [
+    { name = "source_key", type = "string" },
+    { name = "title", type = "string" },
+    { name = "description", type = "string", optional = true },
+    { name = "species", type = "string" },
+    { name = "species_slug", type = "string" },
+    { name = "keywords", type = "list(string)" },
+    { name = "taken_at", type = "string" },
+    { name = "camera", type = "string", optional = true },
+    { name = "lens", type = "string", optional = true },
+    { name = "width", type = "int", optional = true },
+    { name = "height", type = "int", optional = true },
+  ]
+  constraints = [
+    { name = "safe_slug", rule = "!species_slug.contains('/') && !species_slug.contains('..')", message = "a species slug can't hold a path" },
+  ]
+  depends_on = [arch_project.this]
+}
+
 # ImageResizer publishes web images of an original. The aws_s3_image_transform kind implements
 # Transform, so the port declares it with the kind's signature.
 resource "arch_port" "image_resizer" {
@@ -351,6 +376,34 @@ resource "arch_adapter" "site_build" {
   config = { check_builds = "5" }
 }
 
+locals {
+  # The description of an upload and its images, as the metadata and resizer adapters give them,
+  # for ProcessPhoto's scenarios.
+  lark_metadata = {
+    photo_id     = "a1b2c3d4e5f6"
+    source_key   = "uploads/horned-lark.jpg"
+    title        = "Horned Lark"
+    description  = "Photograph of Horned Lark"
+    species      = "Horned Lark"
+    species_slug = "horned-lark"
+    keywords     = jsonencode(["Horned Lark"])
+    taken_at     = "2024-05-01T07:15:00"
+    width        = "1600"
+    height       = "1200"
+  }
+  lark_images = merge(local.lark_metadata, {
+    thumb_key     = "images/horned-lark/a1b2c3d4e5f6-thumb.webp"
+    thumb_width   = "400"
+    thumb_height  = "300"
+    medium_key    = "images/horned-lark/a1b2c3d4e5f6-medium.webp"
+    medium_width  = "1200"
+    medium_height = "900"
+    full_key      = "images/horned-lark/a1b2c3d4e5f6-full.webp"
+    full_width    = "1600"
+    full_height   = "1200"
+  })
+}
+
 data "arch_behavior_spec" "process_photo" {
   domain   = arch_port.photo_table.domain
   use_case = "ProcessPhoto"
@@ -371,11 +424,13 @@ data "arch_behavior_spec" "process_photo" {
   invariants = {
     upload_key = "key.startsWith('uploads/')"
   }
+  # The metadata and images givens are the JSON of their records, which the check steps decode.
   scenarios = [
     {
-      id   = "core_recorded"
-      when = { bucket = "originals", key = "uploads/horned-lark.jpg" }
-      then = { expect_success = "true" }
+      id    = "core_recorded"
+      given = { metadata = jsonencode(local.lark_metadata), images = jsonencode(local.lark_images) }
+      when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
+      then  = { expect_success = "true" }
     },
     {
       id    = "core_unreadable"
@@ -384,14 +439,32 @@ data "arch_behavior_spec" "process_photo" {
       then  = { expect_error = "metadata" }
     },
     {
+      id    = "core_bad_metadata"
+      given = { metadata = jsonencode(merge(local.lark_metadata, { species = "" })) }
+      when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
+      then  = { expect_error = "valid_metadata" }
+    },
+    {
+      id    = "core_unsafe_slug"
+      given = { metadata = jsonencode(merge(local.lark_metadata, { species_slug = "../horned-lark" })) }
+      when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
+      then  = { expect_error = "invalid_input" }
+    },
+    {
       id    = "core_unresizable"
-      given = { images = "error" }
+      given = { metadata = jsonencode(local.lark_metadata), images = "error" }
       when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
       then  = { expect_error = "images" }
     },
     {
+      id    = "core_unsized"
+      given = { metadata = jsonencode(local.lark_metadata), images = jsonencode(merge(local.lark_images, { thumb_width = "" })) }
+      when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
+      then  = { expect_error = "valid_photo" }
+    },
+    {
       id    = "core_unbuildable"
-      given = { build = "error" }
+      given = { metadata = jsonencode(local.lark_metadata), images = jsonencode(local.lark_images), build = "error" }
       when  = { bucket = "originals", key = "uploads/horned-lark.jpg" }
       then  = { expect_error = "build" }
     },
@@ -403,9 +476,11 @@ data "arch_behavior_spec" "process_photo" {
   ]
 }
 
-# ProcessPhoto describes an uploaded original from its metadata, publishes its web images,
-# records the description with the images' keys and sizes in the photo table, keyed by its
-# photo_id, and then starts a rebuild of the site unless one is in progress.
+# ProcessPhoto describes an uploaded original from its metadata, checks the description is a
+# PhotoDescription, publishes its web images, checks the description with the images' keys and
+# sizes is a Photo, records it in the photo table, keyed by its photo_id, and then starts a
+# rebuild of the site unless one is in progress. A record that fails a check fails ProcessPhoto with
+# invalid_input before anything is published or recorded from it.
 resource "arch_use_case" "process_photo" {
   name         = data.arch_behavior_spec.process_photo.use_case
   domain       = data.arch_behavior_spec.process_photo.domain
@@ -425,6 +500,20 @@ resource "arch_use_case" "process_photo" {
     PhotoTable    = arch_port.photo_table.methods
     SiteBuilder   = arch_port.site_builder.methods
   }
+  entities = {
+    (arch_entity.photo_description.name) = {
+      kind        = arch_entity.photo_description.kind
+      id_key      = "photo_id"
+      fields      = arch_entity.photo_description.fields
+      constraints = arch_entity.photo_description.constraints
+    }
+    (arch_entity.photo.name) = {
+      kind        = arch_entity.photo.kind
+      id_key      = "photo_id"
+      fields      = arch_entity.photo.fields
+      constraints = arch_entity.photo.constraints
+    }
+  }
   steps = [
     {
       name = "metadata"
@@ -432,9 +521,19 @@ resource "arch_use_case" "process_photo" {
       args = { bucket = "bucket", key = "key" }
     },
     {
+      name   = "valid_metadata"
+      check  = "metadata"
+      entity = arch_entity.photo_description.name
+    },
+    {
       name = "images"
       call = "resizer"
       args = { bucket = "bucket", key = "key", photo = "metadata" }
+    },
+    {
+      name   = "valid_photo"
+      check  = "images"
+      entity = arch_entity.photo.name
     },
     {
       name = "recorded"
@@ -500,6 +599,8 @@ locals {
         arch_adapter.photo_records.fragments,
         arch_port.image_metadata.fragments,
         arch_adapter.photo_metadata.fragments,
+        arch_entity.photo_description.fragments,
+        arch_entity.photo.fragments,
         arch_port.image_resizer.fragments,
         arch_adapter.photo_images.fragments,
         arch_port.site_builder.fragments,
@@ -619,7 +720,8 @@ resource "arch_use_case" "list_photos" {
 }
 
 # Photo is a photo table record as the site reads it. The processor records every value as a
-# string; the presenter decodes the sizes as numbers and keywords from its JSON array.
+# string, after checking the record decodes into a Photo; the presenter decodes the sizes as
+# numbers and keywords from its JSON array with the same decoder, Photo.fromRecord.
 resource "arch_entity" "photo" {
   name   = "Photo"
   domain = arch_port.photo_table.domain

@@ -104,7 +104,7 @@ func TestEntityResourceCreate(t *testing.T) {
 				// check
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					assertWorkflow(t, ws, true)
-					for _, symbol := range []string{"User", "NewUser"} {
+					for _, symbol := range []string{"User", "NewUser", "UserFromRecord", "UserRecordError"} {
 						if _, _, err := code.Locate(defaultTarget+"/"+userGoPath, symbol); err != nil {
 							t.Errorf("expected %s to be written: %v", symbol, err)
 						}
@@ -118,7 +118,10 @@ func TestEntityResourceCreate(t *testing.T) {
 				getCreateRequest(t, map[string]string{"id": defaultID, "name": "User", "domain": "billing"}),
 				// want
 				getCreateResponse(t, map[string]string{"id": "domain/billing/User.ts#User", "name": "User", "domain": "billing"},
-					getFragmentsValue(t, []map[string]string{{"path": "domain/billing/User.ts", "symbol": "User", "start_line": "3", "end_line": "12"}})),
+					getFragmentsValue(t, []map[string]string{
+						{"path": "domain/billing/User.ts", "symbol": "User", "start_line": "3", "end_line": "12"},
+						{"path": "domain/billing/User.ts", "symbol": "UserRecordError", "start_line": "14", "end_line": "23"},
+					})),
 				// check
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, true) },
 			},
@@ -174,7 +177,7 @@ func TestEntityResourceRead(t *testing.T) {
 		}{
 			{
 				"Unchanged fragment keeps its state",
-				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
+				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}, seed{userGoPath, "UserFromRecord", 25, 34}, seed{userGoPath, "UserRecordError", 36, 45}),
 				getReadRequest(t, state, fragments),
 				getReadResponse(t, state, fragments),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -185,9 +188,16 @@ func TestEntityResourceRead(t *testing.T) {
 			},
 			{
 				"Moved fragment refreshes its line numbers",
-				newFit("go", nil, seed{userGoPath, "User", 20, 29}, seed{userGoPath, "NewUser", 14, 23}),
+				newFit("go", nil, seed{userGoPath, "User", 20, 29}, seed{userGoPath, "NewUser", 14, 23}, seed{userGoPath, "UserFromRecord", 25, 34}, seed{userGoPath, "UserRecordError", 36, 45}),
 				getReadRequest(t, state, fragments),
 				getReadResponse(t, state, goUserFragments(t, "20", "29")),
+				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
+			},
+			{
+				"An entity written before the record decoder is removed from state to regenerate",
+				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
+				getReadRequest(t, state, fragments),
+				getRemovedReadResponse(),
 				func(*testing.T, *cc.MemoryCodeClient, *wc.MemoryWorkspaceClient) {},
 			},
 			{
@@ -224,7 +234,7 @@ func TestEntityResourceUpdate(t *testing.T) {
 		}{
 			{
 				"Update rewrites the entity and refreshes fragments",
-				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
+				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}, seed{userGoPath, "UserFromRecord", 25, 34}, seed{userGoPath, "UserRecordError", 36, 45}),
 				getUpdateRequest(t,
 					state, getFragmentsValue(t, []map[string]string{{"path": userGoPath, "symbol": "User", "start_line": "1", "end_line": "1"}}),
 					state, getFragmentsValue(t, nil)),
@@ -259,7 +269,7 @@ func TestEntityResourceDelete(t *testing.T) {
 		}{
 			{
 				"Delete removes the fragment and commits",
-				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
+				newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}, seed{userGoPath, "UserFromRecord", 25, 34}, seed{userGoPath, "UserRecordError", 36, 45}),
 				getDeleteRequest(t, state, fragments),
 				getDeleteResponse(),
 				func(t *testing.T, code *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
@@ -274,7 +284,7 @@ func TestEntityResourceDelete(t *testing.T) {
 			},
 			{
 				"Failed verification commits nothing",
-				newFit("go", errors.New("still referenced"), seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}),
+				newFit("go", errors.New("still referenced"), seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}, seed{userGoPath, "UserFromRecord", 25, 34}, seed{userGoPath, "UserRecordError", 36, 45}),
 				getDeleteRequest(t, state, fragments),
 				withDeleteError(getDeleteResponse(), "TDD Verification Failed", "still referenced"),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) { assertWorkflow(t, ws, false) },
@@ -299,7 +309,7 @@ func TestEntityResourceDrift(t *testing.T) {
 	state := map[string]string{"id": userGoID, "name": "User", "domain": "billing"}
 	fragments := goUserFragments(t, "3", "12")
 
-	fit := newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23})
+	fit := newFit("go", nil, seed{userGoPath, "User", 3, 12}, seed{userGoPath, "NewUser", 14, 23}, seed{userGoPath, "UserFromRecord", 25, 34}, seed{userGoPath, "UserRecordError", 36, 45})
 	code, _ := memoryClients(t, fit)
 	code.Tamper(filepath.Join(defaultTarget, userGoPath), "User")
 
@@ -694,12 +704,14 @@ func getFieldsValue(fields []field) tftypes.Value {
 	return tftypes.NewValue(listType, elems)
 }
 
-// goUserFragments are the two fragments of the Go User entity, with User at the given lines.
+// goUserFragments are the four fragments of the Go User entity, with User at the given lines.
 func goUserFragments(t *testing.T, start, end string) tftypes.Value {
 	t.Helper()
 	return getFragmentsValue(t, []map[string]string{
 		{"path": userGoPath, "symbol": "User", "start_line": start, "end_line": end},
 		{"path": userGoPath, "symbol": "NewUser", "start_line": "14", "end_line": "23"},
+		{"path": userGoPath, "symbol": "UserFromRecord", "start_line": "25", "end_line": "34"},
+		{"path": userGoPath, "symbol": "UserRecordError", "start_line": "36", "end_line": "45"},
 	})
 }
 

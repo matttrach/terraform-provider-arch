@@ -95,13 +95,14 @@ func HasOutput(uc *ir.UseCase) bool {
 	return uc.Execute && len(uc.Outputs) > 0
 }
 
-// EntitySymbols names every symbol an entity owns: the `<Name>` struct and its `New<Name>`
-// constructor in Go; the `<Name>` class, which holds its constructor, in TypeScript. A constrained
-// entity also owns its `<Name>ValidationError` type.
+// EntitySymbols names every symbol an entity owns: the `<Name>` struct, its `New<Name>`
+// constructor, its `<Name>FromRecord` decoder and its `<Name>RecordError` type in Go; the
+// `<Name>` class, which holds its constructor and fromRecord, and its `<Name>RecordError` class in
+// TypeScript. A constrained entity also owns its `<Name>ValidationError` type.
 func EntitySymbols(language string, name string, constrained bool) []string {
-	symbols := []string{name, "New" + name}
+	symbols := []string{name, "New" + name, ir.FromRecordName(name), ir.RecordErrorName(name)}
 	if language == "typescript" {
-		symbols = []string{name}
+		symbols = []string{name, ir.RecordErrorName(name)}
 	}
 	if constrained {
 		symbols = append(symbols, ir.ValidationErrorName(name))

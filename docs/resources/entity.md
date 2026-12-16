@@ -3,12 +3,12 @@
 page_title: "arch_entity Resource - arch"
 subcategory: ""
 description: |-
-  Generates zero-dependency domain aggregates and validated Value Objects.
+  Generates zero-dependency domain aggregates and validated Value Objects, each with a decoder that turns a map(string) record into a checked value.
 ---
 
 # arch_entity (Resource)
 
-Generates zero-dependency domain aggregates and validated Value Objects.
+Generates zero-dependency domain aggregates and validated Value Objects, each with a decoder that turns a `map(string)` record into a checked value.
 
 ## Example Usage
 
@@ -81,8 +81,8 @@ resource "arch_entity" "sighting" {
 
 ### Optional
 
-- `constraints` (Attributes List) Rules every valid value satisfies, checked in order. An entity gets a `Validate` (Go) or `validate` (TypeScript) method that returns or throws a `<Name>ValidationError` for the first rule that does not hold; a value object is validated by its constructor. (see [below for nested schema](#nestedatt--constraints))
-- `fields` (Attributes List) The entity's fields besides its `id`, in order. Go gets one struct field each, tagged with its JSON name, and a `New<Name>` constructor taking the id and the required fields; TypeScript gets one class property each, a constructor, `toJSON` and `fromJSON`. Changing the fields regenerates the entity. (see [below for nested schema](#nestedatt--fields))
+- `constraints` (Attributes List) Rules every valid value satisfies, checked in order. An entity gets a `Validate` (Go) or `validate` (TypeScript) method that returns or throws a `<Name>ValidationError` for the first rule that does not hold; a value object is validated by its constructor. The record decoder checks them after parsing. (see [below for nested schema](#nestedatt--constraints))
+- `fields` (Attributes List) The entity's fields besides its `id`, in order. Go gets one struct field each, tagged with its JSON name, and a `New<Name>` constructor taking the id and the required fields; TypeScript gets one class property each, a constructor, `toJSON` and `fromJSON`. Both get a record decoder, `<Name>FromRecord` (Go) or `fromRecord` (TypeScript), that reads the fields from a `map(string)` record and reports the missing and invalid ones in a `<Name>RecordError`. Changing the fields regenerates the entity. (see [below for nested schema](#nestedatt--fields))
 - `kind` (String) `entity` (the default) for an entity, which has an `id`, or `value_object` for a value object, which has no `id`, is immutable and is compared by value: Go gets an `Equal` method and a `New<Name>` that returns the value and an error; TypeScript gets readonly properties, a frozen instance and an `equals` method. Changing the kind regenerates the code.
 
 ### Read-Only

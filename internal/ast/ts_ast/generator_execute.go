@@ -12,17 +12,36 @@ import (
 // GenerateUseCaseResults adds the types a use case's execute method returns: the exported
 // <Name>Output interface, one readonly property per output in uc.Outputs order, when there are
 // outputs, and the exported <Name>Error class, an Error with a kind. Entities the outputs use are
-// imported, type-only, from the domain. They are added without checking for existing ones, so
-// callers remove the symbols first.
+// imported, type-only, from the domain, and the entities the check steps decode records into are
+// imported as values. They are added without checking for existing ones, so callers remove the
+// symbols first.
 func GenerateUseCaseResults(filepath string, uc *ir.UseCase) error {
 	src, imports := renderUseCaseResults(uc)
-	return appendWithImports(filepath, src, nil, imports)
+	return appendWithImports(filepath, src, checkImports(uc), imports)
+}
+
+// checkImports are the value imports of the entities the check steps of a use case decode
+// records into: ../domain/<domain>/<Entity>.ts, or the same layout inside the npm package uc.Module.
+func checkImports(uc *ir.UseCase) []valueImport {
+	var imports []valueImport
+	for _, name := range ir.CheckedEntities(uc) {
+		specifier := "../domain/" + uc.Domain + "/" + name + ".ts"
+		if uc.Module != "" {
+			specifier = uc.Module + "/domain/" + uc.Domain + "/" + name + ".ts"
+		}
+		imports = append(imports, valueImport{Name: name, ModuleSpecifier: specifier})
+	}
+	return imports
 }
 
 func renderUseCaseResults(uc *ir.UseCase) (string, []valueImport) {
 	var b strings.Builder
 	var imports []valueImport
 	seen := map[string]bool{}
+	// A checked entity is imported as a value, which serves as its type too.
+	for _, name := range ir.CheckedEntities(uc) {
+		seen[name] = true
+	}
 	if len(uc.Outputs) > 0 {
 		name := ir.OutputName(uc.Name)
 		fmt.Fprintf(&b, "/** %s holds the outputs of %s. */\nexport interface %s {\n", name, uc.Name, name)
@@ -79,6 +98,9 @@ func usesInput(uc *ir.UseCase) bool {
 		if s.When != nil {
 			walk(*s.When)
 		}
+		if s.Check != nil {
+			walk(s.Check.Value)
+		}
 	}
 	for _, r := range uc.Results {
 		walk(r)
@@ -106,6 +128,9 @@ func referencedSteps(uc *ir.UseCase) map[string]bool {
 		if s.When != nil {
 			walk(*s.When)
 		}
+		if s.Check != nil {
+			walk(s.Check.Value)
+		}
 	}
 	for _, r := range uc.Results {
 		walk(r)
@@ -115,8 +140,9 @@ func referencedSteps(uc *ir.UseCase) map[string]bool {
 
 // renderExecute renders the execute method of a use case's class, unindented. It validates the
 // input when there are invariants, runs the steps in order and returns the outputs. A fail step,
-// an absent optional result with if_missing, and an invalid input throw a <Name>Error; the errors
-// of dependencies are thrown as they are.
+// an absent optional result with if_missing, an invalid input and a record that does not decode
+// into the entity of a check step throw a <Name>Error; the errors of dependencies are thrown as
+// they are.
 func renderExecute(uc *ir.UseCase) (string, error) {
 	r := &tsRenderer{recv: "input", vars: map[string]string{}}
 	errName := ir.ErrorName(uc.Name)
@@ -150,6 +176,17 @@ func renderExecute(uc *ir.UseCase) (string, error) {
 		if s.Fail != nil {
 			cond, _ := r.expr(*s.When)
 			fmt.Fprintf(&b, "    if (%s) {\n        %s\n    }\n", cond, fail(*s.Fail))
+			continue
+		}
+		if c := s.Check; c != nil {
+			record, _ := r.expr(c.Value)
+			args := record
+			if c.IDKey != "" {
+				args += ", " + tsString(c.IDKey)
+			}
+			fmt.Fprintf(&b, "    try {\n        %s.fromRecord(%s);\n    } catch (err) {\n", c.Entity.Name, args)
+			fmt.Fprintf(&b, "        throw new %s(%s, %s + (err as Error).message);\n    }\n",
+				errName, tsString(ir.FailInvalidInput), tsString(ir.CheckMessage(c.Label, c.Entity.Name, "")))
 			continue
 		}
 		args := make([]string, 0, len(s.Args))

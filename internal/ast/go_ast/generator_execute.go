@@ -83,6 +83,9 @@ func referencedSteps(uc *ir.UseCase) map[string]bool {
 		if s.When != nil {
 			walk(*s.When)
 		}
+		if s.Check != nil {
+			walk(s.Check.Value)
+		}
 	}
 	for _, r := range uc.Results {
 		walk(r)
@@ -92,8 +95,9 @@ func referencedSteps(uc *ir.UseCase) map[string]bool {
 
 // renderExecute renders the Execute method of a use case and the packages it uses. It validates
 // the input when there are invariants, runs the steps in order and returns the outputs. A fail
-// step, an absent optional result with if_missing, and an invalid input return a *<Name>Error; the
-// errors of dependencies are returned as they are.
+// step, an absent optional result with if_missing, an invalid input and a record that does not
+// decode into the entity of a check step return a *<Name>Error; the errors of dependencies are
+// returned as they are.
 func renderExecute(uc *ir.UseCase) (string, map[string]bool, error) {
 	r := &goRenderer{recv: "in", imports: map[string]bool{"context": true}, vars: map[string]string{}}
 	errName := ir.ErrorName(uc.Name)
@@ -124,6 +128,17 @@ func renderExecute(uc *ir.UseCase) (string, map[string]bool, error) {
 		if s.Fail != nil {
 			cond, _ := r.expr(*s.When)
 			fmt.Fprintf(&b, "\tif %s {\n\t\t%s\n\t}\n", cond, fail(*s.Fail))
+			continue
+		}
+		if c := s.Check; c != nil {
+			record, _ := r.expr(c.Value)
+			args := record
+			if c.IDKey != "" {
+				args += ", " + strconv.Quote(c.IDKey)
+			}
+			fmt.Fprintf(&b, "\tif _, err := %s.%s(%s); err != nil {\n", uc.Domain, ir.FromRecordName(c.Entity.Name), args)
+			fmt.Fprintf(&b, "\t\treturn %s&%s{Kind: %s, Message: %s + err.Error()}\n\t}\n",
+				zero, errName, strconv.Quote(ir.FailInvalidInput), strconv.Quote(ir.CheckMessage(c.Label, c.Entity.Name, "")))
 			continue
 		}
 		args := []string{"ctx"}

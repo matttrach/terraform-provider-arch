@@ -4,6 +4,7 @@ package arch_use_case
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -33,16 +34,27 @@ type testStep struct {
 	args      map[string]string
 	ifMissing *ir.Failure
 	fail      *ir.Failure
+	check     string
+	entity    string
+}
+
+// testEntity is the test-side shape of one entity of the entities attribute; empty strings are null.
+type testEntity struct {
+	kind        string
+	idKey       string
+	fields      [][3]string // name, type, "optional" or ""
+	constraints [][3]string // name, rule, message
 }
 
 // testExecute is the test-side shape of the attributes the generated Execute depends on.
 type testExecute struct {
-	inputs  map[string]string
-	outputs map[string]string
-	deps    map[string]map[string]string
-	ports   map[string][]testMethod // nil means null
-	steps   []testStep              // nil means null
-	result  map[string]string       // nil means null
+	inputs   map[string]string
+	outputs  map[string]string
+	deps     map[string]map[string]string
+	ports    map[string][]testMethod // nil means null
+	steps    []testStep              // nil means null
+	result   map[string]string       // nil means null
+	entities map[string]testEntity   // nil means null
 }
 
 // photoExecute is a valid configuration using a fail step, a call with if_missing and a call
@@ -165,9 +177,47 @@ func getStepsValue(steps []testStep) tftypes.Value {
 			"args":       getStringMapValue(s.args),
 			"if_missing": getFailureValue(stepType.AttributeTypes["if_missing"], s.ifMissing),
 			"fail":       getFailureValue(stepType.AttributeTypes["fail"], s.fail),
+			"check":      nullableString(s.check),
+			"entity":     nullableString(s.entity),
 		}))
 	}
 	return tftypes.NewValue(stepsType, elems)
+}
+
+func getEntitiesValue(entities map[string]testEntity) tftypes.Value {
+	entitiesType := schemaAttrType("entities")
+	if entities == nil {
+		return tftypes.NewValue(entitiesType, nil)
+	}
+	entityType := objectElem(entitiesType)
+	fieldsType := entityType.AttributeTypes["fields"]
+	constraintsType := entityType.AttributeTypes["constraints"]
+	values := make(map[string]tftypes.Value, len(entities))
+	for name, e := range entities {
+		fields := make([]tftypes.Value, 0, len(e.fields))
+		for _, f := range e.fields {
+			fields = append(fields, tftypes.NewValue(objectElem(fieldsType), map[string]tftypes.Value{
+				"name":     tftypes.NewValue(tftypes.String, f[0]),
+				"type":     tftypes.NewValue(tftypes.String, f[1]),
+				"optional": tftypes.NewValue(tftypes.Bool, f[2] == "optional"),
+			}))
+		}
+		constraints := make([]tftypes.Value, 0, len(e.constraints))
+		for _, c := range e.constraints {
+			constraints = append(constraints, tftypes.NewValue(objectElem(constraintsType), map[string]tftypes.Value{
+				"name":    tftypes.NewValue(tftypes.String, c[0]),
+				"rule":    tftypes.NewValue(tftypes.String, c[1]),
+				"message": nullableString(c[2]),
+			}))
+		}
+		values[name] = tftypes.NewValue(entityType, map[string]tftypes.Value{
+			"kind":        nullableString(e.kind),
+			"id_key":      nullableString(e.idKey),
+			"fields":      tftypes.NewValue(fieldsType, fields),
+			"constraints": tftypes.NewValue(constraintsType, constraints),
+		})
+	}
+	return tftypes.NewValue(entitiesType, values)
 }
 
 // executeOverrides returns the configuration attributes of e, for getConfigValue.
@@ -176,6 +226,7 @@ func executeOverrides(e testExecute) map[string]tftypes.Value {
 		"contract":     getContractValueWithOutputs(e.inputs, e.outputs),
 		"dependencies": getDependenciesValue(e.deps),
 		"ports":        getPortsValue(e.ports),
+		"entities":     getEntitiesValue(e.entities),
 		"steps":        getStepsValue(e.steps),
 		"result":       getStringMapValue(e.result),
 	}
@@ -199,6 +250,7 @@ func compileTestExecute(t *testing.T, e testExecute) (compiledExecute, diag.Diag
 	diags.Append(config.GetAttribute(ctx, contractPath, &cfg.contract)...)
 	diags.Append(config.GetAttribute(ctx, dependenciesPath, &cfg.dependencies)...)
 	diags.Append(config.GetAttribute(ctx, portsPath, &cfg.ports)...)
+	diags.Append(config.GetAttribute(ctx, entitiesPath, &cfg.entities)...)
 	diags.Append(config.GetAttribute(ctx, stepsPath, &cfg.steps)...)
 	diags.Append(config.GetAttribute(ctx, resultPath, &cfg.result)...)
 	if diags.HasError() {
@@ -296,8 +348,8 @@ func TestUseCaseValidateConfigExecute(t *testing.T) {
 		{"bad step name", func(e *testExecute) { e.steps[0].name = "Banned" }, step(0, "name"), "Invalid Step Name", "snake_case"},
 		{"duplicate step name", func(e *testExecute) { e.steps[2].name = "found" }, step(2, "name"), "Invalid Step Name", "declared twice"},
 		{"step named like an input", func(e *testExecute) { e.steps[0].name = "viewer" }, step(0, "name"), "Invalid Step Name", "name of an input"},
-		{"neither call nor fail", func(e *testExecute) { e.steps[0].fail = nil }, step(0, ""), "Invalid Step", "exactly one of call and fail"},
-		{"both call and fail", func(e *testExecute) { e.steps[2].fail = forbidden }, step(2, ""), "Invalid Step", "exactly one of call and fail"},
+		{"neither call nor fail", func(e *testExecute) { e.steps[0].fail = nil }, step(0, ""), "Invalid Step", "exactly one of call, fail and check"},
+		{"both call and fail", func(e *testExecute) { e.steps[2].fail = forbidden }, step(2, ""), "Invalid Step", "exactly one of call, fail and check"},
 		{"fail without when", func(e *testExecute) { e.steps[0].when = "" }, step(0, "when"), "Invalid Step", "needs a when"},
 		{"fail with args", func(e *testExecute) { e.steps[0].args = map[string]string{"x": "1"} }, step(0, ""), "Invalid Step", "can't set args"},
 		{"when on a call", func(e *testExecute) { e.steps[2].when = "true" }, step(2, "when"), "Invalid Step", "can't be conditional"},
@@ -430,4 +482,114 @@ func TestUseCaseResourceCreateWithExecute(t *testing.T) {
 			tc.check(t, code, ws)
 		})
 	}
+}
+
+// checkExecute is a valid configuration with check steps: one on a step result decoded into an
+// entity whose id is under photo_id, one on a map literal decoded into a value object.
+func checkExecute() testExecute {
+	return testExecute{
+		inputs:  map[string]string{"key": "string"},
+		outputs: map[string]string{"photo": "map(string)"},
+		deps:    map[string]map[string]string{"images": {"port": "Images", "method": "Describe"}},
+		ports: map[string][]testMethod{"Images": {
+			{name: "Describe", params: [][2]string{{"key", "string"}}, returns: "map(string)"},
+		}},
+		entities: map[string]testEntity{
+			"Photo": {idKey: "photo_id", fields: [][3]string{{"title", "string", ""}, {"width", "int", "optional"}},
+				constraints: [][3]string{{"titled", "size(title) > 0", ""}}},
+			"Upload": {kind: "value_object", fields: [][3]string{{"key", "string", ""}}},
+		},
+		steps: []testStep{
+			{name: "metadata", call: "images", args: map[string]string{"key": "key"}},
+			{name: "valid_metadata", check: "metadata", entity: "Photo"},
+			{name: "valid_upload", check: "{'key': key}", entity: "Upload"},
+		},
+		result: map[string]string{"photo": "metadata"},
+	}
+}
+
+func TestCompileExecuteChecks(t *testing.T) {
+	out, diags := compileTestExecute(t, checkExecute())
+	if len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	var got []string
+	for _, s := range out.steps {
+		if c := s.Check; c != nil {
+			got = append(got, s.Name+":"+string(c.Value.Op)+":"+c.Entity.Name+":"+c.IDKey+":"+c.Label+":"+
+				strconv.Itoa(len(c.Entity.Fields))+":"+strconv.Itoa(len(c.Entity.Constraints))+":"+strconv.FormatBool(c.Entity.ValueObject))
+		}
+	}
+	want := []string{
+		"valid_metadata:var:Photo:photo_id:metadata:2:1:false",
+		"valid_upload:map:Upload::valid_upload:1:0:true",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("checks mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestUseCaseValidateConfigChecks(t *testing.T) {
+	step := func(i int, attr string) path.Path {
+		p := stepsPath.AtListIndex(i)
+		if attr != "" {
+			p = p.AtName(attr)
+		}
+		return p
+	}
+	photo := entitiesPath.AtMapKey("Photo")
+	testCases := []struct {
+		name    string
+		mutate  func(e *testExecute)
+		path    path.Path
+		summary string
+		want    string
+	}{
+		{"check and call", func(e *testExecute) { e.steps[1].call = "images" }, step(1, ""), "Invalid Step", "exactly one of call, fail and check"},
+		{"entity on a fail step", func(e *testExecute) {
+			e.steps = append(e.steps, testStep{name: "empty", when: "key == ''", fail: &ir.Failure{Kind: ir.FailInvalidInput, Message: "no key"}, entity: "Photo"})
+		}, step(3, "entity"), "Invalid Step", "only for check steps"},
+		{"check with args", func(e *testExecute) { e.steps[1].args = map[string]string{"x": "1"} }, step(1, ""), "Invalid Step", "can't set when, args or if_missing"},
+		{"check without entity", func(e *testExecute) { e.steps[1].entity = "" }, step(1, "entity"), "Invalid Step", "needs an entity"},
+		{"unknown entity", func(e *testExecute) { e.steps[1].entity = "Album" }, step(1, "entity"), "Unknown Entity", "not in entities"},
+		{"check of a string", func(e *testExecute) { e.steps[1].check = "key" }, step(1, "check"), "Invalid Expression", "but a map(string) is expected"},
+		{"bad entity name", func(e *testExecute) { e.entities["photo"] = e.entities["Photo"] }, entitiesPath.AtMapKey("photo"), "Invalid Entity Name", "exported identifier"},
+		{"id_key on a value object", func(e *testExecute) {
+			u := e.entities["Upload"]
+			u.idKey = "id"
+			e.entities["Upload"] = u
+		}, entitiesPath.AtMapKey("Upload").AtName("id_key"), "Invalid Entity", "can't set id_key"},
+		{"bad field type", func(e *testExecute) { e.entities["Photo"].fields[0][1] = "text" }, photo.AtName("fields").AtListIndex(0).AtName("type"), "Invalid Field Type", ""},
+		{"field named id", func(e *testExecute) { e.entities["Photo"].fields[0][0] = "id" }, photo.AtName("fields"), "Invalid Entity Fields", ""},
+		{"bad constraint rule", func(e *testExecute) { e.entities["Photo"].constraints[0][1] = "size(nope) > 0" }, photo.AtName("constraints").AtListIndex(0).AtName("rule"), "Invalid Constraint Rule", "titled"},
+		{"duplicate constraint", func(e *testExecute) {
+			p := e.entities["Photo"]
+			p.constraints = append(p.constraints, p.constraints[0])
+			e.entities["Photo"] = p
+		}, photo.AtName("constraints"), "Invalid Entity Constraints", ""},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := checkExecute()
+			tc.mutate(&e)
+			assertSingleError(t, validateExecute(t, e), tc.path, tc.summary, tc.want)
+		})
+	}
+	t.Run("valid", func(t *testing.T) {
+		if diags := validateExecute(t, checkExecute()); len(diags) != 0 {
+			t.Errorf("unexpected diagnostics: %v", diags)
+		}
+	})
+	t.Run("unused entities warn", func(t *testing.T) {
+		e := checkExecute()
+		e.steps, e.result = nil, nil
+		_, diags := compileTestExecute(t, e)
+		var summaries []string
+		for _, d := range diags {
+			summaries = append(summaries, d.Summary())
+		}
+		if diff := cmp.Diff([]string{"Unused Ports", "Unused Entities"}, summaries); diff != "" {
+			t.Errorf("warnings mismatch (-want +got):\n%s", diff)
+		}
+	})
 }

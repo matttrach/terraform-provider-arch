@@ -107,7 +107,7 @@ func TestGenerateEntityConstraints(t *testing.T) {
 	t.Run("a value object has no id, a validating constructor and Equal", func(t *testing.T) {
 		got := normalize(generateDomain(t, dimensions(t)))
 		for _, want := range []string{
-			"import \"reflect\"",
+			"\"reflect\"",
 			"// Dimensions is a value object of the catalog domain. " +
 				"type Dimensions struct { Width int64 `json:\"width\"` Height int64 `json:\"height\"` Unit *string `json:\"unit,omitempty\"` }",
 			"func (v Dimensions) Validate() error { // positive: width > 0 && height > 0 if !(v.Width > 0 && v.Height > 0) {",
@@ -138,7 +138,8 @@ func TestGenerateEntityConstraints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"Photo", "NewPhoto", "PhotoValidationError", "Dimensions", "NewDimensions", "DimensionsValidationError"} {
+		for _, name := range []string{"Photo", "NewPhoto", "PhotoFromRecord", "PhotoValidationError", "PhotoRecordError",
+			"Dimensions", "NewDimensions", "DimensionsFromRecord", "DimensionsValidationError", "DimensionsRecordError"} {
 			if !editor.RemoveSymbol(name) {
 				t.Errorf("expected %s to be removed", name)
 			}

@@ -27,7 +27,9 @@ func fieldsAttribute() schema.Attribute {
 	return schema.ListNestedAttribute{
 		MarkdownDescription: "The entity's fields besides its `id`, in order. Go gets one struct field each, tagged " +
 			"with its JSON name, and a `New<Name>` constructor taking the id and the required fields; TypeScript gets " +
-			"one class property each, a constructor, `toJSON` and `fromJSON`. Changing the fields regenerates the entity.",
+			"one class property each, a constructor, `toJSON` and `fromJSON`. Both get a record decoder, `<Name>FromRecord` " +
+			"(Go) or `fromRecord` (TypeScript), that reads the fields from a `map(string)` record and reports the missing " +
+			"and invalid ones in a `<Name>RecordError`. Changing the fields regenerates the entity.",
 		Optional: true,
 		NestedObject: schema.NestedAttributeObject{
 			Attributes: map[string]schema.Attribute{

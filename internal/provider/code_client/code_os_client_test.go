@@ -616,7 +616,7 @@ func TestOsCodeClient_TypeScriptWriteEntityUpserts(t *testing.T) {
 	}
 
 	src := readFile(t, path)
-	if n := strings.Count(src, "export class User"); n != 1 {
+	if n := strings.Count(src, "export class User {"); n != 1 {
 		t.Errorf("expected exactly one User class after two writes, got %d:\n%s", n, src)
 	}
 	start, end, err := client.Locate(path, "User")
