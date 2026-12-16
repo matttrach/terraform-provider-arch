@@ -83,12 +83,6 @@ EOF
     p="$(dirname "${p}")"
   done
 
-  # Run the command inside 'nix develop' with an automated retry loop (up to 5 attempts)
-  # and geometric backoff (starting at 5s, doubling on each attempt) to smoothly handle any upstream Nix network glitches or 503 outages.
-  local max_attempts=5
-  local attempt=1
-  local success=false
-
   # NIX_DEV_SHELL picks the .dev/flake.nix shell (default: ci). The Lint job uses "lint",
   # which has only the lint tools.
   local dev_shell="${NIX_DEV_SHELL:-ci}"
@@ -102,16 +96,28 @@ EOF
     flake_target="${PWD}/.dev#${dev_shell}"
   fi
 
+  local nix_develop=(
+    sudo -E -u suse /home/suse/.nix-profile/bin/nix develop "${flake_target}"
+    --extra-experimental-features nix-command
+    --extra-experimental-features flakes
+  )
+
+  # This intentionally differs from rancher/terraform-provider-file's copy, which retries the
+  # whole command: there a real lint or test failure runs five times before the job fails.
+  # Here only the environment step retries, with an automated retry loop (up to 5 attempts) and
+  # geometric backoff (starting at 5s, doubling on each attempt) to smoothly handle any upstream
+  # Nix network glitches or 503 outages. Then the command runs once, and its exit code is ours.
+  local max_attempts=5
+  local attempt=1
+  local success=false
+
   while [[ ${attempt} -le ${max_attempts} ]]; do
-    echo "Executing nix develop (Attempt ${attempt}/${max_attempts})..." >&2
-    if sudo -E -u suse /home/suse/.nix-profile/bin/nix develop "${flake_target}" \
-      --extra-experimental-features nix-command \
-      --extra-experimental-features flakes \
-      --command bash -e "${SCRIPT_FILE}" "$PWD" "$@"; then
+    echo "Preparing the Nix shell ${flake_target} (Attempt ${attempt}/${max_attempts})..." >&2
+    if "${nix_develop[@]}" --command true; then
       success=true
       break
     else
-      echo "Warning: nix develop execution failed (Attempt ${attempt}/${max_attempts})." >&2
+      echo "Warning: nix develop failed to prepare the shell (Attempt ${attempt}/${max_attempts})." >&2
       if [[ ${attempt} -lt ${max_attempts} ]]; then
         # Geometric backoff delay (5s, 10s, 20s, 40s)
         local delay
@@ -127,6 +133,11 @@ EOF
     echo "Error: nix develop failed after ${max_attempts} attempts." >&2
     exit 1
   fi
+
+  # Not exec: the EXIT trap still has to remove SCRIPT_FILE.
+  local rc=0
+  "${nix_develop[@]}" --command bash -e "${SCRIPT_FILE}" "$PWD" "$@" || rc=$?
+  exit "${rc}"
 }
 
 main "$@"
