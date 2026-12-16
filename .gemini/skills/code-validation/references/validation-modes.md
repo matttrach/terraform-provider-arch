@@ -4,7 +4,7 @@ This document describes all static analysis modes, test suites, formatting tools
 
 ## Static Analysis Modes (`lint.js`)
 
-Each mode runs its `make lint-<mode>` target from `GNUmakefile` (`eslint` runs `lint-scripts`), and `all` runs `make lint`, which CI runs too. With `--fix`, `make fmt` (or the mode's `fmt-<target>`) runs first. The tools read their configuration from the repository root: `.golangci.yml`, `eslint.config.js`, `.prettierrc.json`, `.markdownlint.jsonc`, `cspell.json`, `.gitleaks.toml`, `.shellcheckrc` and `.editorconfig` (shfmt). The tools themselves come from the Nix dev shell (`.dev/flake.nix`; `nix develop ./.dev#lint` has just the lint tools), so their versions follow `.dev/flake.lock`.
+Each mode runs its `make lint-<mode>` target from `GNUmakefile` (`eslint` runs `lint-scripts`), and `all` runs `make lint`, which CI runs too. With `--fix`, `make fmt` (or the mode's `fmt-<target>`) runs first. The tools read their configuration from the repository root: `.golangci.yml`, `eslint.config.js`, `.prettierrc.json`, `.markdownlint.jsonc`, `cspell.json`, `.gitleaks.toml`, `.shellcheckrc` and `.editorconfig` (shfmt). The tools themselves come from the Nix dev shell (`.dev/flake.nix`), or `nix develop ./.github/workflows#lint` for just the lint tools, which is what CI uses. Their versions follow the flake locks, and `make lint-flake-lock` keeps the two locks on the same nixpkgs.
 
 | Mode            | Make target          | Description                                                      | Fix Supported            |
 | :-------------- | :------------------- | :--------------------------------------------------------------- | :----------------------- |

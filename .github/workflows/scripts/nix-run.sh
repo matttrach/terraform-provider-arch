@@ -17,7 +17,9 @@ Usage: nix-run.sh [command] [args...]
 Executes a command inside the Nix development environment safely with a clean git tree and retry mechanisms.
 
 Environment:
-  NIX_DEV_SHELL  The .dev/flake.nix dev shell to use (default: ci), for example lint.
+  NIX_FLAKE_DIR  The flake directory, relative to the repository root (default: .dev),
+                 for example .github/workflows for the CI job shells.
+  NIX_DEV_SHELL  The flake's dev shell to use (default: ci), for example lint.
 EOF
 }
 
@@ -83,8 +85,19 @@ EOF
     p="$(dirname "${p}")"
   done
 
-  # NIX_DEV_SHELL picks the .dev/flake.nix shell (default: ci). The Lint job uses "lint",
-  # which has only the lint tools.
+  # NIX_FLAKE_DIR picks the flake (default: .dev, the dev shells) and NIX_DEV_SHELL picks its
+  # shell (default: ci). The CI jobs use .github/workflows, whose shells (lint, test, acc-tf-*)
+  # have only what each job needs.
+  local flake_dir="${NIX_FLAKE_DIR:-.dev}"
+  if [[ ! "${flake_dir}" =~ ^[A-Za-z0-9_.][A-Za-z0-9_./-]*$ || "${flake_dir}" =~ (^|/)\.\.(/|$) ]]; then
+    echo "Error: NIX_FLAKE_DIR must be a directory inside the repository, got '${flake_dir}'." >&2
+    exit 1
+  fi
+  if [[ -n "${NIX_FLAKE_DIR:-}" && ! -f "${PWD}/${flake_dir}/flake.nix" ]]; then
+    echo "Error: NIX_FLAKE_DIR has no flake.nix: '${flake_dir}'." >&2
+    exit 1
+  fi
+
   local dev_shell="${NIX_DEV_SHELL:-ci}"
   if [[ ! "${dev_shell}" =~ ^[A-Za-z0-9_-]+$ ]]; then
     echo "Error: NIX_DEV_SHELL must be a flake shell name, got '${dev_shell}'." >&2
@@ -92,8 +105,8 @@ EOF
   fi
 
   local flake_target="."
-  if [[ -d "${PWD}/.dev" && -f "${PWD}/.dev/flake.nix" ]]; then
-    flake_target="${PWD}/.dev#${dev_shell}"
+  if [[ -f "${PWD}/${flake_dir}/flake.nix" ]]; then
+    flake_target="${PWD}/${flake_dir}#${dev_shell}"
   fi
 
   local nix_develop=(

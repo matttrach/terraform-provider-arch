@@ -517,7 +517,7 @@ flowchart LR
 
 ## Development
 
-The repository includes a reproducible development environment based on Nix flakes and a container that matches CI. See [`.dev/README.md`](.dev/README.md). With [direnv](https://direnv.net/) installed, `cd`-ing into the repository activates it automatically.
+The repository includes a reproducible development environment based on Nix flakes and a container that matches CI. See [`.dev/README.md`](.dev/README.md). With [direnv](https://direnv.net/) installed, `cd`-ing into the repository activates it automatically. CI uses its own flake, [`.github/workflows/flake.nix`](.github/workflows/flake.nix), with one shell per job (`lint`, `test`, `acc-tf-1-16`, `acc-tf-1-17`); `nix develop ./.github/workflows#test` reproduces a CI job's tools. `make lint` checks that both flake locks pin the same nixpkgs.
 
 | Command            | Description                                                                                          |
 | ------------------ | ---------------------------------------------------------------------------------------------------- |

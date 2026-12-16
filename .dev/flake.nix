@@ -125,38 +125,27 @@
         github-copilot-cli = unfreePkgs.github-copilot-cli;
         antigravity-cli = unfreePkgs.antigravity-cli;
 
-        # Just what `make sidecar` and `make lint` need, so the CI lint job stays small.
-        lintPackages = [
-          terraform
-        ] ++ (with pkgs; [
-          actionlint
-          bashInteractive
-          cspell
-          eslint
-          git
-          gitleaks
-          go
-          golangci-lint
-          markdownlint-cli
-          nodejs_24
-          prettier
-          shellcheck
-          shfmt
-          which
-        ]);
-
-        ciPackages = lintPackages ++ [
+        ciPackages = [
           leftovers
+          terraform
           github-copilot-cli
         ] ++ (with pkgs; [
+          actionlint
           age
           awscli2
+          bashInteractive
+          cspell
           curl
           dig
           docker-client
           docker-compose
+          eslint
           gh
+          git
+          gitleaks
           gnupg
+          go
+          golangci-lint
           google-cloud-sdk
           goreleaser
           gotestfmt
@@ -165,9 +154,14 @@
           kubectl
           kubernetes-helm
           less
+          markdownlint-cli
+          nodejs_24
           openssh
           openssl
+          prettier
           ripgrep
+          shellcheck
+          shfmt
           tflint
           tfsec
           time
@@ -175,6 +169,7 @@
           trivy
           updatecli
           vim
+          which
           xz
           yq-go
         ]);
@@ -192,16 +187,6 @@
           pkgs.colima
           pkgs.age-plugin-se
         ] else []);
-
-        lintShellPackage = pkgs.symlinkJoin {
-          name = "lint-shell-package";
-          paths = [
-            (pkgs.buildEnv {
-              name = "lint-shell-env";
-              paths = lintPackages;
-            })
-          ];
-        };
 
         ciShellPackage = pkgs.symlinkJoin {
           name = "ci-shell-package";
@@ -226,7 +211,6 @@
         {
           packages.default = devShellPackage;
           packages.ci = ciShellPackage;
-          packages.lint = lintShellPackage;
 
           devShells.default = pkgs.mkShell {
             buildInputs = [ devShellPackage ];
@@ -236,12 +220,6 @@
 
           devShells.ci = pkgs.mkShell {
             buildInputs = [ ciShellPackage ];
-            shellHook = ''
-            '';
-          };
-
-          devShells.lint = pkgs.mkShell {
-            buildInputs = [ lintShellPackage ];
             shellHook = ''
             '';
           };

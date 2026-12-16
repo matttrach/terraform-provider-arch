@@ -2,7 +2,8 @@ SHELL := /bin/bash
 
 SIDECAR_DIR := internal/ast/ts_ast/sidecar
 
-# The lint and format tools come from the Nix dev shell: nix develop ./.dev#lint (or .dev#ci).
+# The lint and format tools come from the Nix dev shell (.dev), or nix develop ./.github/workflows#lint
+# for just the lint tools, which is what CI uses.
 
 # The lint and format targets check the files git would commit: tracked or new, but not
 # gitignored (like node_modules, plans/current.md or infra/github's release app tfvars). That
@@ -36,7 +37,7 @@ fmt-prettier:
 
 # Every lint suite; CI runs `make -k lint`. node .gemini/skills/code-validation/scripts/lint.js <mode>
 # runs one of them through the matching lint-<mode> target.
-lint: lint-golangci-lint lint-tests lint-scripts lint-shellcheck lint-shfmt lint-prettier lint-markdownlint lint-terraform lint-actionlint lint-gitleaks lint-cspell
+lint: lint-golangci-lint lint-tests lint-scripts lint-shellcheck lint-shfmt lint-prettier lint-markdownlint lint-terraform lint-actionlint lint-gitleaks lint-cspell lint-flake-lock
 
 # golangci-lint type-checks the root module, which go:embeds the sidecar bundle.
 lint-golangci-lint: sidecar
@@ -78,6 +79,18 @@ lint-gitleaks:
 
 lint-cspell:
 	cspell lint --no-progress --dot '**'
+
+# .dev/flake.lock (local dev shells) and .github/workflows/flake.lock (CI shells) must pin the
+# same nixpkgs, so local runs and CI use the same tool versions. Update both together.
+lint-flake-lock:
+	@dev=$$(jq -c .nodes.nixpkgs.locked .dev/flake.lock); \
+	ci=$$(jq -c .nodes.nixpkgs.locked .github/workflows/flake.lock); \
+	if [ "$$dev" != "$$ci" ]; then \
+		echo "nixpkgs differs between .dev/flake.lock and .github/workflows/flake.lock:" >&2; \
+		echo "  .dev:              $$dev" >&2; \
+		echo "  .github/workflows: $$ci" >&2; \
+		exit 1; \
+	fi
 
 generate:
 	cd tools; go generate ./...
@@ -154,4 +167,4 @@ acc: testacc
 
 test-all: test testacc
 
-.PHONY: default fmt fmt-go fmt-shfmt fmt-terraform fmt-markdownlint fmt-prettier lint lint-golangci-lint lint-tests lint-scripts lint-shellcheck lint-shfmt lint-prettier lint-markdownlint lint-terraform lint-actionlint lint-gitleaks lint-cspell generate sidecar build buildrace install testcompile compile dt test testacc testaccrelay teste2e testracc et rt unit acc test-all
+.PHONY: default fmt fmt-go fmt-shfmt fmt-terraform fmt-markdownlint fmt-prettier lint lint-golangci-lint lint-tests lint-scripts lint-shellcheck lint-shfmt lint-prettier lint-markdownlint lint-terraform lint-actionlint lint-gitleaks lint-cspell lint-flake-lock generate sidecar build buildrace install testcompile compile dt test testacc testaccrelay teste2e testracc et rt unit acc test-all
