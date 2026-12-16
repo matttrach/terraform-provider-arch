@@ -71,7 +71,7 @@ func TestBirdSiteSourceHasNoLogic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Error getting git root directory: %v", err)
 	}
-	src := filepath.Join(repoRoot, "examples", "use-cases", "bird_photography", "application", "site", "src")
+	src := filepath.Join(repoRoot, "examples", "use-cases", "bird_photography", "modules", "application", "site", "src")
 	files := 0
 	err = filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

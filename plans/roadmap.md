@@ -5,8 +5,8 @@
 **v1.0.0 ships when a gated e2e workflow builds the Bird Photography website from an empty directory and deploys it to a real AWS account, with zero hand-written application code.**
 
 - `examples/use-cases/bird_photography/` is the root module, with two inner modules:
-  - `infrastructure` holds the `hashicorp/aws` resources and the `terraform_data` build/zip/sync scripts.
-  - `application` holds `arch_*` resources only. It generates the TypeScript Lambdas, the Astro + Pagefind frontend, the buildspec and all tests.
+  - `modules/infrastructure` holds the `hashicorp/aws` resources and the `terraform_data` build/zip/sync scripts.
+  - `modules/application` holds `arch_*` resources only. It generates the TypeScript Lambdas, the Astro + Pagefind frontend, the buildspec and all tests.
 - The full loop works on the custom domain:
   1. Log in on the upload page.
   2. Drop a JPEG with IPTC "Horned Lark".
