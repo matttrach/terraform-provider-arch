@@ -33,6 +33,7 @@ copyloopvar
 copywrite
 criticals
 ddeeff
+dejavu
 depguard
 derr
 dessant
@@ -52,6 +53,7 @@ exifr
 fetchurl
 fetchzip
 fgrep
+fontconfig
 forcetypeassert
 forkuser
 fromdateiso
