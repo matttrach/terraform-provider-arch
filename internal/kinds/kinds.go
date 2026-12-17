@@ -214,7 +214,7 @@ var registry = map[string]Kind{
 		Name: AWSDynamoDBRepository,
 		Description: "Stores items in an Amazon DynamoDB table. An item is a map of strings, with the table's hash key " +
 			"(`key`) among them. `Put(item)` writes the item, replacing any with the same key; `Get(id)` resolves to " +
-			"the item whose key is `id`, or to nothing; `List()` resolves to every item (a paginated scan, so meant " +
+			"the item whose key is `id`, or to nothing; `List()` resolves to every item (a paginated scan with strongly consistent reads, so meant " +
 			"for small tables). Attributes are stored as strings, and attributes of other types written elsewhere " +
 			"read as JSON. It calls the DynamoDB API with `fetch`, signing with the AWS credentials and region of the " +
 			"environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS " +
