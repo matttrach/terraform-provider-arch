@@ -24,8 +24,9 @@ import (
 // script also checks that a wrong password is refused, that a dropped PNG fails in the page
 // without a request, and that every request goes to the site, Cognito, the upload signer or the
 // originals bucket, and succeeds, which proves their CORS rules let the site's origin in. It
-// answers the key the page uploaded the JPEG under. The script needs `npm ci` and
-// `npx playwright install chromium` in testdata; see test/README.md.
+// answers the key the page uploaded the JPEG under. The script needs `npm ci` in testdata and a
+// Chromium for its Playwright, which the e2e shell of .github/workflows/flake.nix has; see
+// test/README.md.
 func testUploadPage(t *testing.T, uploadPageURL string, u uploader) string {
 	t.Helper()
 	dir := t.TempDir()
