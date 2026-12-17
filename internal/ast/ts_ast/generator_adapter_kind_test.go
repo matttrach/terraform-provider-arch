@@ -925,16 +925,16 @@ func TestGenerateAdapterCodeBuildTrigger(t *testing.T) {
 	})
 
 	t.Run("The generated spec passes", func(t *testing.T) {
-		if out := spec(t); !strings.Contains(out, "# pass 14") || !strings.Contains(out, "# fail 0") {
-			t.Errorf("expected 14 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "SiteBuild.spec.ts")))
+		if out := spec(t); !strings.Contains(out, "# pass 15") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 15 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "SiteBuild.spec.ts")))
 		}
 	})
 
 	for name, mutation := range withCredentialsMutations(map[string][2]string{
 		"The spec catches a wrong signing key":          {`"codebuild", "aws4_request"]`, `"codebuild", "aws4_request_"]`},
-		"The spec catches a build started while busy":   {`if (busy !== undefined) {`, `if (false) {`},
+		"The spec catches a build started while busy":   {`if (busy !== undefined && wait === 0) {`, `if (false) {`},
 		"The spec catches checking too many builds":     {"ids.slice(0, 3)", "ids"},
-		"The spec catches a refused build that rejects": {`if (limited) {`, `if (false) {`},
+		"The spec catches a refused build that rejects": {`if (wait === 0) {`, `if (false) {`},
 	}) {
 		t.Run(name, func(t *testing.T) {
 			broken := strings.Replace(src, mutation[0], mutation[1], 1)
@@ -962,6 +962,83 @@ func TestGenerateAdapterCodeBuildTrigger(t *testing.T) {
 		wrong.Methods = []ir.Method{method(t, "Start", "string", false)}
 		if diagnostics := typeCheckDiagnostics(t, kindTarget(t, wrong, adapter)); !strings.Contains(diagnostics, "TS2416") {
 			t.Errorf("expected TS2416, got:\n%s", diagnostics)
+		}
+	})
+}
+
+func TestGenerateAdapterCodeBuildTriggerWaits(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	port := ir.Port{Name: "SiteBuilder", Domain: "catalog", Methods: []ir.Method{
+		method(t, "Start", "map(string)", false),
+	}}
+	adapter := ir.Adapter{Name: "SiteBuild", Port: port.Name, Domain: port.Domain, Type: "codebuild", Kind: kinds.AWSCodeBuildTrigger,
+		Config: map[string]string{"check_builds": "3", "read_phase": "BUILD", "wait_seconds": "30"}}
+	root := kindTarget(t, port, adapter)
+	src := readFile(t, filepath.Join(root, "adapters", "SiteBuild.ts"))
+	spec := func(t *testing.T) string {
+		t.Helper()
+		cmd := exec.Command("node", "--experimental-transform-types", "--no-warnings", "--import", "./test/globals.ts",
+			"--test-reporter=tap", "--test", "adapters/SiteBuild.spec.ts")
+		cmd.Dir = root
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	t.Run("Generates a waiting adapter", func(t *testing.T) {
+		for _, want := range []string{
+			"const wait: number = 30 * 1000;",
+			`order.indexOf("BUILD")`,
+			"ids.slice(0, 3)",
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("missing %q in:\n%s", want, src)
+			}
+		}
+	})
+
+	t.Run("Type checks", func(t *testing.T) {
+		if diagnostics := typeCheckDiagnostics(t, root); diagnostics != "" {
+			t.Errorf("expected no diagnostics, got:\n%s\n%s", diagnostics, src)
+		}
+	})
+
+	t.Run("The generated spec passes", func(t *testing.T) {
+		if out := spec(t); !strings.Contains(out, "# pass 19") || !strings.Contains(out, "# fail 0") {
+			t.Errorf("expected 19 passing tests, got:\n%s\n%s", out, readFile(t, filepath.Join(root, "adapters", "SiteBuild.spec.ts")))
+		}
+	})
+
+	for name, mutation := range map[string][2]string{
+		"The spec catches a build in the read phase counted as before it": {
+			`at < order.indexOf("BUILD")`, `at <= order.indexOf("BUILD")`},
+		"The spec catches a failed phase ignored":       {"&& !failed;", ";"},
+		"The spec catches not waiting":                  {`if (busy !== undefined && wait === 0) {`, `if (busy !== undefined) {`},
+		"The spec catches a refused build not checked":  {`if (wait === 0) {`, `if (true) {`},
+		"The spec catches waiting too long":             {"getTime() + wait;", "getTime() + 2 * wait;"},
+		"The spec catches a build before it read ended": {`if (unread !== undefined) {`, `if (false) {`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broken := strings.Replace(src, mutation[0], mutation[1], 1)
+			if broken == src {
+				t.Fatalf("%q was not found", mutation[0])
+			}
+			writeTarget(t, root, map[string]string{"adapters/SiteBuild.ts": broken})
+			defer writeTarget(t, root, map[string]string{"adapters/SiteBuild.ts": src})
+			if out := spec(t); strings.Contains(out, "# fail 0") {
+				t.Errorf("expected a failing test, got:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("Rejects an invalid config", func(t *testing.T) {
+		for setting, value := range map[string]string{"read_phase": "QUEUED", "wait_seconds": "901"} {
+			bad := adapter
+			bad.Config = map[string]string{setting: value}
+			if err := ts_ast.GenerateAdapter(writeTS(t, ""), bad); err == nil || !strings.Contains(err.Error(), setting) {
+				t.Errorf("expected a %s error, got %v", setting, err)
+			}
 		}
 	})
 }
