@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/matttrach/terraform-provider-arch/compare/v0.19.0...v0.19.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* call fetch unbound in the browser adapters ([#84](https://github.com/matttrach/terraform-provider-arch/issues/84)) ([a54cc36](https://github.com/matttrach/terraform-provider-arch/commit/a54cc3650aac393b34c162f4502ef8aea17d5c7d))
+
 ## [0.19.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.18.0...v0.19.0) (2026-12-16)
 
 
