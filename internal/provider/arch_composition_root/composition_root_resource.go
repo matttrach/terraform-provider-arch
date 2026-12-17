@@ -369,8 +369,8 @@ func (r *compositionRootResource) generate(ctx context.Context, data *compositio
 		return
 	}
 	if rootIR.Entry != nil && r.language != "typescript" {
-		diags.AddAttributeError(path.Root("entry"), "Configuration Error",
-			fmt.Sprintf("entry is only supported for TypeScript targets, and the provider's language is %q", r.language))
+		diags.AddAttributeError(path.Root("entry"), "Unsupported Language",
+			fmt.Sprintf("entry is only supported for TypeScript targets, and the provider's language is %q. Set language = \"typescript\" in the provider block, or remove entry.", r.language))
 		return
 	}
 

@@ -30,7 +30,7 @@ func compileScenarioCases(ctx context.Context, contract types.Object, exec compi
 	inputTypes := contractInputTypes(ctx, contract, diags)
 	env, err := validator.NewInvariantEnv(inputTypes)
 	if err != nil {
-		diags.AddError("Failed to create the CEL validator", err.Error())
+		diags.AddError("CEL Validator Error", err.Error())
 		return nil
 	}
 	sc := scenarioCompiler{

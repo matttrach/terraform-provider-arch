@@ -106,7 +106,7 @@ func dependencies(data adapterResourceModel) types.Map {
 }
 
 func kindLanguageError(language string) string {
-	return fmt.Sprintf("kind is only supported for TypeScript targets, and the provider's language is %q", language)
+	return fmt.Sprintf("kind is only supported for TypeScript targets, and the provider's language is %q. Set language = \"typescript\" in the provider block, or remove kind.", language)
 }
 
 // kindDescription documents the kind attribute and every kind.

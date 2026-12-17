@@ -325,7 +325,7 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 		return
 	}
 	if err := validator.ValidateModule(r.language, ucIR.Module); err != nil {
-		diags.AddError("Configuration Error", err.Error())
+		diags.AddError("Invalid Module", err.Error())
 		return
 	}
 

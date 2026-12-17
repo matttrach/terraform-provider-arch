@@ -275,11 +275,11 @@ func (r *adapterResource) generate(ctx context.Context, data *adapterResourceMod
 		return
 	}
 	if err := validator.ValidateModule(r.language, adapterIR.Module); err != nil {
-		diags.AddError("Configuration Error", err.Error())
+		diags.AddError("Invalid Module", err.Error())
 		return
 	}
 	if adapterIR.Kind != "" && r.language != "typescript" {
-		diags.AddAttributeError(path.Root("kind"), "Configuration Error", kindLanguageError(r.language))
+		diags.AddAttributeError(path.Root("kind"), "Unsupported Language", kindLanguageError(r.language))
 		return
 	}
 
@@ -387,7 +387,7 @@ func (r *adapterResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		return
 	}
 	if !data.Kind.IsNull() && !data.Kind.IsUnknown() && r.language != "" && r.language != "typescript" {
-		resp.Diagnostics.AddAttributeError(path.Root("kind"), "Configuration Error", kindLanguageError(r.language))
+		resp.Diagnostics.AddAttributeError(path.Root("kind"), "Unsupported Language", kindLanguageError(r.language))
 		return
 	}
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("environment"), environment(data))...)

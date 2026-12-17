@@ -210,7 +210,7 @@ func validateRules(ctx context.Context, config tfsdk.Config, diags *diag.Diagnos
 	}
 	v, err := validator.New()
 	if err != nil {
-		diags.AddError("Failed to create the CEL validator", err.Error())
+		diags.AddError("CEL Validator Error", err.Error())
 		return
 	}
 	for i, elem := range rules.Elements() {
@@ -220,7 +220,7 @@ func validateRules(ctx context.Context, config tfsdk.Config, diags *diag.Diagnos
 		}
 		// A null rule is type-checked as an empty one.
 		if err := v.CompileSecurityPolicyRule(rule.ValueString()); err != nil {
-			diags.AddAttributeError(rulesPath.AtListIndex(i), "Invalid security policy rule", err.Error())
+			diags.AddAttributeError(rulesPath.AtListIndex(i), "Invalid Security Policy Rule", err.Error())
 		}
 	}
 }
@@ -242,14 +242,14 @@ func validateInvariants(ctx context.Context, config tfsdk.Config, diags *diag.Di
 	if inputs, known := contractInputTypes(ctx, contract, diags); known {
 		var err error
 		if env, err = validator.NewInvariantEnv(inputs); err != nil {
-			diags.AddError("Failed to create the CEL validator", err.Error())
+			diags.AddError("CEL Validator Error", err.Error())
 			return
 		}
 	}
 	elems := invariants.Elements()
 	for _, name := range slices.Sorted(maps.Keys(elems)) {
 		if err := validator.ValidateInvariantName(name); err != nil {
-			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant name", err.Error())
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid Invariant Name", err.Error())
 			continue
 		}
 		expr, ok := elems[name].(types.String)
@@ -258,7 +258,7 @@ func validateInvariants(ctx context.Context, config tfsdk.Config, diags *diag.Di
 		}
 		// A null invariant is type-checked as an empty one.
 		if _, err := env.Compile(expr.ValueString()); err != nil {
-			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant", err.Error())
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid Invariant", err.Error())
 		}
 	}
 }
@@ -362,7 +362,7 @@ func checkSecurityPolicyRules(policy lockid.SecurityPolicy, diags *diag.Diagnost
 	}
 	v, err := validator.New()
 	if err != nil {
-		diags.AddError("Failed to create the CEL validator", err.Error())
+		diags.AddError("CEL Validator Error", err.Error())
 		return
 	}
 	values := validator.SecurityPolicy{
@@ -378,9 +378,9 @@ func checkSecurityPolicyRules(policy lockid.SecurityPolicy, diags *diag.Diagnost
 		ok, err := v.CheckSecurityPolicy(rule, values)
 		switch {
 		case err != nil:
-			diags.AddAttributeError(rulesPath.AtListIndex(i), "Invalid security policy rule", err.Error())
+			diags.AddAttributeError(rulesPath.AtListIndex(i), "Invalid Security Policy Rule", err.Error())
 		case !ok:
-			diags.AddAttributeError(rulesPath.AtListIndex(i), "Security policy rule not satisfied",
+			diags.AddAttributeError(rulesPath.AtListIndex(i), "Security Policy Rule Not Satisfied",
 				fmt.Sprintf("Rule %q evaluates to false for this security policy.", rule))
 		}
 	}
@@ -400,17 +400,17 @@ func checkInvariants(spec lockid.Spec, diags *diag.Diagnostics) {
 	}
 	env, err := validator.NewInvariantEnv(inputTypes)
 	if err != nil {
-		diags.AddError("Failed to create the CEL validator", err.Error())
+		diags.AddError("CEL Validator Error", err.Error())
 		return
 	}
 	var compiled []string
 	for _, name := range slices.Sorted(maps.Keys(spec.Invariants)) {
 		if err := validator.ValidateInvariantName(name); err != nil {
-			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant name", err.Error())
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid Invariant Name", err.Error())
 			continue
 		}
 		if _, err := env.Compile(spec.Invariants[name]); err != nil {
-			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant", err.Error())
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid Invariant", err.Error())
 			continue
 		}
 		compiled = append(compiled, name)
@@ -418,13 +418,13 @@ func checkInvariants(spec lockid.Spec, diags *diag.Diagnostics) {
 	for i, s := range spec.Scenarios {
 		values, err := env.Values(s.When)
 		if err != nil {
-			diags.AddAttributeError(path.Root("scenarios").AtListIndex(i).AtName("when"), "Invalid scenario value",
+			diags.AddAttributeError(path.Root("scenarios").AtListIndex(i).AtName("when"), "Invalid Scenario Value",
 				fmt.Sprintf("Scenario %q: %s. Invariants are evaluated on each scenario's when values, so each must match its input type.", s.ID, err))
 			continue
 		}
 		for _, name := range compiled {
 			if _, err := env.Eval(spec.Invariants[name], values); err != nil {
-				diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invariant failed to evaluate",
+				diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invariant Evaluation Error",
 					fmt.Sprintf("Scenario %q: %s", s.ID, err))
 			}
 		}

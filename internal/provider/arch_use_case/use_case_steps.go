@@ -345,7 +345,7 @@ func compileExecute(ctx context.Context, cfg executeConfig, diags *diag.Diagnost
 	compile := func(at path.Path, expr string, want ir.ValueType) (ir.Expr, bool) {
 		env, err := validator.NewStepEnv(inputTypes, vars)
 		if err != nil {
-			diags.AddError("Failed to create the CEL validator", err.Error())
+			diags.AddError("CEL Validator Error", err.Error())
 			return ir.Expr{}, false
 		}
 		var out ir.Expr

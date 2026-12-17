@@ -29,12 +29,12 @@ func TestBehaviorSpecRules(t *testing.T) {
 			"A rule that is false",
 			// Terratest doesn't escape quotes inside list variables, so rules here avoid string literals.
 			[]string{"!tenant_scoped || audit_log", "rate_limit_rps > 100"},
-			[]string{"Security policy rule not satisfied", "evaluates to false for this security policy"},
+			[]string{"Security Policy Rule Not Satisfied", "evaluates to false for this security policy"},
 		},
 		{
 			"A rule that does not type-check",
 			[]string{"mfa_required"},
-			[]string{"Invalid security policy rule", "undeclared reference to 'mfa_required'"},
+			[]string{"Invalid Security Policy Rule", "undeclared reference to 'mfa_required'"},
 		},
 	}
 	for _, tc := range testCases {
