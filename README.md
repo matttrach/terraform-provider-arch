@@ -386,7 +386,7 @@ Inspect the generated files in `/tmp/target-repo`, then run `terraform destroy -
 
 ## Resource and Data Source Reference
 
-Full generated documentation is in [`docs/`](docs), and the [compatibility policy](docs/guides/compatibility.md) says what a release promises about configuration, state and generated code. Summary:
+Full generated documentation is in [`docs/`](docs), with a guide for each [adapter kind](docs/guides/adapter-kinds.md) and [entry kind](docs/guides/entry-kinds.md), and the [compatibility policy](docs/guides/compatibility.md) says what a release promises about configuration, state and generated code. Summary:
 
 ### Provider
 
