@@ -159,7 +159,7 @@ func TestAdapterResourceModifyPlanEnvironment(t *testing.T) {
 		{"An unknown kind has an unknown environment", "typescript", withKind(adapterData(defaultID), ""), types.MapUnknown(types.StringType), nil},
 		{"A kind names its variables after the adapter", "typescript", kindData(defaultID, nil),
 			types.MapValueMust(types.StringType, map[string]attr.Value{"base_url": types.StringValue("PAYMENT_READER_SQL_BASE_URL")}), nil},
-		{"A kind is rejected for Go", "go", kindData(defaultID, nil), types.MapNull(types.StringType), []string{"Configuration Error"}},
+		{"A kind is rejected for Go", "go", kindData(defaultID, nil), types.MapNull(types.StringType), []string{"Unsupported Language"}},
 		{"aws_s3_presign names its bucket variable after the adapter", "typescript", withKind(kindData(defaultID, nil), "aws_s3_presign"),
 			types.MapValueMust(types.StringType, map[string]attr.Value{"bucket": types.StringValue("PAYMENT_READER_SQL_BUCKET")}), nil},
 		{"aws_cognito_auth names its variables after the adapter", "typescript", withKind(kindData(defaultID, nil), "aws_cognito_auth"),
@@ -223,7 +223,7 @@ func TestAdapterResourceCreateKind(t *testing.T) {
 		fit := newFit("go", nil)
 		r := getCreateResponseContainer()
 		fit.Create(context.Background(), getCreateRequest(t, kindData(defaultID, nil)), &r)
-		if !r.Diagnostics.HasError() || r.Diagnostics.Errors()[0].Summary() != "Configuration Error" {
+		if !r.Diagnostics.HasError() || r.Diagnostics.Errors()[0].Summary() != "Unsupported Language" {
 			t.Fatalf("expected a configuration error, got %v", r.Diagnostics)
 		}
 		if _, ws := memoryClients(t, fit); len(ws.Opened) != 0 {

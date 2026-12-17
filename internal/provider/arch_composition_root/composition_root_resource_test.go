@@ -448,8 +448,8 @@ func TestCompositionRootResourceCreate(t *testing.T) {
 			getEntryCreateRequest(t, []string{"cli", "IssueRefund"}),
 			resource.CreateResponse{
 				State: tfsdk.State{Schema: getResourceSchema().Schema},
-				Diagnostics: diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("entry"), "Configuration Error",
-					`entry is only supported for TypeScript targets, and the provider's language is "go"`)},
+				Diagnostics: diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("entry"), "Unsupported Language",
+					`entry is only supported for TypeScript targets, and the provider's language is "go". Set language = "typescript" in the provider block, or remove entry.`)},
 			},
 			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 				if len(ws.Opened) != 0 {

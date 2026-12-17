@@ -176,7 +176,7 @@ func TestUseCaseResourceCreateWithInput(t *testing.T) {
 			refundInput,
 			[]scenario{{id: "bad", when: map[string]string{"amount": "abc"}, then: map[string]string{"status": "refunded"}}},
 			withCreateDiagnostics(getCreateResponseContainer(), diag.NewAttributeErrorDiagnostic(
-				path.Root("scenarios").AtListIndex(0).AtName("when"), "Invalid scenario value",
+				path.Root("scenarios").AtListIndex(0).AtName("when"), "Invalid Scenario Value",
 				`Scenario "bad": input amount: "abc" is not an int. `+invalidScenarioHint)),
 			noStaging,
 		},
@@ -207,7 +207,7 @@ func TestUseCaseResourceCreateWithBadInvariant(t *testing.T) {
 		Raw:    getObjectValueFull(t, plan, nil, nil, in, getFragmentsValue(t, nil), true),
 		Schema: getResourceSchema().Schema,
 	}}, &r)
-	assertSingleError(t, r.Diagnostics, path.Root("invariants").AtMapKey("amount_known"), "Invalid invariant", "missing")
+	assertSingleError(t, r.Diagnostics, path.Root("invariants").AtMapKey("amount_known"), "Invalid Invariant", "missing")
 	_, ws := memoryClients(t, fit)
 	if len(ws.Opened) != 0 {
 		t.Errorf("expected no staging workspace, got %v", ws.Opened)
@@ -383,7 +383,7 @@ func TestUseCaseResourceValidateConfig(t *testing.T) {
 			refundInput,
 			[]scenario{refundScenarios[0], {id: "bad", when: map[string]string{"reason": "x", "amount": "1.5"}, then: map[string]string{}}},
 			nil,
-			diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("scenarios").AtListIndex(1).AtName("when"), "Invalid scenario value",
+			diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("scenarios").AtListIndex(1).AtName("when"), "Invalid Scenario Value",
 				`Scenario "bad": input amount: "1.5" is not an int. `+invalidScenarioHint)},
 		},
 		{

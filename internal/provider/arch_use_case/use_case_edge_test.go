@@ -125,7 +125,7 @@ func TestUseCaseResourceCreateWithEdgeScenarios(t *testing.T) {
 			"Edge scenario value that does not match its input type fails at the edge scenario",
 			refundInput, refundScenarios, badValue, edgeLock(badValue),
 			func(map[string]string) resource.CreateResponse {
-				return failsAt(edgeScenariosRoot.AtListIndex(0).AtName("when"), "Invalid scenario value",
+				return failsAt(edgeScenariosRoot.AtListIndex(0).AtName("when"), "Invalid Scenario Value",
 					`Scenario "bad": input amount: "abc" is not an int. `+invalidScenarioHint)
 			},
 			noStaging,
@@ -287,7 +287,7 @@ func TestUseCaseResourceValidateConfigWithEdgeScenarios(t *testing.T) {
 		{
 			"Bad edge scenario value is reported at the edge scenario",
 			refundInput, refundScenarios, edgeConfig(badValue, edgeLock(badValue)),
-			errorAt(edgeScenariosRoot.AtListIndex(0).AtName("when"), "Invalid scenario value", `Scenario "bad": input amount: "1.5" is not an int. `+invalidScenarioHint),
+			errorAt(edgeScenariosRoot.AtListIndex(0).AtName("when"), "Invalid Scenario Value", `Scenario "bad": input amount: "1.5" is not an int. `+invalidScenarioHint),
 		},
 		{"Unknown edge lock is skipped", useCaseInput{}, happyPath, with(edgeConfig(denied, ""), "edge_lock_id", unknownString), nil},
 		{"Unknown spec lock is skipped", useCaseInput{}, happyPath, with(edgeConfig(denied, edgeLock(denied)), "spec_lock_id", unknownString), nil},

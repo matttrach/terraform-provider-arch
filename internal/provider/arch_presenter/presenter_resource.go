@@ -298,7 +298,7 @@ func (r *presenterResource) Configure(ctx context.Context, req resource.Configur
 
 // languageError explains that presenters need a TypeScript target.
 func languageError(language string) string {
-	return fmt.Sprintf("presenters are TypeScript only; the target's language is %s", language)
+	return fmt.Sprintf("presenters are TypeScript only, and the provider's language is %q. Set language = \"typescript\" in the provider block.", language)
 }
 
 // ValidateConfig compiles the presenter at plan time, once its configuration is known.
@@ -443,7 +443,7 @@ func (r *presenterResource) generate(ctx context.Context, data *presenterResourc
 		return
 	}
 	if r.language != "typescript" {
-		diags.AddError("Configuration Error", languageError(r.language))
+		diags.AddError("Unsupported Language", languageError(r.language))
 		return
 	}
 	cfg, known, d := presenterConfig(ctx, *data)
@@ -452,7 +452,8 @@ func (r *presenterResource) generate(ctx context.Context, data *presenterResourc
 		return
 	}
 	if !known {
-		diags.AddError("Configuration Error", "the presenter's configuration is not known at apply time")
+		diags.AddError("Unknown Presenter Configuration", "The presenter's configuration is still unknown at apply time. "+
+			"This is a bug in the arch provider; please report it at https://github.com/matttrach/terraform-provider-arch/issues.")
 		return
 	}
 	presenter, err := validator.CompilePresenter(cfg)
@@ -640,7 +641,7 @@ func (r *presenterResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		return
 	}
 	if r.language != "" && r.language != "typescript" {
-		resp.Diagnostics.AddError("Configuration Error", languageError(r.language))
+		resp.Diagnostics.AddError("Unsupported Language", languageError(r.language))
 	}
 }
 

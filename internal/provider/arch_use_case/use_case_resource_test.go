@@ -206,10 +206,10 @@ func TestUseCaseResourceCreate(t *testing.T) {
 				},
 			},
 			{
-				"Invalid module is a configuration error",
+				"An invalid module is rejected",
 				newFit("go", nil),
 				getCreateRequest(t, withModule(plan, "not a module"), nil, nil),
-				withCreateError(getCreateResponseContainer(), "Configuration Error",
+				withCreateError(getCreateResponseContainer(), "Invalid Module",
 					`module "not a module" is not a valid Go import path: malformed import path "not a module": invalid char ' '`),
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					if len(ws.Opened) != 0 {

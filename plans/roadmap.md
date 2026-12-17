@@ -449,7 +449,7 @@ flowchart LR
 ### M28: Hardening → `v0.25.0`
 
 - Performance: faster staging copies, npm/go caches.
-- Polished error messages.
+- ~~Polished error messages.~~ Done: the provider block rejects an empty `target_path` ("Missing Target Path") and an unsupported `language` ("Unsupported Language"). Diagnostic summaries are Title Case and name the problem instead of a generic "Configuration Error": "Unsupported Language" for a kind, entry or presenter on a Go target, with how to fix it, and "Invalid Module". Errors that can only come from a provider bug say so and link the issue tracker.
 - Docs for every resource and kind.
 - Upgrade-path tests from v0.20+ states.
 - ~~`arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6 and M13).~~ Done: `arch_use_case` takes an optional `security_policy` with the data source's shape. When it is set, the use case recomputes the lock ID from its name, domain, security policy, contract, scenarios and invariants, in validation and before generating, and rejects a mismatch with "Spec Lock ID Mismatch". Both compute it through `internal/provider/specmodel`. It is opt-in, so existing configurations don't break; the examples pass it.

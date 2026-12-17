@@ -285,7 +285,7 @@ func TestPresenterResourceCreate(t *testing.T) {
 		data                            presenterResourceModel
 		opened                          bool
 	}{
-		{"A Go target is rejected", "go", "Configuration Error", "presenters are TypeScript only", nil, testModel(t, true), false},
+		{"A Go target is rejected", "go", "Unsupported Language", "presenters are TypeScript only", nil, testModel(t, true), false},
 		{
 			"An invalid expression is rejected", "typescript", "Invalid Presenter", "photo.nope", nil,
 			testModel(t, false, view{name: "titles", fields: map[string]string{"title": "photo.nope"}}), false,

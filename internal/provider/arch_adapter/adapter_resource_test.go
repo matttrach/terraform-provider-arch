@@ -177,7 +177,7 @@ func TestAdapterResourceCreate(t *testing.T) {
 				// have
 				getCreateRequest(t, withModule(adapterData(defaultID), "Not A Package")),
 				// want
-				withCreateError(getCreateResponseContainer(), "Configuration Error", `module "Not A Package" is not a valid npm package name`),
+				withCreateError(getCreateResponseContainer(), "Invalid Module", `module "Not A Package" is not a valid npm package name`),
 				// check
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					if len(ws.Opened) != 0 {

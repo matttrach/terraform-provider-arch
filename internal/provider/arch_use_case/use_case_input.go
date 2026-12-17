@@ -158,7 +158,7 @@ func compileInvariants(ctx context.Context, contract types.Object, invariants ty
 	}
 	env, err := validator.NewInvariantEnv(inputTypes)
 	if err != nil {
-		diags.AddError("Failed to create the CEL validator", err.Error())
+		diags.AddError("CEL Validator Error", err.Error())
 		return nil, nil, nil
 	}
 
@@ -172,7 +172,7 @@ func compileInvariants(ctx context.Context, contract types.Object, invariants ty
 	for _, name := range invariantNames {
 		expr, err := env.Compile(exprs[name])
 		if err != nil {
-			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid invariant", err.Error())
+			diags.AddAttributeError(invariantsPath.AtMapKey(name), "Invalid Invariant", err.Error())
 			continue
 		}
 		invs = append(invs, ir.Invariant{Name: name, CEL: exprs[name], Expr: expr})
@@ -188,7 +188,7 @@ func compileInvariants(ctx context.Context, contract types.Object, invariants ty
 	for i, s := range scenarios.all {
 		values, err := env.Values(s.When)
 		if err != nil {
-			diags.AddAttributeError(scenarios.path(i).AtName("when"), "Invalid scenario value",
+			diags.AddAttributeError(scenarios.path(i).AtName("when"), "Invalid Scenario Value",
 				fmt.Sprintf("Scenario %q: %s. Invariants are evaluated on each scenario's when values, so each must match its input type.", s.ID, err))
 			continue
 		}
@@ -196,7 +196,7 @@ func compileInvariants(ctx context.Context, contract types.Object, invariants ty
 		for _, inv := range invs {
 			holds, err := env.Eval(inv.CEL, values)
 			if err != nil {
-				diags.AddAttributeError(invariantsPath.AtMapKey(inv.Name), "Invariant failed to evaluate",
+				diags.AddAttributeError(invariantsPath.AtMapKey(inv.Name), "Invariant Evaluation Error",
 					fmt.Sprintf("Scenario %q: %s", s.ID, err))
 				continue
 			}
