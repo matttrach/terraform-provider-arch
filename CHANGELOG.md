@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.21.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.20.0...v0.21.0) (2026-12-17)
+
+
+### Features
+
+* log how long each step takes at DEBUG level ([#108](https://github.com/matttrach/terraform-provider-arch/issues/108)) ([aae525d](https://github.com/matttrach/terraform-provider-arch/commit/aae525df9ec95d1abe0634709d782377dd2582f5))
+
+
+### Bug Fixes
+
+* make diagnostic summaries specific and consistent ([#106](https://github.com/matttrach/terraform-provider-arch/issues/106)) ([bce1e14](https://github.com/matttrach/terraform-provider-arch/commit/bce1e14eb64ddc80cf2cc796454c04708bb7251b))
+* validate the provider's target_path and language ([#104](https://github.com/matttrach/terraform-provider-arch/issues/104)) ([0cf1a3b](https://github.com/matttrach/terraform-provider-arch/commit/0cf1a3b0524334e55dbe0976db70f71065526b9d))
+
 ## [0.20.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.19.2...v0.20.0) (2026-12-17)
 
 
