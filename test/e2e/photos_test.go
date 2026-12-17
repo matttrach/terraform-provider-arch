@@ -21,11 +21,12 @@ import (
 )
 
 // testProcessing checks that the processor recorded the original uploaded at key in the
-// originals bucket: S3 notifies it, it reads the photo's metadata, publishes its images, and puts
-// the photo's record in the photo table, keyed by the first 12 hex digits of the SHA-1 of the key.
-// It reads the table with the test's AWS credentials, retrying while the notification is on its
-// way, and returns the record's image keys by variant, or nil if there is no record.
-func testProcessing(t *testing.T, region, table, key string) map[string]string {
+// originals bucket, a test JPEG with the IPTC title title: S3 notifies it, it reads the photo's
+// metadata, publishes its images, and puts the photo's record in the photo table, keyed by the
+// first 12 hex digits of the SHA-1 of the key. It reads the table with the test's AWS
+// credentials every 2 seconds while the notification is on its way, and returns the record's
+// image keys by variant, or nil if there is no record.
+func testProcessing(t *testing.T, region, table, key, title string) map[string]string {
 	t.Helper()
 	ctx := context.Background()
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
@@ -36,7 +37,7 @@ func testProcessing(t *testing.T, region, table, key string) map[string]string {
 	sum := sha1.Sum([]byte(key)) //nolint:gosec // the processor's photo IDs are SHA-1 digests
 	photoID := hex.EncodeToString(sum[:])[:12]
 	var item map[string]types.AttributeValue
-	_, err = retry.DoWithRetryE(t, "GetItem "+photoID, 30, 5*time.Second, func() (string, error) {
+	_, err = retry.DoWithRetryE(t, "GetItem "+photoID, 75, 2*time.Second, func() (string, error) {
 		out, err := client.GetItem(ctx, &dynamodb.GetItemInput{
 			TableName:      aws.String(table),
 			Key:            map[string]types.AttributeValue{"photo_id": &types.AttributeValueMemberS{Value: photoID}},
@@ -58,7 +59,7 @@ func testProcessing(t *testing.T, region, table, key string) map[string]string {
 	want := map[string]string{
 		"photo_id":     photoID,
 		"source_key":   key,
-		"title":        testTitle,
+		"title":        title,
 		"species":      testKeywords[0],
 		"species_slug": "horned-lark",
 		"keywords":     `["Horned Lark","lark"]`,

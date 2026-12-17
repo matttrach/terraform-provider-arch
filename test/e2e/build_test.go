@@ -7,6 +7,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func testSiteBuild(t *testing.T, region, project string) map[string]bool {
 		}
 		ran = append(ran, build)
 	}
-	checkOneSucceeded(t, project, ran)
+	checkSucceeded(t, project, ran, 1)
 	ids := make(map[string]bool, len(builds))
 	for _, build := range builds {
 		ids[deref(build.Id)] = true
@@ -47,23 +48,43 @@ func testSiteBuild(t *testing.T, region, project string) map[string]bool {
 	return ids
 }
 
-// testBuild checks that processing the upload started exactly one more build of the site's
-// CodeBuild project than the builds in before, and that it succeeded. The build lists the photos
-// with the generated Catalog program, builds the site from them and publishes it. The processor
-// starts it after recording the photo, so testBuild waits until there is a new build and every
-// build has finished.
-func testBuild(t *testing.T, region, project string, before map[string]bool) {
+// testBuild checks that processing the uploads started exactly want more builds of the site's
+// CodeBuild project than the builds in before, that they succeeded, and that each started after
+// the one before it ended. The build lists the photos with the generated Catalog program, builds
+// the site from them and publishes it. A processor starts it after recording its photo, or, while
+// a build that may have listed the photos already is running, waits for that build to end and
+// then starts it, so testBuild waits until there are want new builds and every build has
+// finished.
+func testBuild(t *testing.T, region, project string, before map[string]bool, want int) {
 	t.Helper()
 	builds, err := finishedBuilds(t, region, project, 60, func(builds []types.Build) error {
-		if len(newBuilds(builds, before)) == 0 {
-			return fmt.Errorf("no build of %s since the upload yet", project)
+		if got := len(newBuilds(builds, before)); got < want {
+			return fmt.Errorf("%d of %d builds of %s since the upload so far", got, want, project)
 		}
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("Expected a finished build of %s since the upload: %s", project, err)
+		t.Fatalf("Expected %d finished builds of %s since the upload: %s", want, project, err)
 	}
-	checkOneSucceeded(t, project, newBuilds(builds, before))
+	fresh := newBuilds(builds, before)
+	checkSucceeded(t, project, fresh, want)
+	sort.Slice(fresh, func(i, j int) bool { return fresh[i].StartTime.Before(*fresh[j].StartTime) })
+	for i := 1; i < len(fresh); i++ {
+		prev, next := fresh[i-1], fresh[i]
+		if prev.EndTime == nil || !next.StartTime.After(*prev.EndTime) {
+			t.Errorf("Expected build %s to start after build %s ended, at %s, got %s", deref(next.Id), deref(prev.Id), prev.EndTime, next.StartTime)
+		}
+	}
+}
+
+// codeBuildClient is a CodeBuild client with the test's AWS credentials.
+func codeBuildClient(t *testing.T, region string) *codebuild.Client {
+	t.Helper()
+	cfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion(region))
+	if err != nil {
+		t.Fatalf("Error loading the AWS configuration: %s", err)
+	}
+	return codebuild.NewFromConfig(cfg)
 }
 
 // finishedBuilds reads the project's builds with the test's AWS credentials every 10 seconds,
@@ -72,13 +93,9 @@ func testBuild(t *testing.T, region, project string, before map[string]bool) {
 func finishedBuilds(t *testing.T, region, project string, tries int, ready ...func([]types.Build) error) ([]types.Build, error) {
 	t.Helper()
 	ctx := context.Background()
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
-	if err != nil {
-		t.Fatalf("Error loading the AWS configuration: %s", err)
-	}
-	client := codebuild.NewFromConfig(cfg)
+	client := codeBuildClient(t, region)
 	var builds []types.Build
-	_, err = retry.DoWithRetryE(t, "builds of "+project, tries, 10*time.Second, func() (string, error) {
+	_, err := retry.DoWithRetryE(t, "builds of "+project, tries, 10*time.Second, func() (string, error) {
 		listed, err := client.ListBuildsForProject(ctx, &codebuild.ListBuildsForProjectInput{ProjectName: &project})
 		if err != nil {
 			return "", err
@@ -117,15 +134,15 @@ func newBuilds(builds []types.Build, before map[string]bool) []types.Build {
 	return fresh
 }
 
-// checkOneSucceeded checks builds is exactly one build of project, and that it succeeded.
-func checkOneSucceeded(t *testing.T, project string, builds []types.Build) {
+// checkSucceeded checks builds is exactly want builds of project, and that they succeeded.
+func checkSucceeded(t *testing.T, project string, builds []types.Build, want int) {
 	t.Helper()
-	if len(builds) != 1 {
+	if len(builds) != want {
 		ids := make([]string, 0, len(builds))
 		for _, build := range builds {
 			ids = append(ids, deref(build.Id))
 		}
-		t.Errorf("Expected exactly one build of %s, got %d: %s", project, len(builds), strings.Join(ids, ", "))
+		t.Errorf("Expected exactly %d builds of %s, got %d: %s", want, project, len(builds), strings.Join(ids, ", "))
 	}
 	for _, build := range builds {
 		if build.BuildStatus != types.StatusTypeSucceeded {

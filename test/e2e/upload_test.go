@@ -62,7 +62,7 @@ func testSigner(t *testing.T, uploadsURL, idToken string) {
 			tampered.Fields[k] = v
 		}
 		tampered.Fields["Content-Type"] = "image/png"
-		status, _, body := postForm(t, tampered, testJPEG(t))
+		status, body := postForm(t, tampered, testJPEG(t))
 		if status != http.StatusForbidden {
 			t.Errorf("Expected S3 to answer 403 for a content type the policy doesn't allow, got %d: %s", status, body)
 		}
@@ -104,7 +104,7 @@ func postJSON(t *testing.T, url, idToken, body string) (int, string) {
 
 // postForm posts the form's fields and then the file, as multipart/form-data, which S3 needs the
 // file to come last in.
-func postForm(t *testing.T, form presignedPost, file []byte) (int, http.Header, string) {
+func postForm(t *testing.T, form presignedPost, file []byte) (int, string) {
 	t.Helper()
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
@@ -130,7 +130,7 @@ func postForm(t *testing.T, form presignedPost, file []byte) (int, http.Header, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	return resp.StatusCode, resp.Header, string(body)
+	return resp.StatusCode, string(body)
 }
 
 // testJPEG encodes a gradient of testWidth by testHeight as a JPEG, with the metadata a camera
@@ -138,6 +138,12 @@ func postForm(t *testing.T, form presignedPost, file []byte) (int, http.Header, 
 // testTitle and keywords testKeywords in a Photoshop APP13 segment, right after the start of
 // image. The processor must not publish the location.
 func testJPEG(t *testing.T) []byte {
+	t.Helper()
+	return testJPEGTitled(t, testTitle)
+}
+
+// testJPEGTitled is testJPEG with the IPTC title title.
+func testJPEGTitled(t *testing.T, title string) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, testWidth, testHeight))
 	for x := range testWidth {
@@ -155,7 +161,7 @@ func testJPEG(t *testing.T) []byte {
 		iim = append(iim, 0x1c, 2, number, byte(len(value)>>8), byte(len(value)))
 		iim = append(iim, value...)
 	}
-	dataset(5, testTitle)
+	dataset(5, title)
 	for _, keyword := range testKeywords {
 		dataset(25, keyword)
 	}
