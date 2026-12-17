@@ -40,6 +40,8 @@ The resources that generate code (`arch_entity`, `arch_port`, `arch_use_case`, `
 
 An older release can't read state that a newer one has upgraded, so don't go back to an older release after an apply.
 
+The acceptance tests check every change against state that 0.20.0 wrote: they apply examples with that release, then check that the current build upgrades the state, plans no changes and destroys what the release created.
+
 ## Generated code
 
 Each resource owns fragments of the target repository, and leaves the code beside them alone; see [who owns the generated code](../index.md#who-owns-the-generated-code).
