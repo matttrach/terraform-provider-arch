@@ -102,6 +102,7 @@ test/
 | `TestMultiRepoMonorepo` (`multi_repo/monorepo`)                          | `multi_repo`                                 | go             | `go_target`                               |
 | `TestMultiRepoCrossRepo` (`multi_repo/cross_repo`)                       | `cross_repo`                                 | go             | `go_target` (twice)                       |
 | `TestBirdSiteSourceHasNoLogic` (`e2e/site_source_test.go`, no build tag) | none: reads `bird_photography`'s site source | n/a            | none                                      |
+| `TestUpgrade` (`upgrade`)                                                | five: see [below](#upgrade-tests)            | go, typescript | the baseline's `go_target`, or none       |
 
 The entity tests also apply a second entity in the same domain and assert that the first entity's `id` doesn't change.
 The adapter tests also check that the adapter builds on `Unimplemented<Port>` and declares it implements its port.
@@ -139,6 +140,12 @@ The edge test checks that the use case test holds a case for each core scenario 
 The behavior spec rules test checks that passing CEL rules give a stable `spec_lock_id`, and that a false or invalid rule fails the plan.
 The bird site source test guards the thin templates: every script under the bird example's `modules/application/site/src` may only hold comments, imports and `export const X = y.z;` re-exports, and no Astro frontmatter may declare a function (`function` or `=>`). An Astro component's `<script>` elements may only be inline JSON-LD (`is:inline` with `set:html` and no body), an inline script loaded from `src`, or a script that Astro bundles whose body is named imports from relative `.mjs` files (generated code) plus exactly one call of an imported name with literal arguments, such as `mount();`. The generated `SitePresenter` computes what the pages print, and generated code runs in the browser. `TestSiteSourceGuard` checks the guard catches what the site used to have, and client scripts with code, attributes, npm imports, extra calls or `await`.
 The cross repo test copies `go_target` twice: once as the billing repository, which gets the port, and once as the payments repository, whose `go.mod` replaces the billing module with the relative path `../billing`. It checks that the adapter and use case generated into payments import the port from the billing module, that staging verification resolves the relative replacement, and that the payments `go.mod` is left as it was.
+
+### Upgrade tests
+
+`TestUpgrade` (`test/upgrade/upgrade_test.go`) checks that the current build takes over state that a released provider wrote. It downloads the baseline release, `v0.20.0` unless `ARCH_UPGRADE_FROM` names another version such as `0.19.2`, from GitHub: the source archive, for that release's `examples/` and `test/fixtures/`, and the provider zip for this platform, which it checks against the release's `SHA256SUMS`. For each use-case it applies the baseline's own example with the baseline's binary, since the current examples may use attributes the baseline doesn't have, then switches the dev override to `bin/` and checks that the plan is empty and that the current build destroys what the baseline created. The empty plan holds the [compatibility guide](../docs/guides/compatibility.md)'s promise that upgrading the provider doesn't rewrite code by itself.
+
+The use-cases cover every resource that generates code: `composition_root_basic` in Go on the baseline's `go_target` (ports, adapters, use cases and composition roots), `use_case_steps` in Go (projects, entities and a use case with steps), `adapter_http_json` with its kind, `composition_root_lambda_http` with its entry kind, and `presenter_site` with its source. The test needs network access to GitHub. `baseline` stays at 0.20.0 until 1.0.0 is released, and then moves to 1.0.0, the oldest release whose state every 1.x release must upgrade.
 
 ### Adding a test
 
