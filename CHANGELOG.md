@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.20.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.19.2...v0.20.0) (2026-12-17)
+
+
+### Features
+
+* let arch_use_case verify spec_lock_id ([#102](https://github.com/matttrach/terraform-provider-arch/issues/102)) ([2e108ae](https://github.com/matttrach/terraform-provider-arch/commit/2e108ae79f5a5e414b8ffa1bab24f172f4ceaec1))
+* let aws_codebuild_trigger wait for a build to read the data ([#96](https://github.com/matttrach/terraform-provider-arch/issues/96)) ([dbb6fd1](https://github.com/matttrach/terraform-provider-arch/commit/dbb6fd19adcd2dd66784d9df28d525ccc33c6f8f))
+
 ## [0.19.2](https://github.com/matttrach/terraform-provider-arch/compare/v0.19.1...v0.19.2) (2026-12-17)
 
 
