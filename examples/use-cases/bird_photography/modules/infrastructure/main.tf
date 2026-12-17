@@ -59,13 +59,12 @@ resource "aws_cognito_user_pool" "uploaders" {
   }
 }
 
-# The upload page signs in from the browser, so the client has no secret. The e2e test signs in
-# with the password flow; the page uses SRP.
+# The upload page signs in from the browser with SRP, so the client has no secret, and it allows
+# no password flow, which would send the password itself. The e2e test signs in with SRP too.
 resource "aws_cognito_user_pool_client" "uploaders" {
   name         = "${var.name}-uploaders"
   user_pool_id = aws_cognito_user_pool.uploaders.id
   explicit_auth_flows = [
-    "ALLOW_USER_PASSWORD_AUTH",
     "ALLOW_USER_SRP_AUTH",
     "ALLOW_REFRESH_TOKEN_AUTH",
   ]

@@ -3,6 +3,7 @@ module github.com/matttrach/terraform-provider-arch/test
 go 1.26.0
 
 require (
+	github.com/alexrudd/cognito-srp/v4 v4.1.0
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.26
 	github.com/aws/aws-sdk-go-v2/service/codebuild v1.79.3
