@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.2](https://github.com/matttrach/terraform-provider-arch/compare/v0.19.1...v0.19.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* read the DynamoDB table consistently when listing ([#94](https://github.com/matttrach/terraform-provider-arch/issues/94)) ([1edaed8](https://github.com/matttrach/terraform-provider-arch/commit/1edaed81e5d623ded226052c870432cc4de21281))
+
 ## [0.19.1](https://github.com/matttrach/terraform-provider-arch/compare/v0.19.0...v0.19.1) (2026-12-17)
 
 
