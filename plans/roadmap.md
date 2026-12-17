@@ -461,6 +461,8 @@ flowchart LR
 
 No photo left unpublished, as built: neither option above. A build can't start its own follow-up while the project's concurrent build limit of 1 holds it, and both options left a window where a photo could be missed. Instead `aws_codebuild_trigger` gained `read_phase` (where the buildspec reads the data, default `INSTALL`) and `wait_seconds` (default `0`, so existing users see no change). With a wait, a build in progress counts only before `read_phase` and with no failed phase. Otherwise `start` checks every 10 seconds until such a build is running or it starts one, and the limit refuses every other caller's StartBuild, so only one follow-up starts. It rejects after `wait_seconds`, and the S3 event is retried. The DynamoDB repository's scans read consistently, so the follow-up build sees the record. The bird example sets `read_phase = "BUILD"` and `wait_seconds = "600"`, and gives the processor 720 seconds. The e2e uploads a second photo once the first upload's build is in `BUILD`, checks it is recorded while that build runs, and checks the two builds run one after the other and that the site shows both photos.
 
+**Docs (so far):** the provider index describes the apply pipeline and who owns the generated code, and the examples show kinds and entries (#93). Each adapter kind and each entry kind has a guide (#99, #100), and tests fail when a kind has no guide. The compatibility policy guide (`docs/guides/compatibility.md`) says what a release promises about configuration, state, generated code, pinned versions and supported tool versions; it's linked from the index and the README.
+
 ### M29: Release candidates → `v1.0.0`
 
 - Tag `v1.0.0-rc.N` until the full bird e2e passes on **3 nightly runs in a row**, then tag **`v1.0.0`**.
