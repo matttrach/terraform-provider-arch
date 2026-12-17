@@ -3,9 +3,12 @@
 package workspace_client_test
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/matttrach/terraform-provider-arch/internal/coordinator"
@@ -131,5 +134,32 @@ func TestOsWorkspaceClient_SubdirectoryTarget(t *testing.T) {
 	}
 	if _, err := os.Stat(stagingRoot); !os.IsNotExist(err) {
 		t.Errorf("expected the staged module to be removed, got err=%v", err)
+	}
+}
+
+// Open and Commit log how long each step took at DEBUG level, for TF_LOG=DEBUG.
+func TestOsWorkspaceClient_LogsTimings(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	target := t.TempDir()
+	c := &workspace_client.OsWorkspaceClient{}
+	staging, release, err := c.Open(target)
+	if err != nil {
+		t.Fatalf("open failed: %v", err)
+	}
+	defer release()
+	if err := c.Commit(staging, target); err != nil {
+		t.Fatalf("commit failed: %v", err)
+	}
+	if err := c.Cleanup(staging); err != nil {
+		t.Fatalf("cleanup failed: %v", err)
+	}
+
+	for _, step := range []string{"waiting for the lock on ", "staging ", "committing to "} {
+		if !strings.Contains(buf.String(), "[DEBUG] arch: "+step) {
+			t.Errorf("expected a DEBUG timing for %q, got:\n%s", step, buf.String())
+		}
 	}
 }

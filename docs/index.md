@@ -21,7 +21,7 @@ Each resource change runs the same pipeline:
 4. The target's own test suite runs in the staging copy: `go test -race ./...` for Go, and the type check and `npm test` for TypeScript.
 5. Only when everything passes are the changed files copied back to `target_path`. Otherwise the copy is deleted, the target is left as it was, and the failure is reported as a diagnostic.
 
-Changes to the same target run one at a time, so Terraform's parallelism is safe.
+Changes to the same target run one at a time, so Terraform's parallelism is safe. With `TF_LOG=DEBUG`, Terraform's log shows how long each change waited for its target, and how long staging, verifying and committing took.
 
 ## Resources and data sources
 
