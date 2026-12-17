@@ -36,9 +36,9 @@ The resources describe the code, from the inside out:
 - [`arch_entity`](resources/entity.md) generates a domain entity or value object, with typed fields and constraints.
 - [`arch_port`](resources/port.md) generates an interface for one consumer, an `Unimplemented<Port>` and, when it has methods, an in-memory fake for tests.
 - [`arch_use_case`](resources/use_case.md) generates the application logic bound to a locked spec, with a test for every scenario and, given `steps`, a working `Execute`.
-- [`arch_adapter`](resources/adapter.md) generates an implementation of a port; with a `kind` (TypeScript), a working one for a cloud service, with an offline spec.
+- [`arch_adapter`](resources/adapter.md) generates an implementation of a port; with a [`kind`](guides/adapter-kinds.md) (TypeScript), a working one for a cloud service, with an offline spec.
 - [`arch_presenter`](resources/presenter.md) turns a use case's output into the view models of a static site (TypeScript).
-- [`arch_composition_root`](resources/composition_root.md) wires adapters into use cases; with an `entry` (TypeScript), it runs one as a command, an AWS Lambda handler or a web page, and says how to bundle it.
+- [`arch_composition_root`](resources/composition_root.md) wires adapters into use cases; with an [`entry`](guides/entry-kinds.md) (TypeScript), it runs one as a command, an AWS Lambda handler or a web page, and says how to bundle it.
 
 Generate into an empty directory by giving the other resources `depends_on = [arch_project.<name>]`. Use one provider configuration per target repository, with aliases for more than one.
 
