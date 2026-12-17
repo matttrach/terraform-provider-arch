@@ -158,6 +158,7 @@ testracc
 testrepo
 textwithbellandcontrol
 textwithc
+tffile
 tfplugindocs
 tfprotov
 tfsdk
