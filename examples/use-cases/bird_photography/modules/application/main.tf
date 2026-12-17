@@ -30,11 +30,12 @@ data "arch_behavior_spec" "health" {
 # Health answers that the application is running. The API's function URL serves it for any
 # path, so the e2e test calls <url>/health.
 resource "arch_use_case" "health" {
-  name         = data.arch_behavior_spec.health.use_case
-  domain       = data.arch_behavior_spec.health.domain
-  spec_lock_id = data.arch_behavior_spec.health.spec_lock_id
-  scenarios    = data.arch_behavior_spec.health.scenarios
-  contract     = data.arch_behavior_spec.health.contract
+  name            = data.arch_behavior_spec.health.use_case
+  domain          = data.arch_behavior_spec.health.domain
+  spec_lock_id    = data.arch_behavior_spec.health.spec_lock_id
+  security_policy = data.arch_behavior_spec.health.security_policy
+  scenarios       = data.arch_behavior_spec.health.scenarios
+  contract        = data.arch_behavior_spec.health.contract
   result = {
     status = "'ok'"
   }
@@ -173,14 +174,15 @@ data "arch_edge_scenarios" "request_upload" {
 # RequestUpload checks that the upload is a JPEG, then answers the URL and fields of a presigned
 # POST form that uploads it to the originals bucket.
 resource "arch_use_case" "request_upload" {
-  name           = data.arch_behavior_spec.request_upload.use_case
-  domain         = data.arch_behavior_spec.request_upload.domain
-  spec_lock_id   = data.arch_behavior_spec.request_upload.spec_lock_id
-  scenarios      = data.arch_behavior_spec.request_upload.scenarios
-  edge_lock_id   = data.arch_edge_scenarios.request_upload.edge_lock_id
-  edge_scenarios = data.arch_edge_scenarios.request_upload.scenarios
-  contract       = data.arch_behavior_spec.request_upload.contract
-  invariants     = data.arch_behavior_spec.request_upload.invariants
+  name            = data.arch_behavior_spec.request_upload.use_case
+  domain          = data.arch_behavior_spec.request_upload.domain
+  spec_lock_id    = data.arch_behavior_spec.request_upload.spec_lock_id
+  security_policy = data.arch_behavior_spec.request_upload.security_policy
+  scenarios       = data.arch_behavior_spec.request_upload.scenarios
+  edge_lock_id    = data.arch_edge_scenarios.request_upload.edge_lock_id
+  edge_scenarios  = data.arch_edge_scenarios.request_upload.scenarios
+  contract        = data.arch_behavior_spec.request_upload.contract
+  invariants      = data.arch_behavior_spec.request_upload.invariants
   dependencies = {
     upload_url = { port = arch_port.upload_signer.name, method = "PostUrl" }
     presign    = { port = arch_port.upload_signer.name, method = "PresignPost" }
@@ -348,12 +350,13 @@ data "arch_behavior_spec" "upload_photo" {
 # it uploaded. A token the Uploads function refuses fails with unauthorized, which signs the page
 # out and keeps the photo queued.
 resource "arch_use_case" "upload_photo" {
-  name         = data.arch_behavior_spec.upload_photo.use_case
-  domain       = data.arch_behavior_spec.upload_photo.domain
-  spec_lock_id = data.arch_behavior_spec.upload_photo.spec_lock_id
-  scenarios    = data.arch_behavior_spec.upload_photo.scenarios
-  contract     = data.arch_behavior_spec.upload_photo.contract
-  invariants   = data.arch_behavior_spec.upload_photo.invariants
+  name            = data.arch_behavior_spec.upload_photo.use_case
+  domain          = data.arch_behavior_spec.upload_photo.domain
+  spec_lock_id    = data.arch_behavior_spec.upload_photo.spec_lock_id
+  security_policy = data.arch_behavior_spec.upload_photo.security_policy
+  scenarios       = data.arch_behavior_spec.upload_photo.scenarios
+  contract        = data.arch_behavior_spec.upload_photo.contract
+  invariants      = data.arch_behavior_spec.upload_photo.invariants
   dependencies = {
     send = { port = arch_port.photo_sender.name, method = "Send" }
   }
@@ -659,12 +662,13 @@ data "arch_behavior_spec" "process_photo" {
 # rebuild of the site unless one is in progress. A record that fails a check fails ProcessPhoto with
 # invalid_input before anything is published or recorded from it.
 resource "arch_use_case" "process_photo" {
-  name         = data.arch_behavior_spec.process_photo.use_case
-  domain       = data.arch_behavior_spec.process_photo.domain
-  spec_lock_id = data.arch_behavior_spec.process_photo.spec_lock_id
-  scenarios    = data.arch_behavior_spec.process_photo.scenarios
-  contract     = data.arch_behavior_spec.process_photo.contract
-  invariants   = data.arch_behavior_spec.process_photo.invariants
+  name            = data.arch_behavior_spec.process_photo.use_case
+  domain          = data.arch_behavior_spec.process_photo.domain
+  spec_lock_id    = data.arch_behavior_spec.process_photo.spec_lock_id
+  security_policy = data.arch_behavior_spec.process_photo.security_policy
+  scenarios       = data.arch_behavior_spec.process_photo.scenarios
+  contract        = data.arch_behavior_spec.process_photo.contract
+  invariants      = data.arch_behavior_spec.process_photo.invariants
   dependencies = {
     images  = { port = arch_port.image_metadata.name, method = "Describe" }
     resizer = { port = arch_port.image_resizer.name, method = "Transform" }
@@ -874,11 +878,12 @@ data "arch_behavior_spec" "list_photos" {
 
 # ListPhotos lists the photo table's records, the data the site is built from.
 resource "arch_use_case" "list_photos" {
-  name         = data.arch_behavior_spec.list_photos.use_case
-  domain       = data.arch_behavior_spec.list_photos.domain
-  spec_lock_id = data.arch_behavior_spec.list_photos.spec_lock_id
-  scenarios    = data.arch_behavior_spec.list_photos.scenarios
-  contract     = data.arch_behavior_spec.list_photos.contract
+  name            = data.arch_behavior_spec.list_photos.use_case
+  domain          = data.arch_behavior_spec.list_photos.domain
+  spec_lock_id    = data.arch_behavior_spec.list_photos.spec_lock_id
+  security_policy = data.arch_behavior_spec.list_photos.security_policy
+  scenarios       = data.arch_behavior_spec.list_photos.scenarios
+  contract        = data.arch_behavior_spec.list_photos.contract
   dependencies = {
     photos = { port = arch_port.photo_table.name, method = "List" }
   }
