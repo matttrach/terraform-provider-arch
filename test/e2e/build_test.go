@@ -19,8 +19,10 @@ import (
 
 // testSiteBuild checks the build terraform_data.site_build started at apply, before any photo:
 // it waits for the project's builds to finish, then checks there is exactly one and that it
-// succeeded, so the site and its upload page are published with no photos. It returns the IDs
-// of the builds so far, which testBuild leaves out.
+// succeeded, so the site and its upload page are published with no photos. Builds CodeBuild
+// refused before they ran, while IAM propagated the role's policy, are left out, since
+// start-site-build.sh started another after each (see deniedBeforeRunning). It returns the IDs
+// of all the builds so far, which testBuild leaves out.
 func testSiteBuild(t *testing.T, region, project string) map[string]bool {
 	t.Helper()
 	// The build installs the site's packages and builds it, which takes a few minutes; the
@@ -29,7 +31,15 @@ func testSiteBuild(t *testing.T, region, project string) map[string]bool {
 	if err != nil {
 		t.Fatalf("Expected the build started at apply to finish within 15 minutes: %s", err)
 	}
-	checkOneSucceeded(t, project, builds)
+	ran := make([]types.Build, 0, len(builds))
+	for _, build := range builds {
+		if deniedBeforeRunning(build) {
+			t.Logf("Leaving out build %s, which CodeBuild refused before it ran: %s", deref(build.Id), failedPhases(build))
+			continue
+		}
+		ran = append(ran, build)
+	}
+	checkOneSucceeded(t, project, ran)
 	ids := make(map[string]bool, len(builds))
 	for _, build := range builds {
 		ids[deref(build.Id)] = true

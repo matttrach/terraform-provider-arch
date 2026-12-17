@@ -6,7 +6,9 @@
 # propagated the policy yet, and CodeBuild fails the build while queued with CLIENT_ERROR
 # ACCESS_DENIED (it can't create the log stream). Such a build never ran, so this starts another,
 # backing off, for up to three minutes. A build still queued at the end, behind another build of
-# the project, is left to run. Any other failure before the build runs fails the apply.
+# the project, is left to run. Any other failure before the build runs fails the apply. The e2e
+# test's deniedBeforeRunning (test/e2e/build_denied_test.go) leaves out the builds this retries
+# after; keep the two rules in sync.
 set -euo pipefail
 
 : "${PROJECT:?PROJECT must be set}"
