@@ -99,11 +99,11 @@ For each record in the S3 event:
 
 ## Acceptance (the v1.0.0 e2e)
 
-1. `terraform apply` of `examples/use-cases/bird_photography` into an empty working directory succeeds.
+1. `terraform apply` of `examples/use-cases/bird_photography` into an empty working directory succeeds. The apply starts a build of the site with no photos yet, and exactly one such CodeBuild run succeeds. Builds CodeBuild refused before they ran (while IAM propagated the role's policy; the apply starts another after each) don't count.
 2. The test user logs in on `https://<domain>/upload` and uploads `horned-lark.jpg`, a fixture with IPTC Title "Horned Lark in Texas" and Keywords "Horned Lark", "lark".
 3. Within a bounded time:
    - DynamoDB holds the record with `species = "Horned Lark"`.
    - Three WebP variants exist under `images/horned-lark/`, with no GPS EXIF.
-   - Exactly one CodeBuild run succeeds.
-4. `https://<domain>/birds/horned-lark/` returns 200 with the image, alt text and valid `ImageObject` JSON-LD. `sitemap.xml` lists it, and the Pagefind index returns it for "lark".
+   - Exactly one more CodeBuild run, started for the upload, succeeds.
+4. `https://<domain>/birds/horned-lark/` returns 200 with the image and alt text. The photo's page, `https://<domain>/birds/horned-lark/<photo id>/`, has valid `ImageObject` JSON-LD. `sitemap.xml` lists the photo's page, and the Pagefind index returns it for "lark".
 5. A second `terraform apply` plans no changes. `terraform destroy` removes everything.
