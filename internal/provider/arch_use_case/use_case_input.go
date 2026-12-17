@@ -106,6 +106,10 @@ func (r *useCaseResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	specConfigFromConfig(ctx, req.Config.GetAttribute, &resp.Diagnostics).check(ctx, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if !cfg.known(ctx) {
 		cfg.checkPair(&resp.Diagnostics)
 		return

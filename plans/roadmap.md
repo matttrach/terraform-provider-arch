@@ -452,7 +452,7 @@ flowchart LR
 - Polished error messages.
 - Docs for every resource and kind.
 - Upgrade-path tests from v0.20+ states.
-- `arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6 and M13).
+- ~~`arch_use_case` re-verifies `spec_lock_id` against the spec it receives (moved from M6 and M13).~~ Done: `arch_use_case` takes an optional `security_policy` with the data source's shape. When it is set, the use case recomputes the lock ID from its name, domain, security policy, contract, scenarios and invariants, in validation and before generating, and rejects a mismatch with "Spec Lock ID Mismatch". Both compute it through `internal/provider/specmodel`. It is opt-in, so existing configurations don't break; the examples pass it.
 - A compatibility policy doc (what 1.x promises about schema and generated code).
 - The AWS adapter kinds read the container credentials endpoint (CodeBuild, ECS, EKS Pod Identity) when the environment has no credentials, so a build needs no `aws configure export-credentials`.
 - No photo left unpublished. `aws_codebuild_trigger` skips starting a build while one is queued or running, so a photo recorded during a build (including the apply-time one from 27e) only appears with the next upload's build, which may never come. Fix either way: the site build checks for records newer than its own list when it finishes and starts one more build, or the processor queues a follow-up build (for example a flag the running build reads at the end) instead of skipping.

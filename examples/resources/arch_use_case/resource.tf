@@ -72,14 +72,15 @@ data "arch_edge_scenarios" "issue_refund" {
 # output values, a failure kind, a broken invariant or a step's error. The
 # apply fails when a scenario isn't met.
 resource "arch_use_case" "issue_refund" {
-  name           = "IssueRefund"
-  domain         = data.arch_behavior_spec.issue_refund.domain
-  spec_lock_id   = data.arch_behavior_spec.issue_refund.spec_lock_id
-  scenarios      = data.arch_behavior_spec.issue_refund.scenarios
-  edge_lock_id   = data.arch_edge_scenarios.issue_refund.edge_lock_id
-  edge_scenarios = data.arch_edge_scenarios.issue_refund.scenarios
-  contract       = data.arch_behavior_spec.issue_refund.contract
-  invariants     = data.arch_behavior_spec.issue_refund.invariants
+  name            = "IssueRefund"
+  domain          = data.arch_behavior_spec.issue_refund.domain
+  spec_lock_id    = data.arch_behavior_spec.issue_refund.spec_lock_id
+  security_policy = data.arch_behavior_spec.issue_refund.security_policy
+  scenarios       = data.arch_behavior_spec.issue_refund.scenarios
+  edge_lock_id    = data.arch_edge_scenarios.issue_refund.edge_lock_id
+  edge_scenarios  = data.arch_edge_scenarios.issue_refund.scenarios
+  contract        = data.arch_behavior_spec.issue_refund.contract
+  invariants      = data.arch_behavior_spec.issue_refund.invariants
   dependencies = {
     payments = { port = "PaymentReader", method = "GetByID" }
   }

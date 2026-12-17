@@ -58,23 +58,24 @@ type scenarioModel struct {
 }
 
 type useCaseResourceModel struct {
-	ID            types.String               `tfsdk:"id"`
-	Name          types.String               `tfsdk:"name"`
-	Domain        types.String               `tfsdk:"domain"`
-	Module        types.String               `tfsdk:"module"`
-	SpecLockID    types.String               `tfsdk:"spec_lock_id"`
-	Scenarios     types.List                 `tfsdk:"scenarios"`
-	EdgeScenarios types.List                 `tfsdk:"edge_scenarios"`
-	EdgeLockID    types.String               `tfsdk:"edge_lock_id"`
-	Contract      types.Object               `tfsdk:"contract"`
-	Invariants    types.Map                  `tfsdk:"invariants"`
-	Dependencies  map[string]dependencyModel `tfsdk:"dependencies"`
-	Ports         types.Map                  `tfsdk:"ports"`
-	Entities      types.Map                  `tfsdk:"entities"`
-	Steps         types.List                 `tfsdk:"steps"`
-	Result        types.Map                  `tfsdk:"result"`
-	Fragments     types.List                 `tfsdk:"fragments"`
-	Drift         types.List                 `tfsdk:"drift"`
+	ID             types.String               `tfsdk:"id"`
+	Name           types.String               `tfsdk:"name"`
+	Domain         types.String               `tfsdk:"domain"`
+	Module         types.String               `tfsdk:"module"`
+	SpecLockID     types.String               `tfsdk:"spec_lock_id"`
+	SecurityPolicy types.Object               `tfsdk:"security_policy"`
+	Scenarios      types.List                 `tfsdk:"scenarios"`
+	EdgeScenarios  types.List                 `tfsdk:"edge_scenarios"`
+	EdgeLockID     types.String               `tfsdk:"edge_lock_id"`
+	Contract       types.Object               `tfsdk:"contract"`
+	Invariants     types.Map                  `tfsdk:"invariants"`
+	Dependencies   map[string]dependencyModel `tfsdk:"dependencies"`
+	Ports          types.Map                  `tfsdk:"ports"`
+	Entities       types.Map                  `tfsdk:"entities"`
+	Steps          types.List                 `tfsdk:"steps"`
+	Result         types.Map                  `tfsdk:"result"`
+	Fragments      types.List                 `tfsdk:"fragments"`
+	Drift          types.List                 `tfsdk:"drift"`
 }
 
 func (r *useCaseResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -115,9 +116,10 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Optional: true,
 			},
 			"spec_lock_id": schema.StringAttribute{
-				MarkdownDescription: "The SHA-256 lock ID of the behavior specification.",
+				MarkdownDescription: "The SHA-256 lock ID of the behavior specification. With `security_policy`, the use case checks it.",
 				Required:            true,
 			},
+			"security_policy": securityPolicyAttribute(),
 			"scenarios": schema.ListNestedAttribute{
 				MarkdownDescription: "Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. " +
 					"With `steps`, each scenario is a test that runs the generated `Execute` against the generated fakes of the dependencies, so " +
@@ -324,6 +326,11 @@ func (r *useCaseResource) generate(ctx context.Context, data *useCaseResourceMod
 	}
 	if err := validator.ValidateModule(r.language, ucIR.Module); err != nil {
 		diags.AddError("Configuration Error", err.Error())
+		return
+	}
+
+	specConfigFromModel(data).check(ctx, diags)
+	if diags.HasError() {
 		return
 	}
 
