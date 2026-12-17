@@ -1,6 +1,6 @@
 // Copyright matttrach 2026
 
-package upgrade
+package basic
 
 import (
 	"archive/tar"
