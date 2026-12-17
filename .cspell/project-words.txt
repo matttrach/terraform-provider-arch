@@ -138,6 +138,7 @@ sandboxing
 schemavalidator
 serr
 skia
+specmodel
 stdenv
 stest
 stringdefault

@@ -94,11 +94,12 @@ data "arch_behavior_spec" "import_photo" {
 # a record that isn't fails Execute with invalid_input and the decoder's message, such as
 # "described is not a valid Photo: missing species".
 resource "arch_use_case" "import_photo" {
-  name         = data.arch_behavior_spec.import_photo.use_case
-  domain       = data.arch_behavior_spec.import_photo.domain
-  spec_lock_id = data.arch_behavior_spec.import_photo.spec_lock_id
-  scenarios    = data.arch_behavior_spec.import_photo.scenarios
-  contract     = data.arch_behavior_spec.import_photo.contract
+  name            = data.arch_behavior_spec.import_photo.use_case
+  domain          = data.arch_behavior_spec.import_photo.domain
+  spec_lock_id    = data.arch_behavior_spec.import_photo.spec_lock_id
+  security_policy = data.arch_behavior_spec.import_photo.security_policy
+  scenarios       = data.arch_behavior_spec.import_photo.scenarios
+  contract        = data.arch_behavior_spec.import_photo.contract
   dependencies = {
     source = { port = arch_port.photo_source.name, method = "Describe" }
   }

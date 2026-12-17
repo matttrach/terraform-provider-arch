@@ -506,7 +506,7 @@ func getObjectValueEdge(t *testing.T, data map[string]string, scenarios []scenar
 	values["dependencies"] = getDependenciesValue(deps)
 	values["fragments"] = fragments
 	values["drift"] = driftValue(fragments, plan)
-	for _, name := range []string{"ports", "entities", "steps", "result"} {
+	for _, name := range []string{"ports", "entities", "steps", "result", "security_policy"} {
 		values[name] = tftypes.NewValue(schemaAttrType(name), nil)
 	}
 	for k, v := range in.execute {
@@ -742,23 +742,24 @@ func getContractType() tftypes.Object {
 
 func getAttributeTypes() tftypes.Object {
 	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-		"id":             tftypes.String,
-		"name":           tftypes.String,
-		"spec_lock_id":   tftypes.String,
-		"domain":         tftypes.String,
-		"module":         tftypes.String,
-		"scenarios":      tftypes.List{ElementType: getScenarioType()},
-		"edge_scenarios": tftypes.List{ElementType: getScenarioType()},
-		"edge_lock_id":   tftypes.String,
-		"contract":       getContractType(),
-		"invariants":     tftypes.Map{ElementType: tftypes.String},
-		"dependencies":   tftypes.Map{ElementType: getDependencyType()},
-		"fragments":      tftypes.List{ElementType: getFragmentType()},
-		"drift":          tftypes.List{ElementType: tftypes.String},
-		"ports":          schemaAttrType("ports"),
-		"entities":       schemaAttrType("entities"),
-		"steps":          schemaAttrType("steps"),
-		"result":         schemaAttrType("result"),
+		"id":              tftypes.String,
+		"name":            tftypes.String,
+		"spec_lock_id":    tftypes.String,
+		"domain":          tftypes.String,
+		"module":          tftypes.String,
+		"scenarios":       tftypes.List{ElementType: getScenarioType()},
+		"edge_scenarios":  tftypes.List{ElementType: getScenarioType()},
+		"edge_lock_id":    tftypes.String,
+		"contract":        getContractType(),
+		"invariants":      tftypes.Map{ElementType: tftypes.String},
+		"dependencies":    tftypes.Map{ElementType: getDependencyType()},
+		"fragments":       tftypes.List{ElementType: getFragmentType()},
+		"drift":           tftypes.List{ElementType: tftypes.String},
+		"ports":           schemaAttrType("ports"),
+		"entities":        schemaAttrType("entities"),
+		"steps":           schemaAttrType("steps"),
+		"result":          schemaAttrType("result"),
+		"security_policy": schemaAttrType("security_policy"),
 	}}
 }
 

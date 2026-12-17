@@ -113,14 +113,15 @@ data "arch_edge_scenarios" "get_photo" {
 # view, and returns both counts. Each scenario becomes a test that runs Execute against the
 # generated fake of PhotoStore, so a scenario Execute doesn't meet fails the apply.
 resource "arch_use_case" "get_photo" {
-  name           = data.arch_behavior_spec.get_photo.use_case
-  domain         = data.arch_behavior_spec.get_photo.domain
-  spec_lock_id   = data.arch_behavior_spec.get_photo.spec_lock_id
-  scenarios      = data.arch_behavior_spec.get_photo.scenarios
-  edge_lock_id   = data.arch_edge_scenarios.get_photo.edge_lock_id
-  edge_scenarios = data.arch_edge_scenarios.get_photo.scenarios
-  contract       = data.arch_behavior_spec.get_photo.contract
-  invariants     = data.arch_behavior_spec.get_photo.invariants
+  name            = data.arch_behavior_spec.get_photo.use_case
+  domain          = data.arch_behavior_spec.get_photo.domain
+  spec_lock_id    = data.arch_behavior_spec.get_photo.spec_lock_id
+  security_policy = data.arch_behavior_spec.get_photo.security_policy
+  scenarios       = data.arch_behavior_spec.get_photo.scenarios
+  edge_lock_id    = data.arch_edge_scenarios.get_photo.edge_lock_id
+  edge_scenarios  = data.arch_edge_scenarios.get_photo.scenarios
+  contract        = data.arch_behavior_spec.get_photo.contract
+  invariants      = data.arch_behavior_spec.get_photo.invariants
   dependencies = {
     photos = { port = arch_port.photo_store.name, method = "FindByID" }
     touch  = { port = arch_port.photo_store.name, method = "RecordView" }

@@ -74,12 +74,13 @@ data "arch_behavior_spec" "get_photo" {
 # GetPhoto fails banned viewers, finds the photo (failing with not_found when there is none) and
 # counts its views. Without steps (with_steps = false) it has no Execute, Output or Error.
 resource "arch_use_case" "get_photo" {
-  name         = data.arch_behavior_spec.get_photo.use_case
-  domain       = data.arch_behavior_spec.get_photo.domain
-  spec_lock_id = data.arch_behavior_spec.get_photo.spec_lock_id
-  scenarios    = data.arch_behavior_spec.get_photo.scenarios
-  contract     = data.arch_behavior_spec.get_photo.contract
-  invariants   = data.arch_behavior_spec.get_photo.invariants
+  name            = data.arch_behavior_spec.get_photo.use_case
+  domain          = data.arch_behavior_spec.get_photo.domain
+  spec_lock_id    = data.arch_behavior_spec.get_photo.spec_lock_id
+  security_policy = data.arch_behavior_spec.get_photo.security_policy
+  scenarios       = data.arch_behavior_spec.get_photo.scenarios
+  contract        = data.arch_behavior_spec.get_photo.contract
+  invariants      = data.arch_behavior_spec.get_photo.invariants
   dependencies = {
     photos = { port = arch_port.photo_store.name, method = "FindByID" }
     views  = { port = arch_port.photo_store.name, method = "CountViews" }
