@@ -20,8 +20,10 @@ locals {
       # The processor's bucket is the one it publishes images to.
       variables = { for key, name in var.processor.environment : name => merge(local.settings, { bucket = aws_s3_bucket.images.bucket })[key] }
       # Decoding a large photo and encoding three WebP images needs memory, and memory brings CPU.
+      # The timeout covers that and SiteBuild's wait of up to 600 seconds for a running build to
+      # end (see the application module's site_build adapter).
       memory  = 2048
-      timeout = 60
+      timeout = 720
     }
   }
   # The functions browsers call through a public function URL. S3 invokes the processor.
@@ -494,8 +496,8 @@ resource "aws_iam_role_policy" "site" {
   policy = data.aws_iam_policy_document.site.json
 }
 
-# The site's CodeBuild project builds the site from its source. It runs one build at a time: the
-# processor starts one only when none is in progress.
+# The site's CodeBuild project builds the site from its source. It runs one build at a time, so
+# when several processors wait to start a follow-up build, the limit refuses all but one.
 resource "aws_codebuild_project" "site" {
   name                   = local.site_project
   service_role           = aws_iam_role.site.arn

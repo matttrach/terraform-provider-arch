@@ -534,15 +534,23 @@ resource "arch_port" "site_builder" {
 }
 
 # SiteBuild starts a build of the site's CodeBuild project, unless one of its 5 newest builds is
-# in progress, so a batch of uploads starts one build. The infrastructure names the project in
-# the variable of its environment output.
+# in progress and hasn't reached the BUILD phase, where the buildspec lists the photos, so a batch
+# of uploads starts one build. A build at or past BUILD may have listed them before this photo, so
+# SiteBuild waits up to 600 seconds for it to end and then starts one more, and no photo is left
+# unpublished. The project runs one build at a time, so of the processors waiting, only one starts
+# it. The infrastructure names the project in the variable of its environment output, and gives
+# the processor a timeout longer than the wait.
 resource "arch_adapter" "site_build" {
   name   = "SiteBuild"
   domain = arch_port.site_builder.domain
   port   = arch_port.site_builder.name
   type   = "codebuild"
   kind   = "aws_codebuild_trigger"
-  config = { check_builds = "5" }
+  config = {
+    check_builds = "5"
+    read_phase   = "BUILD"
+    wait_seconds = "600"
+  }
 }
 
 locals {

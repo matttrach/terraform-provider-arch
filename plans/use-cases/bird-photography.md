@@ -104,6 +104,6 @@ For each record in the S3 event:
 3. Within a bounded time:
    - DynamoDB holds the record with `species = "Horned Lark"`.
    - Three WebP variants exist under `images/horned-lark/`, with no GPS EXIF.
-   - Exactly one more CodeBuild run, started for the upload, succeeds.
-4. `https://<domain>/birds/horned-lark/` returns 200 with the image and alt text. The photo's page, `https://<domain>/birds/horned-lark/<photo id>/`, has valid `ImageObject` JSON-LD. `sitemap.xml` lists the photo's page, and the Pagefind index returns it for "lark".
-5. A second `terraform apply` plans no changes. `terraform destroy` removes everything.
+4. Once the CodeBuild run started for the upload has listed the photos (it is in its `BUILD` phase or later), the test uploads a second fixture, titled "Horned Lark in Wyoming", and its record is written while that run is still going. Exactly two more CodeBuild runs succeed, the second starting after the first ends.
+5. `https://<domain>/birds/horned-lark/` returns 200 with both photos' images and alt text. The first photo's page, `https://<domain>/birds/horned-lark/<photo id>/`, has valid `ImageObject` JSON-LD, and the second photo's page shows its image. `sitemap.xml` lists the first photo's page, and the Pagefind index returns it for "lark".
+6. A second `terraform apply` plans no changes. `terraform destroy` removes everything.

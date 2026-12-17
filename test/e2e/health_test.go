@@ -216,7 +216,18 @@ func TestBirdPhotography(t *testing.T) {
 		if uploaded == "" {
 			t.Skip("Nothing was uploaded")
 		}
-		images = testProcessing(t, region, table, uploaded)
+		images = testProcessing(t, region, table, uploaded, testTitle)
+	})
+
+	// After recording the photo, the processor starts a build of the site. A second photo is
+	// uploaded once that build has listed the photos, so the second photo's processor waits for
+	// the build to end and starts one more: no photo is left unpublished.
+	var second map[string]string
+	t.Run("upload during a build", func(t *testing.T) {
+		if images == nil {
+			t.Skip("Nothing was processed")
+		}
+		second = testUploadDuringBuild(t, region, buildProject, table, uploadsURL, signIn(t, region, userPoolID, clientID, signer), before)
 	})
 
 	t.Run("images", func(t *testing.T) {
@@ -226,23 +237,25 @@ func TestBirdPhotography(t *testing.T) {
 		testImages(t, region, imagesBucket, images)
 	})
 
-	// After recording the photo, the processor starts a build of the site, unless one is in
-	// progress, so the one upload makes exactly one build.
+	// The two uploads make exactly two builds, the second after the first.
 	built := false
 	t.Run("build", func(t *testing.T) {
-		if images == nil {
-			t.Skip("Nothing was processed")
+		if second == nil {
+			t.Skip("The second photo wasn't processed")
 		}
-		testBuild(t, region, buildProject, before)
+		testBuild(t, region, buildProject, before, 2)
 		built = !t.Failed()
 	})
 
-	// The build published the site's pages, which CloudFront serves with the images.
+	// The builds published the site's pages, which CloudFront serves with the images.
 	t.Run("site", func(t *testing.T) {
 		if !built {
 			t.Skip("The site wasn't built")
 		}
 		testSite(t, siteURL, images)
+		t.Run("second photo", func(t *testing.T) {
+			testSecondPhoto(t, siteURL, second)
+		})
 	})
 
 	// Later milestones add their checks here.
