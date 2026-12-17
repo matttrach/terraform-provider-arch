@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -109,6 +110,51 @@ func TestProviderConfigure(t *testing.T) {
 					t.Errorf("Configure() DataSourceData mismatch (-want +got):\n%s", diff)
 				}
 			})
+		}
+	})
+}
+
+func TestProviderConfigureErrors(t *testing.T) {
+	testCases := []struct {
+		name string
+		have provider.ConfigureRequest
+		want diag.Diagnostics
+	}{
+		{
+			"An empty target_path is rejected",
+			getConfigureRequest(map[string]string{"target_path": ""}),
+			diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("target_path"),
+				provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)},
+		},
+		{
+			"An unsupported language is rejected",
+			getConfigureRequest(map[string]string{"target_path": "/target", "language": "python"}),
+			diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("language"), "Unsupported Language",
+				`The arch provider generates go or typescript, not "python". Set language to one of them, or leave it out for go.`)},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := provider.ConfigureResponse{}
+			(&ArchProvider{}).Configure(context.Background(), tc.have, &r)
+			if diff := cmp.Diff(tc.want, r.Diagnostics); diff != "" {
+				t.Errorf("Configure() diagnostics (-want +got):\n%s", diff)
+			}
+			if r.ResourceData != nil || r.DataSourceData != nil {
+				t.Errorf("Configure() set provider data despite errors: %v", r.ResourceData)
+			}
+		})
+	}
+	t.Run("Unknown values wait for Terraform to configure the provider again", func(t *testing.T) {
+		unknown := tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+		req := provider.ConfigureRequest{Config: tfsdk.Config{
+			Raw:    tftypes.NewValue(getAttributeTypes(), map[string]tftypes.Value{"target_path": unknown, "language": unknown}),
+			Schema: getProviderSchema().Schema,
+		}}
+		r := provider.ConfigureResponse{}
+		(&ArchProvider{}).Configure(context.Background(), req, &r)
+		if r.Diagnostics.HasError() {
+			t.Errorf("Configure() diagnostics: %v", r.Diagnostics)
 		}
 	})
 }

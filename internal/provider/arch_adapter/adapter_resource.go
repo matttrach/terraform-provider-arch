@@ -140,7 +140,7 @@ func (r *adapterResource) Configure(ctx context.Context, req resource.ConfigureR
 	}
 	pd, ok := req.ProviderData.(*provider_data.ProviderData)
 	if !ok {
-		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *provider_data.ProviderData")
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", provider_data.UnexpectedConfigureTypeDetail(req.ProviderData))
 		return
 	}
 	r.targetPath = pd.TargetPath
@@ -175,7 +175,7 @@ func (r *adapterResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 
@@ -227,7 +227,7 @@ func (r *adapterResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 
@@ -271,7 +271,7 @@ func (r *adapterResource) generate(ctx context.Context, data *adapterResourceMod
 	adapterIR := r.adapterIR(*data)
 
 	if r.targetPath == "" {
-		diags.AddError("Configuration Error", "target_path is not set")
+		diags.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 	if err := validator.ValidateModule(r.language, adapterIR.Module); err != nil {

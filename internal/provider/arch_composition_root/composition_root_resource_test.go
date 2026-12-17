@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/matttrach/terraform-provider-arch/internal/ir"
 	cc "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 	wc "github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
 )
 
@@ -312,7 +313,7 @@ func TestCompositionRootResourceCreate(t *testing.T) {
 			"Missing target_path is a configuration error",
 			compositionRootResource{language: "go", codeClient: &cc.MemoryCodeClient{}, workspaceClient: &wc.MemoryWorkspaceClient{}},
 			getCreateRequest(t, rootName, defaultWirings),
-			withCreateError(getCreateResponseContainer(), "Configuration Error", "target_path is not set"),
+			withCreateError(getCreateResponseContainer(), provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail),
 			func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 				if len(ws.Opened) != 0 {
 					t.Errorf("expected no staging workspace, got %v", ws.Opened)

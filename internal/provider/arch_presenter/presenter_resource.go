@@ -289,7 +289,7 @@ func (r *presenterResource) Configure(ctx context.Context, req resource.Configur
 	}
 	pd, ok := req.ProviderData.(*provider_data.ProviderData)
 	if !ok {
-		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *provider_data.ProviderData")
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", provider_data.UnexpectedConfigureTypeDetail(req.ProviderData))
 		return
 	}
 	r.targetPath = pd.TargetPath
@@ -346,7 +346,7 @@ func (r *presenterResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 
@@ -396,7 +396,7 @@ func (r *presenterResource) Delete(ctx context.Context, req resource.DeleteReque
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 
@@ -439,7 +439,7 @@ func (r *presenterResource) defaultClients() {
 // verifies the staging copy, records the fragments, and commits it back.
 func (r *presenterResource) generate(ctx context.Context, data *presenterResourceModel, diags *diag.Diagnostics) {
 	if r.targetPath == "" {
-		diags.AddError("Configuration Error", "target_path is not set")
+		diags.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 	if r.language != "typescript" {

@@ -120,7 +120,7 @@ func (r *projectResource) Configure(ctx context.Context, req resource.ConfigureR
 	}
 	pd, ok := req.ProviderData.(*provider_data.ProviderData)
 	if !ok {
-		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *provider_data.ProviderData")
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", provider_data.UnexpectedConfigureTypeDetail(req.ProviderData))
 		return
 	}
 	r.targetPath = pd.TargetPath
@@ -156,7 +156,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 	spec, diags := r.spec(ctx, data)
@@ -198,7 +198,7 @@ func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 	ok, err := r.projectClient.Exists(r.targetPath, r.language)
@@ -245,7 +245,7 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 	var files []project_client.WrittenFile

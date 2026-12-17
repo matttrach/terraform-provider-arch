@@ -4,11 +4,13 @@ package provider
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/function"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -74,9 +76,21 @@ func (p *ArchProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		return
 	}
 
+	// Unknown values are left alone: Terraform configures the provider again once they're known.
+	if !data.TargetPath.IsUnknown() && data.TargetPath.ValueString() == "" {
+		resp.Diagnostics.AddAttributeError(path.Root("target_path"), provider_data.MissingTargetPathSummary,
+			provider_data.MissingTargetPathDetail)
+	}
 	lang := data.Language.ValueString()
 	if lang == "" {
 		lang = "go"
+	}
+	if !data.Language.IsUnknown() && lang != "go" && lang != "typescript" {
+		resp.Diagnostics.AddAttributeError(path.Root("language"), "Unsupported Language",
+			fmt.Sprintf("The arch provider generates go or typescript, not %q. Set language to one of them, or leave it out for go.", lang))
+	}
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
 	// ProviderData holds configuration info for resources.
