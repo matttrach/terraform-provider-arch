@@ -9,6 +9,11 @@
 # the project, is left to run. Any other failure before the build runs fails the apply. The e2e
 # test's deniedBeforeRunning (test/e2e/build_denied_test.go) leaves out the builds this retries
 # after; keep the two rules in sync.
+#
+# currentPhase alone can't tell whether the build ran: CodeBuild reports a build it refused while
+# queued as IN_PROGRESS in COMPLETED for a moment before it reports it FAILED. So this decides from
+# the phases first, and only treats the build as running once it's in progress in a phase after
+# provisioning and before finalizing.
 set -euo pipefail
 
 : "${PROJECT:?PROJECT must be set}"
@@ -17,22 +22,41 @@ export AWS_PAGER=""
 
 deadline=$((SECONDS + 180))
 delay=5
-# The first phase that didn't succeed, with its first context's code and message.
-failed_phase="builds[0].phases[?phaseStatus && phaseStatus != 'SUCCEEDED'] | [0].[phaseType, phaseStatus, contexts[0].statusCode, contexts[0].message]"
+# The build's status and current phase, then the first phase that didn't succeed, with its first
+# context's code and message (all None while every phase so far succeeded).
+failed="phases[?phaseStatus && phaseStatus != 'SUCCEEDED'] | [0]"
+state="builds[0].[buildStatus, currentPhase, $failed.phaseType, $failed.phaseStatus, $failed.contexts[0].statusCode, $failed.contexts[0].message]"
 
 while true; do
   id=$(aws codebuild start-build --project-name "$PROJECT" --region "$REGION" --output text --query build.id)
   echo "Started build $id"
 
-  # Waits while the build is queued or provisioning.
+  # Waits while the build is queued, provisioning or ending without a failed phase yet.
   while true; do
-    read -r status phase <<<"$(aws codebuild batch-get-builds --ids "$id" --region "$REGION" --output text \
-      --query 'builds[0].[buildStatus, currentPhase]')"
-    if [[ $status != IN_PROGRESS ]]; then
-      break
-    fi
+    read -r status phase type phase_status code message <<<"$(aws codebuild batch-get-builds --ids "$id" \
+      --region "$REGION" --output text --query "$state")"
+    case $type in
+      # It failed before it ran; whether to retry is decided below.
+      SUBMITTED | QUEUED | PROVISIONING) break ;;
+      None) ;;
+      *)
+        echo "Build $id ran and failed in $type ($phase_status)"
+        exit 0
+        ;;
+    esac
+    case $status in
+      SUCCEEDED)
+        echo "Build $id succeeded"
+        exit 0
+        ;;
+      IN_PROGRESS) ;;
+      *)
+        echo "Build $id of $PROJECT ended $status in $phase without a failed phase" >&2
+        exit 1
+        ;;
+    esac
     case $phase in
-      SUBMITTED | QUEUED | PROVISIONING) ;;
+      SUBMITTED | QUEUED | PROVISIONING | FINALIZING | COMPLETED) ;;
       *)
         echo "Build $id is running ($phase)"
         exit 0
@@ -45,16 +69,6 @@ while true; do
     sleep 5
   done
 
-  # The build ended. It only failed to get going if it failed before it ran.
-  read -r type phase_status code message <<<"$(aws codebuild batch-get-builds --ids "$id" --region "$REGION" \
-    --output text --query "$failed_phase")"
-  case $type in
-    SUBMITTED | QUEUED | PROVISIONING) ;;
-    *)
-      echo "Build $id ran and ended $status"
-      exit 0
-      ;;
-  esac
   reason="$type $phase_status: $code: $message"
   if [[ $phase_status != CLIENT_ERROR && $code != ACCESS_DENIED ]]; then
     echo "Build $id of $PROJECT failed before it ran ($reason)" >&2
