@@ -23,8 +23,10 @@ resource "arch_port" "site_builder" {
 }
 
 # With a kind, the adapter starts a CodeBuild build with signed requests, unless one of the
-# project's newest builds is in progress, and adapters/SiteBuild.spec.ts tests it offline. Without
-# one (with_kind = false), it only extends UnimplementedSiteBuilder and its spec is removed.
+# project's newest builds is in progress and hasn't reached the BUILD phase, where the site's
+# buildspec reads the data. It waits up to 300 seconds for a build at or past BUILD to end, then
+# starts another, and adapters/SiteBuild.spec.ts tests it offline. Without a kind
+# (with_kind = false), it only extends UnimplementedSiteBuilder and its spec is removed.
 resource "arch_adapter" "site_build" {
   name   = "SiteBuild"
   domain = arch_port.site_builder.domain
@@ -33,5 +35,7 @@ resource "arch_adapter" "site_build" {
   kind   = var.with_kind ? "aws_codebuild_trigger" : null
   config = var.with_kind ? {
     check_builds = "3"
+    read_phase   = "BUILD"
+    wait_seconds = "300"
   } : null
 }

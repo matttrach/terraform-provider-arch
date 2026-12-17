@@ -321,19 +321,41 @@ var registry = map[string]Kind{
 			"in progress (queued or running). It resolves to `started` (`true` or `false`) and `build_id`: the " +
 			"build it started, or the one in progress. When the project's concurrent build limit refuses the build, " +
 			"it resolves to `started` `false` with an empty `build_id`. So a burst of events starts one build, which " +
-			"reads the data when it runs; a change made while a build runs waits for the next `Start()`. It calls " +
+			"reads the data when it runs; a change made while a build runs waits for the next `Start()`, unless " +
+			"`wait_seconds` is set. Then a build in progress counts only if it hasn't reached `read_phase`, the " +
+			"buildspec phase that reads the data, and none of its phases failed, as it will read data written before " +
+			"`Start()`. A build at or past `read_phase` may have read the data already, so `Start()` checks every 10 " +
+			"seconds until it ends and then starts the next build (or finds the one another caller just started), and " +
+			"rejects after `wait_seconds`, so the caller's timeout must be longer. So every change is read by a build " +
+			"that starts after it, and a burst during a build starts exactly one more. It calls " +
 			"the CodeBuild API with `fetch`, signing with the AWS credentials and region of the environment " +
 			"(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`), which AWS Lambda " +
 			"sets, or of the container credentials " +
 			"endpoint, which CodeBuild and ECS set, using `node:crypto` and no AWS SDK; `AWS_ENDPOINT_URL_CODEBUILD` overrides the endpoint. The " +
 			"credentials need `codebuild:ListBuildsForProject`, `codebuild:BatchGetBuilds` and " +
 			"`codebuild:StartBuild` on the project.",
-		Settings: []Setting{{
-			Name:        "check_builds",
-			Description: "How many of the project's newest builds to check for one in progress (1 to 100).",
-			Default:     "5",
-			Check:       intUpTo(100),
-		}},
+		Settings: []Setting{
+			{
+				Name:        "check_builds",
+				Description: "How many of the project's newest builds to check for one in progress (1 to 100).",
+				Default:     "5",
+				Check:       intUpTo(100),
+			},
+			{
+				Name: "read_phase",
+				Description: "The buildspec phase whose commands read the data: `INSTALL`, `PRE_BUILD`, `BUILD` or " +
+					"`POST_BUILD`. Only used with `wait_seconds`.",
+				Default: "INSTALL",
+				Check:   oneOf("INSTALL", "PRE_BUILD", "BUILD", "POST_BUILD"),
+			},
+			{
+				Name: "wait_seconds",
+				Description: "How long `Start()` may wait for a build past `read_phase` to end, in seconds (0 to 900). " +
+					"0 doesn't wait: a build in progress counts, whatever its phase.",
+				Default: "0",
+				Check:   intBetween(0, 900),
+			},
+		},
 		Env: []EnvVar{{Key: "project", Description: "The name of the CodeBuild project."}},
 		Methods: []ir.Method{
 			{Name: "Start", Returns: &stringMapType},
@@ -486,13 +508,18 @@ func (k Kind) settingNames() string {
 
 // intUpTo accepts a whole number from 1 to hi.
 func intUpTo(hi int64) func(string) error {
+	return intBetween(1, hi)
+}
+
+// intBetween accepts a whole number from lo to hi.
+func intBetween(lo, hi int64) func(string) error {
 	return func(v string) error {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
 			return fmt.Errorf("%q is not a whole number", v)
 		}
-		if n < 1 || n > hi {
-			return fmt.Errorf("%d is not between 1 and %d", n, hi)
+		if n < lo || n > hi {
+			return fmt.Errorf("%d is not between %d and %d", n, lo, hi)
 		}
 		return nil
 	}

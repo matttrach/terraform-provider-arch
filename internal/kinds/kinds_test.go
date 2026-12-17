@@ -425,6 +425,14 @@ func TestValidateAWSCodeBuildTrigger(t *testing.T) {
 		{name: "too many builds", config: map[string]string{"check_builds": "101"}, want: []string{"check_builds", "100"}},
 		{name: "not a number", config: map[string]string{"check_builds": "5); evil("}, want: []string{"check_builds", "whole number"}},
 		{name: "unknown setting", config: map[string]string{"project": "site"}, want: []string{`"project"`, "check_builds"}},
+		{name: "waits", config: map[string]string{"read_phase": "BUILD", "wait_seconds": "600"}},
+		{name: "longest wait", config: map[string]string{"read_phase": "POST_BUILD", "wait_seconds": "900"}},
+		{name: "no wait", config: map[string]string{"wait_seconds": "0"}},
+		{name: "wait too long", config: map[string]string{"wait_seconds": "901"}, want: []string{"wait_seconds", "between 0 and 900"}},
+		{name: "negative wait", config: map[string]string{"wait_seconds": "-1"}, want: []string{"wait_seconds", "between 0 and 900"}},
+		{name: "wait not a number", config: map[string]string{"wait_seconds": "1); evil("}, want: []string{"wait_seconds", "whole number"}},
+		{name: "phase before the buildspec", config: map[string]string{"read_phase": "QUEUED"}, want: []string{"read_phase", `"INSTALL"`}},
+		{name: "phase not a phase", config: map[string]string{"read_phase": "BUILD\"); evil(\""}, want: []string{"read_phase"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -445,7 +453,7 @@ func TestValidateAWSCodeBuildTrigger(t *testing.T) {
 			}
 		})
 	}
-	if diff := cmp.Diff(map[string]string{"check_builds": "5"}, kind.Resolve(nil)); diff != "" {
+	if diff := cmp.Diff(map[string]string{"check_builds": "5", "read_phase": "INSTALL", "wait_seconds": "0"}, kind.Resolve(nil)); diff != "" {
 		t.Errorf("Resolve(nil) mismatch (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff(map[string]string{"project": "SITE_BUILD_PROJECT"}, kind.Environment("SiteBuild")); diff != "" {

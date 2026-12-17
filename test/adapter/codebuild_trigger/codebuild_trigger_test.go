@@ -51,8 +51,8 @@ func TestAdapterCodeBuildTrigger(t *testing.T) {
 	adapterFile := filepath.Join(targetDir, "adapters", "SiteBuild.ts")
 	specFile := filepath.Join(targetDir, "adapters", "SiteBuild.spec.ts")
 
-	// 1. The adapter implements the kind's method with node:crypto and checks the configured number of
-	// builds.
+	// 1. The adapter implements the kind's method with node:crypto, checks the configured number of
+	// builds and waits up to the configured seconds for a build past the configured phase.
 	src := read(t, adapterFile)
 	for _, want := range []string{
 		"extends UnimplementedSiteBuilder",
@@ -60,6 +60,8 @@ func TestAdapterCodeBuildTrigger(t *testing.T) {
 		"override async start(): Promise<Record<string, string>> {",
 		`this.#require("SITE_BUILD_PROJECT")`,
 		"const latest = ids.slice(0, 3);",
+		"const wait: number = 300 * 1000;",
+		`return at >= 0 && at < order.indexOf("BUILD") && !failed;`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("Expected %s to contain %q, got:\n%s", adapterFile, want, src)
