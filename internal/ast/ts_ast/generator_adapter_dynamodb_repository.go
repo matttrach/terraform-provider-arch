@@ -145,13 +145,16 @@ export class $NAME extends $BASE {
         return item === undefined ? undefined : this.#decode(item as Record<string, Record<string, unknown>>);
     }
 
-    /** list resolves to every item of the table, scanning it page by page. */
+    /**
+     * list resolves to every item of the table, scanning it page by page with strongly consistent
+     * reads, so it includes every item written before it started.
+     */
     override async list(): Promise<Record<string, string>[]> {
         const table = this.#require("$TABLE");
         const items: Record<string, string>[] = [];
         let start: unknown = undefined;
         do {
-            const input: Record<string, unknown> = { TableName: table };
+            const input: Record<string, unknown> = { TableName: table, ConsistentRead: true };
             if (start !== undefined) {
                 input["ExclusiveStartKey"] = start;
             }
@@ -332,7 +335,7 @@ const dynamoDBRepositorySpecTS = `describe("$NAME", () => {
         if (JSON.stringify(items) !== JSON.stringify([{ $KEY: "a" }, { $KEY: "b" }])) {
             throw new Error("unexpected items " + JSON.stringify(items));
         }
-        if (JSON.stringify(calls.map((c) => c.body)) !== JSON.stringify([{ TableName: $TABLE_NAME }, { TableName: $TABLE_NAME, ExclusiveStartKey: { $KEY: { S: "a" } } }])) {
+        if (JSON.stringify(calls.map((c) => c.body)) !== JSON.stringify([{ TableName: $TABLE_NAME, ConsistentRead: true }, { TableName: $TABLE_NAME, ConsistentRead: true, ExclusiveStartKey: { $KEY: { S: "a" } } }])) {
             throw new Error("unexpected requests " + JSON.stringify(calls.map((c) => c.body)));
         }
     });

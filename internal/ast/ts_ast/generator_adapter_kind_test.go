@@ -657,9 +657,10 @@ func TestGenerateAdapterDynamoDBRepository(t *testing.T) {
 	})
 
 	for name, mutation := range withCredentialsMutations(map[string][2]string{
-		"The spec catches a wrong signing key":     {`"dynamodb", "aws4_request"]`, `"dynamodb", "aws4_request_"]`},
-		"The spec catches unsigned headers":        {`const signedHeaders = names.join(";");`, `const signedHeaders = "host";`},
-		"The spec catches a scan that stops early": {"} while (start !== undefined);", "} while (false);"},
+		"The spec catches a wrong signing key":           {`"dynamodb", "aws4_request"]`, `"dynamodb", "aws4_request_"]`},
+		"The spec catches unsigned headers":              {`const signedHeaders = names.join(";");`, `const signedHeaders = "host";`},
+		"The spec catches a scan that stops early":       {"} while (start !== undefined);", "} while (false);"},
+		"The spec catches an eventually consistent scan": {"{ TableName: table, ConsistentRead: true }", "{ TableName: table }"},
 	}) {
 		t.Run(name, func(t *testing.T) {
 			broken := strings.Replace(src, mutation[0], mutation[1], 1)
