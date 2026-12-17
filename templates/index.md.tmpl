@@ -50,6 +50,10 @@ Each resource owns fragments of the target: the top-level symbols it generated, 
 - Destroying a resource removes its fragments, and files left empty.
 - Importing a resource by its `id`, `<path>#<Symbol>`, adopts code that already exists; the first apply regenerates it from the configuration.
 
+## Upgrading
+
+The [compatibility policy](guides/compatibility.md) says what a release promises about configuration, state, generated code and pinned versions.
+
 {{ if .HasExample -}}
 ## Example Usage
 
