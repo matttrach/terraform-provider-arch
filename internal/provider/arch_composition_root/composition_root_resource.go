@@ -233,7 +233,7 @@ func (r *compositionRootResource) Configure(ctx context.Context, req resource.Co
 	}
 	pd, ok := req.ProviderData.(*provider_data.ProviderData)
 	if !ok {
-		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *provider_data.ProviderData")
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", provider_data.UnexpectedConfigureTypeDetail(req.ProviderData))
 		return
 	}
 	r.targetPath = pd.TargetPath
@@ -268,7 +268,7 @@ func (r *compositionRootResource) Read(ctx context.Context, req resource.ReadReq
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 
@@ -319,7 +319,7 @@ func (r *compositionRootResource) Delete(ctx context.Context, req resource.Delet
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 
@@ -375,7 +375,7 @@ func (r *compositionRootResource) generate(ctx context.Context, data *compositio
 	}
 
 	if r.targetPath == "" {
-		diags.AddError("Configuration Error", "target_path is not set")
+		diags.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 

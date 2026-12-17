@@ -103,7 +103,7 @@ func (r *BoilerplateResource) Configure(ctx context.Context, req resource.Config
 	}
 	pd, ok := req.ProviderData.(*provider_data.ProviderData)
 	if !ok {
-		resp.Diagnostics.AddError("Unexpected Resource Configure Type", "Expected *provider_data.ProviderData")
+		resp.Diagnostics.AddError("Unexpected Resource Configure Type", provider_data.UnexpectedConfigureTypeDetail(req.ProviderData))
 		return
 	}
 	r.targetPath = pd.TargetPath
@@ -147,7 +147,7 @@ func (r *BoilerplateResource) Read(ctx context.Context, req resource.ReadRequest
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 
@@ -197,7 +197,7 @@ func (r *BoilerplateResource) Delete(ctx context.Context, req resource.DeleteReq
 		return
 	}
 	if r.targetPath == "" {
-		resp.Diagnostics.AddError("Configuration Error", "target_path is not set")
+		resp.Diagnostics.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 
@@ -241,7 +241,7 @@ func (r *BoilerplateResource) generate(ctx context.Context, data *BoilerplateRes
 	boilerplateIR := r.boilerplateIR(*data)
 
 	if r.targetPath == "" {
-		diags.AddError("Configuration Error", "target_path is not set")
+		diags.AddError(provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail)
 		return
 	}
 

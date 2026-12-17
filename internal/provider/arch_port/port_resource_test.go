@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	cc "github.com/matttrach/terraform-provider-arch/internal/provider/code_client"
+	"github.com/matttrach/terraform-provider-arch/internal/provider/provider_data"
 	wc "github.com/matttrach/terraform-provider-arch/internal/provider/workspace_client"
 )
 
@@ -133,7 +134,7 @@ func TestPortResourceCreate(t *testing.T) {
 				// have
 				getCreateRequest(t, map[string]string{"id": defaultID, "name": "PaymentReader", "domain": "refunds"}),
 				// want
-				withCreateError(getCreateResponseContainer(), "Configuration Error", "target_path is not set"),
+				withCreateError(getCreateResponseContainer(), provider_data.MissingTargetPathSummary, provider_data.MissingTargetPathDetail),
 				// check
 				func(t *testing.T, _ *cc.MemoryCodeClient, ws *wc.MemoryWorkspaceClient) {
 					if len(ws.Opened) != 0 {
