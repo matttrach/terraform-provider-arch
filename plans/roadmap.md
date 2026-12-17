@@ -437,6 +437,12 @@ flowchart LR
   - The PNG is dropped through a `DataTransfer`, so the page's drop handler runs; the JPEG goes through the picker. Deviation: the design expected `jpeg_only` for the PNG, but a use case's input validation reports the first failing invariant in name order, so `horned-lark.png` fails with `jpeg_extension`, and the script asserts that.
   - A local run of the page while writing this PR found that the browser kinds' adapters called `fetch` as a method of the adapter (`this.#fetch(...)`), which browsers refuse with "Illegal invocation" and Node allows. #84 fixed the generators and made their specs' fake `fetch` refuse it too.
   - The E2E workflow installs the script's packages, caches Playwright's Chromium by the lockfile, installs its system libraries, and keeps the script's screenshot and trace as an artifact when the job fails.
+- **As built (27g):**
+  - The Go e2e signs in with SRP: `signIn` calls `InitiateAuth` (`USER_SRP_AUTH`) and `RespondToAuthChallenge` (`PASSWORD_VERIFIER`) over HTTP with no AWS credentials, as before, with the SRP values from `github.com/alexrudd/cognito-srp/v4` (v4.1.0, in `test/go.mod`). The bird example's user pool client drops `ALLOW_USER_PASSWORD_AUTH` and keeps `ALLOW_USER_SRP_AUTH` and `ALLOW_REFRESH_TOKEN_AUTH`, and the `upload` subtest checks that `USER_PASSWORD_AUTH` fails with 400 `InvalidParameterException`.
+  - The library writes the claim's `TIMESTAMP` hour on a 12-hour clock. A live check against a scratch user pool found Cognito accepts timestamps up to two days off, so this doesn't matter.
+  - Getting the e2e green also fixed the apply's site build start (#87, #90): IAM may not have propagated the project role's policy yet, so CodeBuild refuses the first build while queued. `start-site-build.sh` retries such builds for up to three minutes, deciding from the build's phases (CodeBuild reports a refused build `IN_PROGRESS` in `COMPLETED` for a moment). The `site build` subtest leaves out builds refused before they ran (#89).
+  - The full loop passed on main (manual E2E run 49984379355) and on the 0.19.1 release PR: sign in on the upload page, drop a PNG (refused in the browser) and the Horned Lark JPEG, then processing, images, one build for the upload, and the photo on `/birds/horned-lark/`, in the sitemap and in search.
+  - Known gap, moved to M28 ("No photo left unpublished"): `aws_codebuild_trigger` skips starting a build while one is queued or running, so a photo uploaded during a site build, including the apply-time one, isn't published until the next build, which may never come. The e2e waits for the apply-time build to finish before uploading, so it doesn't hit this.
 
 ## Phase G: 1.0
 
@@ -497,6 +503,6 @@ flowchart LR
 | M26 SEO, custom domain, search            | v0.21.0 | Merged                                     |
 | M26c Site presenter                       | v0.22.0 | Merged                                     |
 | M26d Record checks                        | v0.23.0 | Merged                                     |
-| M27 Upload page                           | v0.24.0 | In progress (27f Playwright e2e in review) |
+| M27 Upload page                           | v0.24.0 | Merged                                     |
 | M28 Hardening                             | v0.25.0 | In progress (container credentials merged) |
 | M29 Release candidates                    | v1.0.0  | Not started                                |

@@ -196,7 +196,10 @@ func TestBirdPhotography(t *testing.T) {
 				t.Errorf("Expected 401, got %d: %s", status, body)
 			}
 		})
-		testSigner(t, uploadsURL, signIn(t, region, clientID, signer))
+		t.Run("refuses the password flow", func(t *testing.T) {
+			testPasswordFlowRefused(t, region, clientID, signer)
+		})
+		testSigner(t, uploadsURL, signIn(t, region, userPoolID, clientID, signer))
 	})
 
 	// The uploader signs in on the upload page and uploads the JPEG from a browser, straight to
