@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.22.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.21.0...v0.22.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* require security_policy on arch_use_case ([#110](https://github.com/matttrach/terraform-provider-arch/issues/110))
+
+### Features
+
+* require security_policy on arch_use_case ([#110](https://github.com/matttrach/terraform-provider-arch/issues/110)) ([82180dd](https://github.com/matttrach/terraform-provider-arch/commit/82180ddc5d9b334b9c5fd766d5277103210eae8a))
+
 ## [0.21.0](https://github.com/matttrach/terraform-provider-arch/compare/v0.20.0...v0.21.0) (2026-12-17)
 
 
