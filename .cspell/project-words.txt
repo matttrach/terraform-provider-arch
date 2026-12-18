@@ -84,6 +84,7 @@ listplanmodifier
 lockfiles
 lockid
 lstart
+ltrimstr
 makezero
 mapplanmodifier
 matttrach

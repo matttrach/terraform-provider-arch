@@ -10,7 +10,8 @@ flowchart LR
   pr["Pull request with a Conventional Commit title"] -- "CI passed, auto-merged by squash" --> main
   main -- "release workflow" --> rpr["Release pull request: chore: release X.Y.Z"]
   rpr --> e2e["E2E run of its head merged into main"]
-  e2e -- "passed, checks green" --> merge["Merged by the release App"]
+  e2e -- "passed" --> rc["Tag vX.Y.Z-rc.N and publish a prerelease"]
+  rc -- "checks green" --> merge["Merged by the release App"]
   merge --> rel["Tag vX.Y.Z and GitHub release"]
   rel --> gor["GoReleaser attaches the builds"]
 ```
@@ -42,14 +43,20 @@ flowchart LR
    pull request anyway, unless its e2e run passed already with `main` at the same commit; then it
    only merges it. So to retry a failed e2e run, re-run the release workflow, or run it from the
    Actions tab.
-4. When the e2e run passes, the workflow waits for the pull request's other checks, and merges it
+4. When the e2e run passes, the workflow tags a release candidate of the version in the pull
+   request's title at `main`'s head, `vX.Y.Z-rc.1` and then `rc.2` and so on, one for each
+   passing run. `main`'s head has the code the e2e run tested, since the pull request only adds
+   the changelog and version files. GoReleaser builds it with `.goreleaser.rc.yml` and the
+   workflow publishes it as a prerelease, which isn't marked as the latest release. See
+   [Release candidates](#release-candidates).
+5. Then the workflow waits for the pull request's other checks, and merges it
    if they pass too and nothing was pushed to it or to `main` since the tested commit (after a
    push to `main`, that push's run tests and merges it). So every `feat` or `fix`
    merge becomes a release once it passes e2e, and merges that land during a run are released
    together. You can still merge the release pull request by hand; then it skips the e2e run.
-5. The merge is a push to `main`, so the release workflow runs again: release-please tags the
+6. The merge is a push to `main`, so the release workflow runs again: release-please tags the
    merge commit `vX.Y.Z` and creates a draft GitHub release with the changelog entry as its notes.
-6. In that run, GoReleaser builds the provider, uploads the zips, `SHA256SUMS` and the registry
+7. In that run, GoReleaser builds the provider, uploads the zips, `SHA256SUMS` and the registry
    manifest to the draft, and publishes it. It keeps release-please's notes. The repository has
    immutable releases, so files can only be added while the release is a draft; once published, a
    release and its tag can't change.
@@ -59,6 +66,29 @@ release pull request is still tested, but it keeps collecting changes until you 
 delete the variable (`gh variable delete RELEASE_AUTO_MERGE`). Don't push
 to the release pull request yourself: the release workflow only runs on pushes to `main`, so
 your commit isn't tested or merged, and release-please replaces it on the next push to `main`.
+
+## Release candidates
+
+Each passing e2e run of the release pull request makes a release candidate (step 4), so the
+builds can be tried before the release. The tag numbers count up per version, from `rc.1`. A
+re-run with the same `main` reuses the tag already on that commit, and does nothing once its
+prerelease is published. If GoReleaser fails, the prerelease stays a draft; re-run the job and
+it replaces the draft. Merging the release pull request makes the release itself, from the
+merge commit, with release-please's notes; the candidates stay as prereleases. The merge waits
+for the candidate, so the candidate comes first, but a failed candidate doesn't stop the merge.
+
+While releases merge on their own, each release gets one candidate just before it. To let
+candidates collect before a release, such as 1.0.0:
+
+1. Run `gh variable set RELEASE_AUTO_MERGE --body false`, so the release pull request stays
+   open.
+2. End the next pull request's description with a `Release-As: 1.0.0` line. The squash commit
+   message is the description, so the line becomes a footer of the commit on `main`, the release
+   pull request is titled `chore: release 1.0.0`, and its candidates are `v1.0.0-rc.N`.
+3. Every merge to `main` starts an e2e run of the release pull request, and each passing run
+   tags the next candidate. Merge the release pull request when the candidates are good (for
+   1.0.0, after three e2e runs of `main` in a row pass; see M29 in `plans/roadmap.md`), and
+   then delete the variable (`gh variable delete RELEASE_AUTO_MERGE`).
 
 ## The release App
 
