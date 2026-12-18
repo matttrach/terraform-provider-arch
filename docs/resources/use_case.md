@@ -129,7 +129,8 @@ resource "arch_use_case" "issue_refund" {
 
 - `domain` (String) The domain whose ports the use case depends on. In Go it is imported as `<module>/domain/<domain>`, where `<module>` is `module` if set, otherwise read from the target's `go.mod`.
 - `name` (String) The name of the use case.
-- `spec_lock_id` (String) The SHA-256 lock ID of the behavior specification. With `security_policy`, the use case checks it.
+- `security_policy` (Attributes) The security policy passed from the behavior spec, as is. The use case checks that `spec_lock_id` is the lock ID of its `name` (the spec's `use_case`), `domain`, `security_policy`, `contract`, `scenarios` and `invariants`, so code is only generated from the spec that was locked. It doesn't change the generated code. (see [below for nested schema](#nestedatt--security_policy))
+- `spec_lock_id` (String) The SHA-256 lock ID of the behavior specification. The use case checks it against the spec it receives.
 
 ### Optional
 
@@ -143,7 +144,6 @@ resource "arch_use_case" "issue_refund" {
 - `ports` (Map of List of Object) The methods of the ports the steps call, by port name, so the provider can check each call: pass each port's methods as they are, e.g. `{ PhotoStore = arch_port.photo_store.methods }`.
 - `result` (Map of String) The value of each contract output, by output name: an expression over the inputs and the step results, of the output's type. It must cover every output. Setting `steps` or `result` generates `Execute` (Go) or `execute` (TypeScript), a `<Name>Error` with a kind and a message, and, when the contract has outputs, a `<Name>Output` holding them.
 - `scenarios` (Attributes List) Core given/when/then scenarios passed from the behavior spec. No two may share an id or have the same `given` and `when`. With `steps`, each scenario is a test that runs the generated `Execute` against the generated fakes of the dependencies, so the apply fails when a scenario isn't met. `when` holds the input and its keys must be contract inputs. `given` says what each call step's dependency returns, by step name: `present`, `absent` (for an optional result), `error`, a literal of the result's type, or a JSON object of strings for a `map(string)` result (a present one is empty). `then` holds `expect_success = "true"`; or `expect_error`, which is a failure kind, an invariant the input breaks (failing with `invalid_input`), a check step whose record does not decode (failing with `invalid_input` and the decoder's message) or a step given `error`; or the value of each string, int, double or bool output on success. A scenario whose input breaks an invariant, or whose record fails a check step, must expect it. A check step after a fail step, or on a record built from anything but string literals, inputs and a call step's result, isn't run at plan time. (see [below for nested schema](#nestedatt--scenarios))
-- `security_policy` (Attributes) The security policy passed from the behavior spec. When it is set, the use case checks that `spec_lock_id` is the lock ID of its `name` (the spec's `use_case`), `domain`, `security_policy`, `contract`, `scenarios` and `invariants`, so code is only generated from the spec that was locked. It doesn't change the generated code. (see [below for nested schema](#nestedatt--security_policy))
 - `steps` (Attributes List) The steps of the generated `Execute` (Go) or `execute` (TypeScript), run in order. A call step calls the method of a dependency and binds its result, if any, to the step name; a fail step fails when its condition holds; a check step decodes a `map(string)` record into an entity and fails with `invalid_input` and the decoder's message when a field is missing or invalid or a constraint does not hold. Expressions are CEL over the contract inputs and the results of earlier steps: any value can be passed whole by naming it alone, and string, int, double and bool values can be used in CEL. A whole expression can also be a map literal with string literal keys and string values, such as `{'photo_id': key, 'source': 'upload'}`, for a `map(string)` parameter. Fields of entities can't be selected, and calls can't be conditional. (see [below for nested schema](#nestedatt--steps))
 
 ### Read-Only
@@ -151,6 +151,22 @@ resource "arch_use_case" "issue_refund" {
 - `drift` (List of String) The fragments (as `<relpath>#<Symbol>`) whose code no longer matches what was generated, because it was edited outside Terraform. When it is not empty, the next plan updates the resource and apply regenerates them.
 - `fragments` (Attributes List) Every fragment of the target this resource owns. Line numbers are refreshed on read. (see [below for nested schema](#nestedatt--fragments))
 - `id` (String) The primary fragment this resource owns, as `<relpath>#<Symbol>`. Stable while the symbol exists.
+
+<a id="nestedatt--security_policy"></a>
+### Nested Schema for `security_policy`
+
+Required:
+
+- `audit_log` (Boolean)
+- `authentication` (String)
+- `tenant_scoped` (Boolean)
+
+Optional:
+
+- `rate_limit_rps` (Number)
+- `required_roles` (List of String)
+- `rules` (List of String)
+
 
 <a id="nestedatt--contract"></a>
 ### Nested Schema for `contract`
@@ -259,22 +275,6 @@ Required:
 Optional:
 
 - `given` (Map of String)
-
-
-<a id="nestedatt--security_policy"></a>
-### Nested Schema for `security_policy`
-
-Required:
-
-- `audit_log` (Boolean)
-- `authentication` (String)
-- `tenant_scoped` (Boolean)
-
-Optional:
-
-- `rate_limit_rps` (Number)
-- `required_roles` (List of String)
-- `rules` (List of String)
 
 
 <a id="nestedatt--steps"></a>

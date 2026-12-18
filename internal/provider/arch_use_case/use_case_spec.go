@@ -29,11 +29,11 @@ const specLockMismatch = "spec_lock_id is not the lock ID of this use case's nam
 // data source, so the data source's security_policy can be passed in as is.
 func securityPolicyAttribute() schema.SingleNestedAttribute {
 	return schema.SingleNestedAttribute{
-		MarkdownDescription: "The security policy passed from the behavior spec. When it is set, the use case checks that " +
+		MarkdownDescription: "The security policy passed from the behavior spec, as is. The use case checks that " +
 			"`spec_lock_id` is the lock ID of its `name` (the spec's `use_case`), `domain`, `security_policy`, `contract`, " +
 			"`scenarios` and `invariants`, so code is only generated from the spec that was locked. It doesn't change the " +
 			"generated code.",
-		Optional: true,
+		Required: true,
 		Attributes: map[string]schema.Attribute{
 			"authentication": schema.StringAttribute{
 				Required: true,
@@ -95,9 +95,9 @@ func specConfigFromConfig(ctx context.Context, get func(context.Context, path.Pa
 	return c
 }
 
-// check adds an error when security_policy is set and spec_lock_id isn't the lock ID of the
-// spec the use case received. Without security_policy the use case can't compute the lock ID,
-// and with an unknown value it can't yet, so it checks nothing.
+// check adds an error when spec_lock_id isn't the lock ID of the spec the use case received.
+// Terraform requires security_policy, so it is null only in a configuration built by hand, as in
+// unit tests; then, and with an unknown value, the lock ID can't be computed, so it checks nothing.
 func (c specConfig) check(ctx context.Context, diags *diag.Diagnostics) {
 	if c.policy.IsNull() || !c.known(ctx) {
 		return

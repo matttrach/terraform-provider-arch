@@ -116,7 +116,7 @@ func (r *useCaseResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Optional: true,
 			},
 			"spec_lock_id": schema.StringAttribute{
-				MarkdownDescription: "The SHA-256 lock ID of the behavior specification. With `security_policy`, the use case checks it.",
+				MarkdownDescription: "The SHA-256 lock ID of the behavior specification. The use case checks it against the spec it receives.",
 				Required:            true,
 			},
 			"security_policy": securityPolicyAttribute(),
