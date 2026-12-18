@@ -64,12 +64,13 @@ data "arch_behavior_spec" "greet" {
 }
 
 resource "arch_use_case" "greet" {
-  name         = data.arch_behavior_spec.greet.use_case
-  domain       = data.arch_behavior_spec.greet.domain
-  spec_lock_id = data.arch_behavior_spec.greet.spec_lock_id
-  scenarios    = data.arch_behavior_spec.greet.scenarios
-  contract     = data.arch_behavior_spec.greet.contract
-  invariants   = data.arch_behavior_spec.greet.invariants
+  name            = data.arch_behavior_spec.greet.use_case
+  domain          = data.arch_behavior_spec.greet.domain
+  spec_lock_id    = data.arch_behavior_spec.greet.spec_lock_id
+  security_policy = data.arch_behavior_spec.greet.security_policy
+  scenarios       = data.arch_behavior_spec.greet.scenarios
+  contract        = data.arch_behavior_spec.greet.contract
+  invariants      = data.arch_behavior_spec.greet.invariants
   result = {
     message = "'Hello, ' + name"
   }

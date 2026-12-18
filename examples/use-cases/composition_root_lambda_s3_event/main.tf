@@ -81,12 +81,13 @@ data "arch_behavior_spec" "process_photo" {
 # ProcessPhoto records an uploaded object in the photo table. The item is a map literal of the
 # inputs, keyed by photo_id.
 resource "arch_use_case" "process_photo" {
-  name         = data.arch_behavior_spec.process_photo.use_case
-  domain       = data.arch_behavior_spec.process_photo.domain
-  spec_lock_id = data.arch_behavior_spec.process_photo.spec_lock_id
-  scenarios    = data.arch_behavior_spec.process_photo.scenarios
-  contract     = data.arch_behavior_spec.process_photo.contract
-  invariants   = data.arch_behavior_spec.process_photo.invariants
+  name            = data.arch_behavior_spec.process_photo.use_case
+  domain          = data.arch_behavior_spec.process_photo.domain
+  spec_lock_id    = data.arch_behavior_spec.process_photo.spec_lock_id
+  security_policy = data.arch_behavior_spec.process_photo.security_policy
+  scenarios       = data.arch_behavior_spec.process_photo.scenarios
+  contract        = data.arch_behavior_spec.process_photo.contract
+  invariants      = data.arch_behavior_spec.process_photo.invariants
   dependencies = {
     table = { port = arch_port.photo_table.name, method = "Put" }
   }

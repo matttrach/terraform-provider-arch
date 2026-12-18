@@ -97,12 +97,13 @@ data "arch_behavior_spec" "upload_photo" {
 
 # UploadPhoto posts the file's name and the token to the photo API, which answers with the key.
 resource "arch_use_case" "upload_photo" {
-  name         = data.arch_behavior_spec.upload_photo.use_case
-  domain       = data.arch_behavior_spec.upload_photo.domain
-  spec_lock_id = data.arch_behavior_spec.upload_photo.spec_lock_id
-  scenarios    = data.arch_behavior_spec.upload_photo.scenarios
-  contract     = data.arch_behavior_spec.upload_photo.contract
-  invariants   = data.arch_behavior_spec.upload_photo.invariants
+  name            = data.arch_behavior_spec.upload_photo.use_case
+  domain          = data.arch_behavior_spec.upload_photo.domain
+  spec_lock_id    = data.arch_behavior_spec.upload_photo.spec_lock_id
+  security_policy = data.arch_behavior_spec.upload_photo.security_policy
+  scenarios       = data.arch_behavior_spec.upload_photo.scenarios
+  contract        = data.arch_behavior_spec.upload_photo.contract
+  invariants      = data.arch_behavior_spec.upload_photo.invariants
   dependencies = {
     api = { port = arch_port.photo_api.name, method = "Post" }
   }

@@ -56,12 +56,13 @@ data "arch_behavior_spec" "issue_refund" {
 }
 
 resource "arch_use_case" "issue_refund" {
-  provider     = arch.payments
-  name         = "IssueRefund"
-  domain       = data.arch_behavior_spec.issue_refund.domain
-  module       = var.billing_module
-  spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
-  scenarios    = data.arch_behavior_spec.issue_refund.scenarios
+  provider        = arch.payments
+  name            = "IssueRefund"
+  domain          = data.arch_behavior_spec.issue_refund.domain
+  module          = var.billing_module
+  spec_lock_id    = data.arch_behavior_spec.issue_refund.spec_lock_id
+  security_policy = data.arch_behavior_spec.issue_refund.security_policy
+  scenarios       = data.arch_behavior_spec.issue_refund.scenarios
   dependencies = {
     payments = { port = arch_port.payment_reader.name, method = "GetByID" }
   }
