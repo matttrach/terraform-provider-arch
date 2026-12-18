@@ -123,6 +123,7 @@ jobs:
       sha: ${{ steps.pr.outputs.sha }}
       base_sha: ${{ steps.pr.outputs.base_sha }}
       test: ${{ steps.pr.outputs.test }}
+      version: ${{ steps.pr.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
       CONTEXT: "E2E: bird_photography"
@@ -146,6 +147,12 @@ jobs:
           repo="$(jq -r .head.repo.full_name <<<"$pr")"
           branch="$(jq -r .head.ref <<<"$pr")"
           sha="$(jq -r .head.sha <<<"$pr")"
+          # The version it releases, from its title ("chore: release 1.2.3"), for the release
+          # candidate's tag.
+          version=""
+          if [[ "$(jq -r .title <<<"$pr")" =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            version="${BASH_REMATCH[1]}"
+          fi
           if [[ "$state" != open || "$repo" != "$GITHUB_REPOSITORY" || "$branch" != release-please--* ]]; then
             echo "::error::#$NUMBER is not an open release-please pull request of $GITHUB_REPOSITORY ($state, $repo:$branch)."
             exit 1
@@ -168,6 +175,7 @@ jobs:
             echo "sha=$sha"
             echo "base_sha=$base_sha"
             echo "test=$test"
+            echo "version=$version"
           } >>"$GITHUB_OUTPUT"
       # The result shows on the pull request, next to its other checks.
       - name: Mark the e2e check pending
@@ -195,14 +203,109 @@ jobs:
       merge: ${{ needs.release-pr.outputs.sha }}
       environment: e2e-nightly
 
+  # Each time the e2e run of the release pull request passes, tags a release candidate of the
+  # version in its title (v1.2.3-rc.1, then rc.2, ...) at main's head (base_sha), and publishes
+  # it as a prerelease with the provider's builds. main's head has the code the e2e run tested:
+  # the pull request only adds the changelog and version files. A re-run reuses the tag that
+  # points at main's head already, and does nothing when its release is published. The release
+  # itself comes from merging the pull request (the goreleaser job), not from a candidate.
+  release-pr-rc:
+    name: Release PR RC
+    needs:
+      - release-pr
+      - release-pr-e2e
+    if: needs.release-pr-e2e.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: release-rc
+      cancel-in-progress: false
+    permissions:
+      contents: write # to tag the release candidate and create its release
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Tag the release candidate
+        id: tag
+        env:
+          VERSION: ${{ needs.release-pr.outputs.version }}
+          BASE_SHA: ${{ needs.release-pr.outputs.base_sha }}
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The release pull request's title has no version (\"$VERSION\")."
+            exit 1
+          fi
+          prefix="v$VERSION-rc."
+          refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$prefix")"
+          tag="$(jq -r --arg sha "$BASE_SHA" '[.[] | select(.object.sha == $sha) | .ref | ltrimstr("refs/tags/")][0] // empty' <<<"$refs")"
+          if [[ -n "$tag" ]]; then
+            echo "::notice::$tag points at $BASE_SHA already."
+          else
+            last="$(jq -r --arg p "refs/tags/$prefix" '[.[] | .ref | ltrimstr($p) | select(test("^[0-9]+$")) | tonumber] | max // 0' <<<"$refs")"
+            tag="$prefix$((last + 1))"
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" --silent -f ref="refs/tags/$tag" -f sha="$BASE_SHA"
+            echo "::notice::Tagged $tag at $BASE_SHA."
+          fi
+          # A published release can't change (the repository has immutable releases).
+          published="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"$tag\" and (.draft | not))] | length")"
+          if [[ "$published" != 0 ]]; then
+            echo "::notice::$tag is published already."
+            build=false
+          else
+            build=true
+          fi
+          {
+            echo "tag=$tag"
+            echo "build=$build"
+          } >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.tag.outputs.build == 'true'
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.tag.outputs.build == 'true'
+        with:
+          go-version-file: "go.mod"
+          cache: true
+      - if: steps.tag.outputs.build == 'true'
+        run: make sidecar
+      # Creates the release as a draft with the builds (replacing a draft that a failed run
+      # left), since files can't be added after publishing.
+      - name: Run GoReleaser
+        if: steps.tag.outputs.build == 'true'
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          args: release --clean --config .goreleaser.rc.yml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # main's head can have an older release's tag too.
+          GORELEASER_CURRENT_TAG: ${{ steps.tag.outputs.tag }}
+      - name: Publish the release candidate
+        if: steps.tag.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          # Drafts aren't found by releases/tags/TAG, only in the list.
+          id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"$TAG\" and .draft)][0].id // empty")"
+          if [[ -z "$id" ]]; then
+            echo "::error::GoReleaser left no draft release for $TAG."
+            exit 1
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" --silent \
+            -F draft=false -F prerelease=true -f make_latest=false
+          echo "::notice::Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+
   # Reports the e2e result on the pull request, and merges it when the e2e run and its other
   # checks passed and nothing was pushed to it or to main since. The merge is a push to main, so
-  # it starts this workflow again, and that run creates the release.
+  # it starts this workflow again, and that run creates the release. It waits for the release
+  # candidate, so the candidate comes before the release, but merges whether or not it was made.
   release-pr-merge:
     name: Release PR merge
     needs:
       - release-pr
       - release-pr-e2e
+      - release-pr-rc
     if: always() && needs.release-pr.result == 'success' && needs.release-pr.outputs.number != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
