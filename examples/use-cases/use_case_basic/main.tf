@@ -39,6 +39,7 @@ resource "arch_use_case" "issue_refund" {
   domain          = data.arch_behavior_spec.issue_refund.domain
   spec_lock_id    = data.arch_behavior_spec.issue_refund.spec_lock_id
   security_policy = data.arch_behavior_spec.issue_refund.security_policy
+  contract        = data.arch_behavior_spec.issue_refund.contract
   scenarios       = data.arch_behavior_spec.issue_refund.scenarios
   dependencies = {
     payments = { port = "PaymentReader", method = "GetByID" }
