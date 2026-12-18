@@ -86,7 +86,8 @@ candidates collect before a release, such as 1.0.0:
    message is the description, so the line becomes a footer of the commit on `main`, the release
    pull request is titled `chore: release 1.0.0`, and its candidates are `v1.0.0-rc.N`.
 3. Every merge to `main` starts an e2e run of the release pull request, and each passing run
-   tags the next candidate. Merge the release pull request when the candidates are good, and
+   tags the next candidate. Merge the release pull request when the candidates are good (for
+   1.0.0, after three e2e runs of `main` in a row pass; see M29 in `plans/roadmap.md`), and
    then delete the variable (`gh variable delete RELEASE_AUTO_MERGE`).
 
 ## The release App

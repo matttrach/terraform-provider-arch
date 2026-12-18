@@ -467,7 +467,7 @@ No photo left unpublished, as built: neither option above. A build can't start i
 
 ### M29: Release candidates → `v1.0.0`
 
-- Tag `v1.0.0-rc.N` until the full bird e2e passes on **3 nightly runs in a row**, then tag **`v1.0.0`**.
+- Tag `v1.0.0-rc.N` until the full bird e2e passes on **3 consecutive runs**, then release **`v1.0.0`**. Any e2e run of `main` counts (the nightly schedule, a manual run, or the release pull request's run), since GitHub delays or skips scheduled runs; a failed run starts the count again.
 - The release workflow tags a candidate each time the release pull request's e2e run passes, and publishes it as a prerelease. With release auto-merge paused and a `Release-As: 1.0.0` footer, the 1.0.0 release pull request collects candidates until it's merged (see `RELEASING.md`).
 
 ## Later (post-1.0)
