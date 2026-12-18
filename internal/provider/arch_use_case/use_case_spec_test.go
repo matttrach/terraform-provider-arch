@@ -70,7 +70,7 @@ func TestUseCaseResourceValidateConfigSpecLock(t *testing.T) {
 			nil,
 		},
 		{
-			"Without a security policy nothing is checked",
+			"A configuration without a security policy, which Terraform rejects, checks nothing",
 			nil,
 			nil,
 		},
@@ -195,4 +195,15 @@ func getStringListValue(items []string) tftypes.Value {
 		values = append(values, tftypes.NewValue(tftypes.String, item))
 	}
 	return tftypes.NewValue(listType, values)
+}
+
+// Terraform rejects a use case without security_policy, so every use case checks its spec_lock_id.
+func TestUseCaseResourceSecurityPolicyRequired(t *testing.T) {
+	attr, ok := getResourceSchema().Schema.Attributes["security_policy"]
+	if !ok {
+		t.Fatal("security_policy is missing from the schema")
+	}
+	if !attr.IsRequired() {
+		t.Error("security_policy should be required")
+	}
 }

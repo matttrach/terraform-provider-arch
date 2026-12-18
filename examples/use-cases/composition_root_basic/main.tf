@@ -41,10 +41,12 @@ resource "arch_adapter" "payment_reader_sql" {
 }
 
 resource "arch_use_case" "issue_refund" {
-  name         = "IssueRefund"
-  domain       = arch_port.payment_reader.domain
-  spec_lock_id = data.arch_behavior_spec.issue_refund.spec_lock_id
-  scenarios    = data.arch_behavior_spec.issue_refund.scenarios
+  name            = "IssueRefund"
+  domain          = arch_port.payment_reader.domain
+  spec_lock_id    = data.arch_behavior_spec.issue_refund.spec_lock_id
+  security_policy = data.arch_behavior_spec.issue_refund.security_policy
+  contract        = data.arch_behavior_spec.issue_refund.contract
+  scenarios       = data.arch_behavior_spec.issue_refund.scenarios
   dependencies = {
     payments = { port = arch_port.payment_reader.name, method = "GetByID" }
   }

@@ -66,11 +66,12 @@ data "arch_behavior_spec" "list_photos" {
 
 # ListPhotos lists the photo table's records as string maps, the output the presenter takes.
 resource "arch_use_case" "list_photos" {
-  name         = data.arch_behavior_spec.list_photos.use_case
-  domain       = data.arch_behavior_spec.list_photos.domain
-  spec_lock_id = data.arch_behavior_spec.list_photos.spec_lock_id
-  scenarios    = data.arch_behavior_spec.list_photos.scenarios
-  contract     = data.arch_behavior_spec.list_photos.contract
+  name            = data.arch_behavior_spec.list_photos.use_case
+  domain          = data.arch_behavior_spec.list_photos.domain
+  spec_lock_id    = data.arch_behavior_spec.list_photos.spec_lock_id
+  security_policy = data.arch_behavior_spec.list_photos.security_policy
+  scenarios       = data.arch_behavior_spec.list_photos.scenarios
+  contract        = data.arch_behavior_spec.list_photos.contract
   dependencies = {
     photos = { port = arch_port.photo_table.name, method = "List" }
   }

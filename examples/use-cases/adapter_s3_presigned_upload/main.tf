@@ -144,12 +144,13 @@ data "arch_behavior_spec" "upload_photo" {
 # UploadPhoto checks the photo in the browser, then sends it. A token the signer refuses fails
 # with unauthorized, which signs the page out and keeps the photo queued.
 resource "arch_use_case" "upload_photo" {
-  name         = data.arch_behavior_spec.upload_photo.use_case
-  domain       = data.arch_behavior_spec.upload_photo.domain
-  spec_lock_id = data.arch_behavior_spec.upload_photo.spec_lock_id
-  scenarios    = data.arch_behavior_spec.upload_photo.scenarios
-  contract     = data.arch_behavior_spec.upload_photo.contract
-  invariants   = data.arch_behavior_spec.upload_photo.invariants
+  name            = data.arch_behavior_spec.upload_photo.use_case
+  domain          = data.arch_behavior_spec.upload_photo.domain
+  spec_lock_id    = data.arch_behavior_spec.upload_photo.spec_lock_id
+  security_policy = data.arch_behavior_spec.upload_photo.security_policy
+  scenarios       = data.arch_behavior_spec.upload_photo.scenarios
+  contract        = data.arch_behavior_spec.upload_photo.contract
+  invariants      = data.arch_behavior_spec.upload_photo.invariants
   dependencies = {
     send = { port = arch_port.photo_sender.name, method = "Send" }
   }
