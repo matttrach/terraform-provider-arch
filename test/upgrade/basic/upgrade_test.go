@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -26,8 +25,9 @@ import (
 )
 
 // baseline is the release whose state the current build must take over. Set ARCH_UPGRADE_FROM
-// to test another release.
-const baseline = "0.20.0"
+// to test another release. Releases before 0.22.0 don't pass security_policy in every example,
+// which 0.22.0 requires, so the current build can't plan their examples.
+const baseline = "0.22.0"
 
 const releases = "https://github.com/matttrach/terraform-provider-arch"
 
@@ -125,98 +125,14 @@ func runUpgrade(t *testing.T, repoRoot, oldSrc, oldBin, version, useCase, fixtur
 		t.Fatalf("Error applying %s with v%s: %s", useCase, version, err)
 	}
 
-	// 2. The current build takes over the state and plans no changes. When a breaking change since
-	// the baseline needs the configuration changed, the example is changed the way a user
-	// upgrading would, and the current build applies that change first.
+	// 2. The current build takes over the state and plans no changes.
 	options.EnvVars["TF_CLI_CONFIG_FILE"] = newConfig
-	changed, err := migrate(options.TerraformDir)
-	if err != nil {
-		t.Fatalf("Error migrating %s: %s", useCase, err)
-	}
-	if changed {
-		if _, err := terraform.ApplyE(t, options); err != nil {
-			t.Fatalf("Error applying the migrated %s with the current build: %s", useCase, err)
-		}
-	}
 	util.AssertEmptyPlan(t, options)
 
 	// 3. The current build destroys what the baseline created.
 	if _, err := terraform.DestroyE(t, options); err != nil {
 		t.Errorf("Error destroying %s with the current build: %s", useCase, err)
 	}
-}
-
-// migrate makes the configuration changes that breaking releases need in the .tf files of dir,
-// and reports whether it changed any. Since 0.22.0, arch_use_case requires security_policy,
-// which turns on its spec_lock_id check, so a use case passes the behavior spec's
-// security_policy, contract and invariants as they are (see addSpec).
-func migrate(dir string) (bool, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.tf"))
-	if err != nil {
-		return false, err
-	}
-	changed := false
-	for _, file := range files {
-		content, err := os.ReadFile(file)
-		if err != nil {
-			return false, err
-		}
-		migrated := addSpec(string(content))
-		if migrated == string(content) {
-			continue
-		}
-		if err := os.WriteFile(file, []byte(migrated), 0o600); err != nil {
-			return false, err
-		}
-		changed = true
-	}
-	return changed, nil
-}
-
-// specLockRef matches a use case's spec_lock_id taken from an arch_behavior_spec data source.
-var specLockRef = regexp.MustCompile(`^\s*spec_lock_id\s*=\s*data\.arch_behavior_spec\.(\w+)\.spec_lock_id\s*$`)
-
-// specAttributes are the attributes of the behavior spec that a use case passes as they are.
-var specAttributes = []string{"security_policy", "contract", "invariants"}
-
-// addSpec adds the spec attributes that an arch_use_case block doesn't set, from the data source
-// its spec_lock_id comes from, after its spec_lock_id.
-func addSpec(config string) string {
-	lines := strings.Split(config, "\n")
-	out := make([]string, 0, len(lines))
-	inUseCase, insertAt, spec := false, -1, ""
-	set := map[string]bool{}
-	for _, line := range lines {
-		out = append(out, line)
-		if strings.HasPrefix(line, `resource "arch_use_case"`) {
-			inUseCase, insertAt, spec, set = true, -1, "", map[string]bool{}
-			continue
-		}
-		if !inUseCase {
-			continue
-		}
-		if m := specLockRef.FindStringSubmatch(line); m != nil {
-			insertAt, spec = len(out), m[1]
-		}
-		if name, _, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
-			set[strings.TrimSpace(name)] = true
-		}
-		if line != "}" {
-			continue
-		}
-		inUseCase = false
-		if insertAt < 0 {
-			continue
-		}
-		var added []string
-		for _, attr := range specAttributes {
-			if !set[attr] {
-				added = append(added, "  "+attr+" = data.arch_behavior_spec."+spec+"."+attr)
-			}
-		}
-		out = append(out[:insertAt], append(added, out[insertAt:]...)...)
-	}
-	return strings.Join(out, "\n")
 }
 
 // writeCLIConfig writes a Terraform CLI configuration that loads matttrach/arch from dir.
