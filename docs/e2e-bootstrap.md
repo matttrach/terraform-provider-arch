@@ -330,12 +330,12 @@ covers that window.
 
 ### Environments
 
-| Environment   | Reviewers      | Deployment refs          | Used by                                                                                                   |
-| ------------- | -------------- | ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `e2e`         | Required (you) | branch `main`, tags `v*` | Manual runs                                                                                               |
-| `e2e-nightly` | None           | branch `main`            | Unattended runs: the nightly schedule, and the release workflow's run of each release pull request update |
+| Environment   | Reviewers      | Deployment refs          | Used by                                                                                                             |
+| ------------- | -------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `e2e`         | Required (you) | branch `main`, tags `v*` | Manual runs                                                                                                         |
+| `e2e-nightly` | None           | branch `main`            | Unattended runs: the schedule every other night, and the release workflow's run of each release pull request update |
 
-The nightly environment has no reviewers because nobody approves a 07:17 UTC run, and the
+The `e2e-nightly` environment has no reviewers because nobody approves a 07:17 UTC run, and the
 release pull request is merged automatically when its run passes. It is still only reachable
 from `main`: by the schedule, and by the release workflow after a push to `main`.
 
@@ -427,7 +427,7 @@ origin access controls and DNS records that don't belong to its own run id.
 
 A run creates a Lambda function, a function URL and log groups. Later milestones add an S3
 bucket, a DynamoDB table, a Cognito user pool, two CodeBuild builds, a CloudFront distribution and
-an ACM certificate. Everything is on-demand and lives for under an hour, so a nightly run costs
+an ACM certificate. Everything is on-demand and lives for under an hour, so a run costs
 cents. Expect a few dollars a month, mostly CodeBuild minutes and the hosted zone's
 $0.50/month. The default budget of $25 leaves room for a leak to show up in the alerts before it
 gets expensive.

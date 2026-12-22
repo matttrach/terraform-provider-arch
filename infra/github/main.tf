@@ -48,7 +48,7 @@ module "repository" {
       branches  = ["main"]
       tags      = ["v*"]
     }
-    # Unattended runs: the nightly schedule, and the release workflow's run of each release
+    # Unattended runs: the schedule every other night, and the release workflow's run of each release
     # pull request update, which merges the pull request when it passes. Nobody approves
     # those, so there are no reviewers; only main can deploy.
     "e2e-nightly" = {

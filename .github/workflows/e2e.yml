@@ -2,9 +2,10 @@
 # checks it works, and destroys it. See docs/e2e-bootstrap.md for the account and GitHub setup.
 name: E2E
 
-# It spends real money, so it never runs on pull_request events. It runs nightly from main, on
-# demand, and for every update of the release pull request. Manual runs wait for a reviewer in
-# the 'e2e' environment. Nightly runs use the 'e2e-nightly' environment, which has no reviewers.
+# It spends real money, so it never runs on pull_request events. It runs every other night from
+# main, on demand, and for every update of the release pull request. Manual runs wait for a
+# reviewer in the 'e2e' environment. Scheduled runs use the 'e2e-nightly' environment, which has
+# no reviewers. A scheduled run is skipped when main's head already passed (see the check job).
 # The release workflow calls this one (workflow_call) after release-please updates its pull
 # request, on that pull request's merge commit into main, in 'e2e-nightly' too, and merges the
 # pull request when it passes. See RELEASING.md.
@@ -26,8 +27,10 @@ on:
         description: Deployment environment of the job, 'e2e' or 'e2e-nightly'.
         type: string
         default: e2e
+  # Every other night (odd days of the month) to save CodeBuild minutes. Months with 31 days run
+  # on the 31st and the 1st back to back.
   schedule:
-    - cron: "17 7 * * *"
+    - cron: "17 7 */2 * *"
 
 # Only the e2e job gets an OIDC token.
 permissions:
@@ -41,8 +44,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A scheduled run is skipped when main's head already passed the e2e job, in a run of this
+  # workflow or in the release workflow's run of the release pull request, to save CodeBuild
+  # minutes when nothing changed. Manual and release runs always test. If the check fails, the
+  # e2e job runs anyway.
+  check:
+    name: Check for an earlier pass
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # to list the runs and jobs of main's head
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          passed=false
+          runs=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$SHA&per_page=100" \
+            --jq '.workflow_runs[]
+              | select(.path == ".github/workflows/e2e.yml" or .path == ".github/workflows/release.yml")
+              | .id')
+          for run in $runs; do
+            job=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs?per_page=100" \
+              --jq '.jobs[] | select((.name | endswith("E2E: bird_photography")) and .conclusion == "success") | .html_url' \
+              | head -n 1)
+            if [ -n "$job" ]; then
+              echo "$SHA already passed the e2e job in $job, skipping this run."
+              passed=true
+              break
+            fi
+          done
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
   e2e:
     name: "E2E: bird_photography"
+    needs: check
+    # check only runs on the schedule, so the other runs need !cancelled() to start without it.
+    if: ${{ !cancelled() && needs.check.outputs.passed != 'true' }}
     runs-on: ubuntu-latest
     # Like the jobs of test.yml: nix-run.sh runs each command as the image's suse user in the e2e
     # shell of .github/workflows/flake.nix, which has Go, Node.js, Terraform, the AWS CLI, jq and

@@ -197,6 +197,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # to assume the AWS role through GitHub OIDC
+      actions: read # e2e.yml's check job asks for it, though it only runs on the schedule
     uses: ./.github/workflows/e2e.yml
     with:
       ref: ${{ needs.release-pr.outputs.base_sha }}
