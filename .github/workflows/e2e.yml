@@ -2,9 +2,10 @@
 # checks it works, and destroys it. See docs/e2e-bootstrap.md for the account and GitHub setup.
 name: E2E
 
-# It spends real money, so it never runs on pull_request events. It runs nightly from main, on
-# demand, and for every update of the release pull request. Manual runs wait for a reviewer in
-# the 'e2e' environment. Nightly runs use the 'e2e-nightly' environment, which has no reviewers.
+# It spends real money, so it never runs on pull_request events. It runs every other night from
+# main, on demand, and for every update of the release pull request. Manual runs wait for a
+# reviewer in the 'e2e' environment. Scheduled runs use the 'e2e-nightly' environment, which has
+# no reviewers.
 # The release workflow calls this one (workflow_call) after release-please updates its pull
 # request, on that pull request's merge commit into main, in 'e2e-nightly' too, and merges the
 # pull request when it passes. See RELEASING.md.
@@ -26,8 +27,10 @@ on:
         description: Deployment environment of the job, 'e2e' or 'e2e-nightly'.
         type: string
         default: e2e
+  # Every other night (odd days of the month) to save CodeBuild minutes. Months with 31 days run
+  # on the 31st and the 1st back to back.
   schedule:
-    - cron: "17 7 * * *"
+    - cron: "17 7 */2 * *"
 
 # Only the e2e job gets an OIDC token.
 permissions:
